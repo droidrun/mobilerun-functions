@@ -4,14 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from mobilerun_functions import Context, Device, Mailbox, Proxy, RunInfo
+from mobilerun_functions.errors import NotAvailableError
 from mobilerun_functions.runner import RunnerFault
-from mobilerun_functions.testing import FakeDevice, FakeMailbox, FakeProxy, run_script
+from mobilerun_functions.testing import (
+    FakeAI,
+    FakeCredentials,
+    FakeDevice,
+    FakeMailbox,
+    FakeProxy,
+    FakeTasks,
+    run_script,
+)
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "bindings.py"
 
@@ -26,30 +38,8 @@ def no_network(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-class FakeCredentials:
-    def __init__(self) -> None:
-        self.typed: list[str] = []
-
-    async def list(self) -> list[dict[str, Any]]:
-        return []
-
-    async def type_field(self, device: Any, field: str, *, name: str | None = None) -> None:
-        self.typed.append(field)
-
-
-class FakeTasks:
-    def __init__(self) -> None:
-        self.asked: list[str] = []
-
-    async def run(self, task: str, *, device: Any, output: Any = None, **kwargs: Any) -> Any:
-        self.asked.append(task)
-        confirmed = output(confirmed=True) if output is not None else None
-        return type("Result", (), {"success": True, "output": confirmed})()
-
-
-class FakeAI:
-    base_url = "https://ai.example.test"
-    api_key = "fake-key"
+class ChatFakeAI(FakeAI):
+    """The example calls the OpenAI client; this one answers without a network."""
 
     def openai(self) -> Any:
         reply = type("Reply", (), {"choices": [type("C", (), {
@@ -66,12 +56,13 @@ class FakeAI:
 
 
 def test_the_example_script_runs_entirely_on_fakes():
-    device, mailbox, credentials, tasks = FakeDevice(), FakeMailbox(codes=["424242"]), \
-        FakeCredentials(), FakeTasks()
+    device, mailbox = FakeDevice(), FakeMailbox(codes=["424242"])
+    credentials = FakeCredentials({"com.example.app": {"login": {"password": "s3cret"}}})
+    tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
         EXAMPLE, {"package": "com.example.app"},
         device=device, credentials=credentials, mailbox=mailbox, proxy=FakeProxy(),
-        tasks=tasks, ai=FakeAI(),
+        tasks=tasks, ai=ChatFakeAI(),
     )
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"success": True}
@@ -79,8 +70,9 @@ def test_the_example_script_runs_entirely_on_fakes():
         ("start_app", ("com.example.app", None)),
         ("input_text", ("424242", False, False, 0)),
     ]
-    assert credentials.typed == ["password"]
-    assert len(tasks.asked) == 2
+    assert credentials.typed == [("com.example.app", "login", "password")]
+    assert [call["task"] for call in tasks.calls][0] == "Focus the password field"
+    assert len(tasks.calls) == 2
     assert mailbox.waits and mailbox.waits[0]["sender"] is None
 
 
@@ -138,3 +130,124 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
     # The device was not provided, so it is resolved as in a local run and fails offline.
     assert envelope["ok"] is False
     assert envelope["error"]["message"].startswith("NotAvailableError: ctx.device")
+
+
+def test_fake_credentials_list_fields_without_values_and_record_typing():
+    credentials = FakeCredentials({"com.a": {"main": {"user": "ada", "password": "s3cret"}}})
+    listed = asyncio.run(credentials.list())
+    assert listed == [{"package": "com.a", "name": "main", "fields": ["user", "password"]}]
+    assert "s3cret" not in repr(listed) and "ada" not in repr(listed)
+    assert asyncio.run(credentials.type_field(FakeDevice(), "password", name="main")) is None
+    assert credentials.typed == [("com.a", "main", "password")]
+    assert "s3cret" not in repr(credentials.typed)
+
+
+def test_fake_credentials_refuse_an_unknown_field_or_name():
+    credentials = FakeCredentials({"com.a": {"main": {"user": "ada"}}})
+    for field, name in (("password", None), ("user", "other")):
+        with pytest.raises(NotAvailableError, match="field not found"):
+            asyncio.run(credentials.type_field(FakeDevice(), field, name=name))
+    assert credentials.typed == []
+
+
+class Confirmation(BaseModel):
+    confirmed: bool
+
+
+def test_fake_tasks_honour_the_output_model_and_record_calls():
+    device = FakeDevice()
+    tasks = FakeTasks(answer="ok", output={"confirmed": True}, steps=3)
+    result = asyncio.run(tasks.run("check", device=device, output=Confirmation, max_steps=5))
+    assert result.success is True and result.answer == "ok" and result.steps == 3
+    assert result.output == Confirmation(confirmed=True)
+    assert tasks.calls == [
+        {"task": "check", "device": device, "output": Confirmation, "max_steps": 5, "timeout": None}
+    ]
+
+
+def test_fake_tasks_validate_output_and_accept_a_model_instance():
+    bad = FakeTasks(output={"confirmed": "not a bool"})
+    with pytest.raises(ValidationError):
+        asyncio.run(bad.run("x", device=FakeDevice(), output=Confirmation))
+    good = FakeTasks(output=Confirmation(confirmed=False))
+    result = asyncio.run(good.run("x", device=FakeDevice(), output=Confirmation))
+    assert result.output == Confirmation(confirmed=False)
+
+
+def test_fake_tasks_without_output_or_on_failure():
+    plain = asyncio.run(FakeTasks().run("x", device=FakeDevice()))
+    assert plain.success is True and plain.output is None
+    with pytest.raises(ValueError, match="no `output` configured"):
+        asyncio.run(FakeTasks().run("x", device=FakeDevice(), output=Confirmation))
+    failed = asyncio.run(
+        FakeTasks(success=False).run("x", device=FakeDevice(), output=Confirmation)
+    )
+    assert failed.success is False and failed.output is None
+
+
+def test_fake_ai_has_placeholder_settings_and_a_client_when_openai_is_installed():
+    ai = FakeAI()
+    assert ai.base_url and ai.api_key
+    assert asyncio.run(_client_base_url(ai)).startswith(ai.base_url.rstrip("/"))
+
+
+async def _client_base_url(ai: FakeAI) -> str:
+    client = ai.openai()
+    try:
+        return str(client.base_url)
+    finally:
+        await client.close()
+
+
+def test_fake_ai_openai_errors_clearly_without_the_package(monkeypatch):
+    monkeypatch.setitem(sys.modules, "openai", None)
+    with pytest.raises(NotAvailableError, match=r"mobilerun-functions\[ai\]"):
+        FakeAI().openai()
+
+
+BARE_SCRIPT_SOURCE = """
+from pydantic import BaseModel
+from mobilerun_functions import (
+    AI, Context, Credentials, Device, Mailbox, Proxy, Tasks, binding, script
+)
+class Input(BaseModel):
+    pass
+class Ctx(Context):
+    device: Device
+    credentials: Credentials = binding(package="com.a")
+    mailbox: Mailbox
+    proxy: Proxy
+    tasks: Tasks
+    ai: AI
+@script
+async def main(input: Input, ctx: Ctx) -> None:
+    await ctx.device.input_text(await ctx.mailbox.wait_for_code())
+    await ctx.credentials.type_field(ctx.device, "f")
+    await ctx.tasks.run("t", device=ctx.device)
+    await ctx.proxy.status()
+    assert ctx.ai.base_url
+"""
+
+
+def test_testing_imports_and_runs_on_a_bare_install(tmp_path):
+    """With the sdk, core and openai blocked, the fakes path must still import and run."""
+    BARE_SCRIPT = tmp_path / "bare.py"
+    BARE_SCRIPT.write_text(BARE_SCRIPT_SOURCE)
+    code = f"""
+import importlib.abc, sys
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name.split(".")[0] in ("mobilerun_sdk", "mobilerun_core", "openai", "yaml"):
+            raise ModuleNotFoundError(name)
+sys.meta_path.insert(0, Block())
+from mobilerun_functions.testing import (
+    FakeAI, FakeCredentials, FakeDevice, FakeMailbox, FakeProxy, FakeTasks, run_script)
+envelope = run_script(
+    {str(BARE_SCRIPT)!r}, {{}}, device=FakeDevice(), mailbox=FakeMailbox(codes=["1"]),
+    credentials=FakeCredentials({{"com.a": {{"m": {{"f": "v"}}}}}}), tasks=FakeTasks(),
+    proxy=FakeProxy(), ai=FakeAI())
+assert envelope["ok"] is True, envelope
+assert not [m for m in sys.modules if m.split(".")[0] in ("mobilerun_sdk", "mobilerun_core")]
+"""
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

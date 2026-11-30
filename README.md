@@ -97,9 +97,14 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` has `FakeDevice` (records its calls in `calls`), `FakeMailbox`
-(returns the queued `codes`) and `FakeProxy`; any object with the interface's methods works too.
-Give the ports to the `Context` for a direct call:
+`mobilerun_functions.testing` has a fake for every port and works after a bare
+`pip install mobilerun-functions` (no extras): `FakeDevice` (records its calls in `calls`),
+`FakeMailbox` (returns the queued `codes`), `FakeProxy`, `FakeCredentials` (entries per package
+and name; `list()` shows field names without values and `type_field` records
+`(package, name, field)` in `typed`, never the value), `FakeTasks` (returns a configured result,
+validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
+`base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
+methods works too. Give the ports to the `Context` for a direct call:
 
 ```python
 import asyncio
@@ -127,6 +132,39 @@ envelope = run_script(
     "signup.py", {"name": "Ada"}, device=FakeDevice(), mailbox=FakeMailbox(codes=["123456"])
 )
 assert envelope["ok"] is True
+```
+
+A script that uses every port runs the same way, with only the adapters swapped:
+
+```python
+from mobilerun_functions.testing import (
+    FakeAI,
+    FakeCredentials,
+    FakeDevice,
+    FakeMailbox,
+    FakeProxy,
+    FakeTasks,
+    run_script,
+)
+
+device, credentials, tasks = (
+    FakeDevice(),
+    FakeCredentials({"com.example.app": {"login": {"user": "ada", "password": "s3cret"}}}),
+    FakeTasks(answer="signed in", output={"confirmed": True}),
+)
+envelope = run_script(
+    "signup.py",
+    {"name": "Ada"},
+    device=device,
+    credentials=credentials,
+    mailbox=FakeMailbox(codes=["123456"]),
+    proxy=FakeProxy({"connected": True}),
+    tasks=tasks,
+    ai=FakeAI(),
+)
+assert envelope["ok"] is True
+assert credentials.typed == [("com.example.app", "login", "password")]
+assert tasks.calls[0]["task"] == "Check the confirmation"
 ```
 
 A name that is not a binding of the script raises `TypeError` (`Context`) or `RunnerFault`
