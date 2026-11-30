@@ -150,3 +150,37 @@ def test_the_legacy_camel_case_keys_are_still_read():
     guard.run_device = device  # type: ignore[assignment]
     asyncio.run(guard.type_field(device, "password"))  # type: ignore[arg-type]
     assert asyncio.run(device.state.refresh()).focused_text == "x"
+
+
+def raw_run(phone_state_: dict[str, Any]) -> Run:
+    """A run whose core returns `phone_state_` as is, so both key shapes can be mixed."""
+    ui = types.SimpleNamespace(nodes=[], get={"phone_state": phone_state_}.get)
+    return Run(ui)  # type: ignore[arg-type]
+
+
+FOCUS = {"className": "android.widget.EditText", "text": "x"}
+
+
+@pytest.mark.parametrize("state", [
+    {"is_editable": False, "isEditable": True, "focused_element": FOCUS, "app_id": PACKAGE},
+    {"is_editable": True, "focused_element": None, "focusedElement": FOCUS, "app_id": PACKAGE},
+    {"is_editable": 1, "focused_element": FOCUS, "app_id": PACKAGE},
+    {"is_editable": "true", "focused_element": FOCUS, "app_id": PACKAGE},
+    {"isEditable": 1, "focusedElement": FOCUS, "app_id": PACKAGE},
+    {"isEditable": "true", "focusedElement": FOCUS, "app_id": PACKAGE},
+], ids=["snake-false-camel-true", "snake-null-focus", "snake-1", "snake-true-string",
+        "camel-1", "camel-true-string"])
+def test_conflicting_or_non_boolean_facts_refuse(state):
+    run = raw_run(state)
+    with pytest.raises(NotAvailableError) as refused:
+        run.type_field()
+    assert NOT_FOCUSED in str(refused.value)
+    assert run.typed == []
+
+
+def test_the_snake_focused_element_wins_over_the_camel_one():
+    run = raw_run({
+        "focused_element": {"text": "snake"}, "focusedElement": {"text": "camel"},
+        "is_editable": True, "app_id": PACKAGE,
+    })
+    assert asyncio.run(run.device.state.refresh()).focused_text == "snake"

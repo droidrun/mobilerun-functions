@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel
 
+from ._adapters.ai import AIAdapter
 from .bindings import Device
 from .context import RunInfo
 from .errors import NotAvailableError
@@ -290,11 +291,7 @@ class FakeAI:
         return self._api_key
 
     def openai(self) -> openai.AsyncOpenAI:
-        try:
-            from openai import AsyncOpenAI
-        except ImportError:
-            raise NotAvailableError("ai", "install mobilerun-functions[ai]") from None
-        return AsyncOpenAI(base_url=self._base_url, api_key=self._api_key)
+        return AIAdapter(self._base_url, self._api_key).openai()
 
 
 def run_script(
