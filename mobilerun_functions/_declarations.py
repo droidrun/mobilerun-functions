@@ -69,19 +69,32 @@ def _validate_options(name: str, interface: type, options: Binding) -> None:
     if interface is Credentials:
         if not (isinstance(options.package, str) and options.package):
             raise EntryPointError(f'{name}: Credentials requires binding(package="...")')
+        if options.label is not None:
+            raise EntryPointError(f'{name}: Credentials accepts only binding(package="...")')
         return
-    if options.package is not None:
+    if interface is Mailbox:
+        if options.package is not None:
+            raise EntryPointError(
+                f'{name}: Mailbox accepts only binding() or binding(label="...")'
+            )
+        if options.label is not None and not (isinstance(options.label, str) and options.label):
+            raise EntryPointError(f"{name}: Mailbox label must be a non-empty string")
+        return
+    if options.package is not None or options.label is not None:
         raise EntryPointError(f"{name}: {interface.__name__} accepts only binding()")
 
 
 def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     interfaces = {item.interface for item in items}
+    labels = [item.options.label for item in items if item.interface is Mailbox]
+    label = {"mailboxLabel": labels[0]} if labels and labels[0] is not None else {}
     return {
         "device": Device in interfaces,
         "credentials": sorted({
             item.options.package for item in items if item.interface is Credentials
         }),
         "mailbox": Mailbox in interfaces,
+        **label,
         "proxy": Proxy in interfaces,
         "tasks": Tasks in interfaces,
         "ai": AI in interfaces,

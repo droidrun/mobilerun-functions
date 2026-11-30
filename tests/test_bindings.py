@@ -56,6 +56,25 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
 
 
+def test_inspect_reports_the_mailbox_label_next_to_the_flag(inspect_source):
+    code, out, err = inspect_source(source('email: Mailbox = binding(label="work")'))
+    assert code == 0, err
+    requires = json.loads(out)["requires"]
+    assert requires["mailbox"] is True
+    assert requires["mailboxLabel"] == "work"
+    assert requires == {
+        "device": False, "credentials": [], "mailbox": True, "mailboxLabel": "work",
+        "proxy": False, "tasks": False, "ai": False,
+    }
+
+
+@pytest.mark.parametrize("fields", ["email: Mailbox", "phone: Device", "pass"])
+def test_inspect_has_no_label_key_without_a_label(inspect_source, fields):
+    code, out, err = inspect_source(source(fields))
+    assert code == 0, err
+    assert "mailboxLabel" not in json.loads(out)["requires"]
+
+
 @pytest.mark.parametrize("signature", ["input: Input", "input: Input, ctx: Context"])
 def test_legacy_and_no_context_require_nothing(inspect_source, signature):
     code, out, _ = inspect_source(
@@ -89,7 +108,14 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     ("phone: Device\na: Proxy\nb: Proxy", "at most one Proxy"),
     ("a: AI\nb: AI", "at most one AI"),
     ("ai: AI = binding(package='pkg')", "accepts only binding()"),
-    ("email: Mailbox = binding(package='pkg')", "email: Mailbox accepts only binding()"),
+    ("email: Mailbox = binding(package='pkg')", 'accepts only binding() or binding(label="...")'),
+    ("email: Mailbox = binding(package='pkg', label='x')", "email: Mailbox accepts only"),
+    ("email: Mailbox = binding(label='')", "email: Mailbox label must be a non-empty string"),
+    ("email: Mailbox = binding(label=5)", "email: Mailbox label must be a non-empty string"),
+    ("vault: Credentials = binding(package='pkg', label='x')",
+     'vault: Credentials accepts only binding(package="...")'),
+    ("phone: Device = binding(label='x')", "phone: Device accepts only binding()"),
+    ("phone: Device\nproxy: Proxy = binding(label='x')", "proxy: Proxy accepts only binding()"),
     ("phone: Device\nproxy: Proxy = binding(package='pkg')", "proxy: Proxy accepts only binding()"),
     ("tasks: Tasks", "tasks: requires a Device binding"),
     ("vault: Credentials", 'Credentials requires binding(package="...")'),

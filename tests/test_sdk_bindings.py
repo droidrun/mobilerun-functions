@@ -53,9 +53,28 @@ def core(monkeypatch):
 
 
 MAILBOX_ID = "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"
-PROXY_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
-MAILBOX_ARGS = ["--mailbox-id", MAILBOX_ID]
-PROXY_ARGS = ["--proxy-kind", "connect", "--proxy-id", PROXY_ID]
+OTHER_MAILBOX_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
+
+
+def mailbox_item(mailbox_id=MAILBOX_ID, label="work", address="example@example.test"):
+    return {
+        "id": mailbox_id, "address": address, "billingMode": "rent",
+        "cancelAtPeriodEnd": False, "createdAt": "2026-11-01T00:00:00Z",
+        "inboundMessages": {"exhausted": False, "included": 100, "used": 0},
+        "label": label, "provider": "matix", "status": "active",
+    }
+
+
+def mailbox_page(*items, page=1, has_next=False):
+    """One `GET /mailboxes` page; validated against the generated SDK type."""
+    from mobilerun_sdk.types import MailboxListResponse
+
+    payload = {"items": list(items), "pagination": {
+        "hasNext": has_next, "hasPrev": page > 1, "page": page, "pages": page + has_next,
+        "pageSize": 20, "total": len(items),
+    }}
+    MailboxListResponse.model_validate(payload)
+    return payload
 
 
 def package_list(items):
@@ -205,20 +224,20 @@ def test_bound_type_field_has_no_package_argument(sdk, core, run_script):
 def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, {"data": {"address": "example@example.test"}}),
+        (200, mailbox_page(mailbox_item())),
         (200, {"data": {
             "code": "001234", "confidence": "high", "messageId": "message-1",
             "receivedAt": "2026-11-24T12:00:00Z",
         }}),
     ])
     result = run_script(source(
-        'email: Mailbox',
+        'email: Mailbox = binding(label="work")',
         'print(ctx.email.address, await ctx.email.wait_for_code(sender="sender@example.test"))',
-    ), extra_args=MAILBOX_ARGS)
+    ))
     assert result.code == 0, result.err
     assert result.out == "example@example.test 001234\n"
     assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", f"/v1/mailboxes/{MAILBOX_ID}"), ("GET", f"/v1/mailboxes/{MAILBOX_ID}/otp"),
+        ("GET", "/v1/mailboxes"), ("GET", f"/v1/mailboxes/{MAILBOX_ID}/otp"),
     ]
     assert requests[1].url.params["sender"] == "sender@example.test"
     baseline = datetime.fromisoformat(requests[1].url.params["after"])
@@ -230,7 +249,7 @@ def test_local_mailbox_without_key_fails_before_main(sdk, monkeypatch, run_scrip
     _, requests = sdk
     monkeypatch.delenv("MOBILERUN_API_KEY")
     monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
-    result = run_script(source('email: Mailbox', 'print("MAIN")'), extra_args=MAILBOX_ARGS)
+    result = run_script(source('email: Mailbox', 'print("MAIN")'))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.email set MOBILERUN_API_KEY"
@@ -239,59 +258,58 @@ def test_local_mailbox_without_key_fails_before_main(sdk, monkeypatch, run_scrip
     assert requests == []
 
 
-def test_proxy_connects_existing_id_only_and_leaves_it_connected(sdk, core, run_script):
+def test_proxy_comes_from_the_device_alone(sdk, core, run_script):
     responses, requests = sdk
-    responses.extend([(204, None), (200, {"connected": True})])
+    responses.append((200, {"connected": True}))
     result = run_script(source(
         'device: Device\nproxy: Proxy',
         'print(await ctx.proxy.status())',
-    ), extra_args=["--cloud", "--device-id", "dev-1", *PROXY_ARGS])
+    ), extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 0, result.err
     assert result.out == (
         "{'connected': True, 'name': None, 'protocol': None, '$schema': None}\n"
     )
     assert [(request.method, request.url.path) for request in requests] == [
-        ("POST", "/v1/devices/dev-1/proxy"), ("GET", "/v1/devices/dev-1/proxy"),
+        ("GET", "/v1/devices/dev-1/proxy"),
     ]
-    assert json.loads(requests[0].content) == {"connect": {"id": PROXY_ID}}
     assert not responses
 
 
 def test_sync_main_mailbox_io_stays_on_the_runner_loop(sdk, run_script):
     responses, requests = sdk
-    responses.extend([(200, {"data": {"address": "example@example.test"}}), (200, OTP_OK)])
+    responses.extend([(200, mailbox_page(mailbox_item())), (200, OTP_OK)])
     result = run_script(source(
         'email: Mailbox', 'print(asyncio.run(ctx.email.wait_for_code()))',
         before="\nimport asyncio\n",
-    ).replace("async def main", "def main"), extra_args=MAILBOX_ARGS)
+    ).replace("async def main", "def main"))
     assert result.code == 0, result.err
     assert result.out == "0042\n"
     assert [request.url.path for request in requests] == [
-        f"/v1/mailboxes/{MAILBOX_ID}", f"/v1/mailboxes/{MAILBOX_ID}/otp",
+        "/v1/mailboxes", f"/v1/mailboxes/{MAILBOX_ID}/otp",
     ]
     assert len({request.extensions["loop"] for request in requests}) == 1
 
 
 def test_sync_main_proxy_status_stays_on_the_runner_loop(sdk, core, run_script):
     responses, requests = sdk
-    responses.extend([(204, None), (200, {"connected": True})])
+    responses.append((200, {"connected": True}))
     result = run_script(source(
         'device: Device\nproxy: Proxy', 'print(asyncio.run(ctx.proxy.status())["connected"])',
         before="\nimport asyncio\n",
     ).replace("async def main", "def main"),
-        extra_args=["--cloud", "--device-id", "dev-1", *PROXY_ARGS])
+        extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 0, result.err
     assert result.out == "True\n"
     assert len({request.extensions["loop"] for request in requests}) == 1
 
 
-@pytest.mark.parametrize("mode", ["dry_run", "verification"])
-def test_proxy_is_not_attached_outside_live_runs(sdk, core, run_script, mode):
+@pytest.mark.parametrize("mode", ["live", "dry_run", "verification"])
+def test_proxy_only_reads_in_every_mode(sdk, core, run_script, mode):
     responses, requests = sdk
     responses.append((200, {"connected": False}))
     result = run_script(source(
         'device: Device\nproxy: Proxy', 'print((await ctx.proxy.status())["connected"])',
-    ), extra_args=["--cloud", "--device-id", "dev-1", "--mode", mode, *PROXY_ARGS])
+    ), extra_args=["--cloud", "--device-id", "dev-1", "--mode", mode])
     assert result.code == 0, result.err
     assert result.out == "False\n"
     assert [(request.method, request.url.path) for request in requests] == [
@@ -304,10 +322,10 @@ def test_cloud_flag_defaults_to_public_base_and_legacy_key(sdk, monkeypatch, run
     monkeypatch.delenv("MOBILERUN_BASE_URL")
     monkeypatch.delenv("MOBILERUN_API_KEY")
     monkeypatch.setenv("MOBILERUN_CLOUD_API_KEY", "legacy-test-key")
-    responses.append((200, {"data": {"address": None}}))
-    result = run_script(source('email: Mailbox'), extra_args=["--cloud", *MAILBOX_ARGS])
+    responses.append((200, mailbox_page(mailbox_item())))
+    result = run_script(source('email: Mailbox'), extra_args=["--cloud"])
     assert result.code == 0, result.err
-    assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
+    assert str(requests[0].url) == "https://api.mobilerun.ai/v1/mailboxes?page=1"
     assert requests[0].headers["authorization"] == "Bearer legacy-test-key"
 
 
@@ -402,7 +420,7 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
 
     responses, requests = sdk
     responses.extend([
-        (200, {"data": {"address": None}}),
+        (200, mailbox_page(mailbox_item())),
         (204, None),
         (200, {"data": {
             "code": "0007", "confidence": "high", "messageId": "message-1",
@@ -415,11 +433,11 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
         'email: Mailbox',
         'print(await ctx.email.wait_for_code(after=datetime(2026, 11, 24, tzinfo=UTC)))',
         before="\nfrom datetime import UTC, datetime\n",
-    ), extra_args=MAILBOX_ARGS)
+    ))
     assert result.code == 0, result.err
     assert result.out == "0007\n"
     assert [request.url.path for request in requests] == [
-        f"/v1/mailboxes/{MAILBOX_ID}",
+        "/v1/mailboxes",
         f"/v1/mailboxes/{MAILBOX_ID}/otp",
         f"/v1/mailboxes/{MAILBOX_ID}/otp",
     ]
@@ -560,7 +578,7 @@ def test_task_polls_through_running_until_terminal(sdk, core, monkeypatch, run_s
 def test_binding_api_status_error_names_field_without_body(sdk, run_script, status):
     responses, requests = sdk
     responses.append((status, {"detail": "vault-secret"}))
-    result = run_script(source('inbox: Mailbox', 'print("MAIN")'), extra_args=MAILBOX_ARGS)
+    result = run_script(source('inbox: Mailbox', 'print("MAIN")'))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         f"NotAvailableError: ctx.inbox API returned {status}"
@@ -573,7 +591,7 @@ def test_binding_api_status_error_names_field_without_body(sdk, run_script, stat
 def test_missing_sdk_names_binding_and_install_extra(sdk, monkeypatch, run_script):
     _, requests = sdk
     monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
-    result = run_script(source('inbox: Mailbox'), extra_args=MAILBOX_ARGS)
+    result = run_script(source('inbox: Mailbox'))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.inbox install mobilerun-functions[device]"
@@ -589,9 +607,7 @@ def test_local_proxy_fails_before_building_any_client(sdk, monkeypatch, run_scri
         'device: Device\nemail: Mailbox\n'
         'proxy: Proxy',
         'print("MAIN")',
-    ), extra_args=[
-        "--device-target", "local", "--device-id", "emulator-5554", *MAILBOX_ARGS, *PROXY_ARGS,
-    ])
+    ), extra_args=["--device-target", "local", "--device-id", "emulator-5554"])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.proxy needs a cloud device (use --cloud or --device-target cloud)"
@@ -603,10 +619,10 @@ def test_local_proxy_fails_before_building_any_client(sdk, monkeypatch, run_scri
 def test_local_mailbox_defaults_to_public_api(sdk, monkeypatch, run_script):
     responses, requests = sdk
     monkeypatch.delenv("MOBILERUN_BASE_URL")
-    responses.append((200, {"data": {"address": None}}))
-    result = run_script(source('email: Mailbox'), extra_args=MAILBOX_ARGS)
+    responses.append((200, mailbox_page(mailbox_item())))
+    result = run_script(source('email: Mailbox'))
     assert result.code == 0, result.err
-    assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
+    assert str(requests[0].url) == "https://api.mobilerun.ai/v1/mailboxes?page=1"
 
 
 def test_task_deadline_starts_after_creation_returns():
@@ -1010,66 +1026,18 @@ def test_old_name_is_gone(sdk, run_script):
     assert "/v1/ai" in ai.out
 
 
-def test_resources_come_from_the_run_not_from_input(sdk, core, run_script):
+def test_resources_come_from_the_declaration_not_from_input(sdk, core, run_script):
     responses, requests = sdk
     decoy = "11111111-2222-4333-8444-555555555555"
-    responses.extend([(200, {"data": {"address": None}}), (204, None)])
+    responses.append((200, mailbox_page(mailbox_item())))
     result = run_script(
         source("device: Device\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
         {"mailbox_id": decoy, "proxy_id": decoy},
-        extra_args=["--cloud", "--device-id", "dev-1", *MAILBOX_ARGS, *PROXY_ARGS],
+        extra_args=["--cloud", "--device-id", "dev-1"],
     )
     assert result.code == 0, result.err
-    assert [request.url.path for request in requests] == [
-        f"/v1/mailboxes/{MAILBOX_ID}", "/v1/devices/dev-1/proxy",
-    ]
-    assert json.loads(requests[1].content) == {"connect": {"id": PROXY_ID}}
+    assert [request.url.path for request in requests] == ["/v1/mailboxes"]
     assert decoy not in "".join(str(request.url) + request.content.decode() for request in requests)
-
-
-@pytest.mark.parametrize("args,declared,message", [
-    ([], "email: Mailbox", "ctx.email this run has no mailbox"),
-    ([*PROXY_ARGS], "email: Mailbox", "ctx.email this run has no mailbox"),
-    (MAILBOX_ARGS, "device: Device\nproxy: Proxy", "ctx.proxy this run has no proxy"),
-    (
-        ["--proxy-kind", "byo", "--proxy-id", PROXY_ID],
-        "device: Device\nproxy: Proxy",
-        "ctx.proxy supports only connect proxies",
-    ),
-])
-def test_missing_or_reserved_resource_refuses_before_any_remote_call(
-    sdk, core, monkeypatch, run_script, args, declared, message
-):
-    _, requests = sdk
-    built = []
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
-    # The credentials binding comes first: it would read the cloud if the check ran in order.
-    result = run_script(
-        source(
-            f'vault: Credentials = binding(package="com.example")\n{declared}', 'print("MAIN")'
-        ),
-        extra_args=["--cloud", "--device-id", "dev-1", *args],
-    )
-    assert result.code == 1
-    assert result.envelope["error"]["message"] == f"NotAvailableError: {message}"
-    assert built == [] and requests == []
-    assert result.out == ""
-
-
-def test_valid_mailbox_does_not_hide_a_missing_proxy_from_the_local_checks(
-    sdk, core, monkeypatch, run_script
-):
-    _, requests = sdk
-    built = []
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
-    result = run_script(
-        source("device: Device\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
-        extra_args=["--cloud", "--device-id", "dev-1", *MAILBOX_ARGS],
-    )
-    assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.proxy this run has no proxy"
-    )
-    assert built == [] and requests == []
 
 
 def test_proxy_without_a_device_id_refuses_before_any_remote_call(sdk, monkeypatch, run_script):
@@ -1078,7 +1046,7 @@ def test_proxy_without_a_device_id_refuses_before_any_remote_call(sdk, monkeypat
     monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
     result = run_script(
         source("device: Device\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
-        extra_args=["--cloud", *MAILBOX_ARGS, *PROXY_ARGS],
+        extra_args=["--cloud"],
     )
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.proxy this run has no device"
@@ -1086,41 +1054,102 @@ def test_proxy_without_a_device_id_refuses_before_any_remote_call(sdk, monkeypat
     assert built == [] and requests == []
 
 
-@pytest.mark.parametrize("run_info,message", [
-    ({"mailbox_id": "mailbox-1"}, "ctx.email has an invalid mailbox id"),
-    ({"mailbox_id": MAILBOX_ID.upper() + " "}, "ctx.email has an invalid mailbox id"),
+# mailbox by declaration: label match, the only mailbox, none, several
+
+OTHER = mailbox_item(OTHER_MAILBOX_ID, label="personal", address="me@example.test")
+
+
+def otp_path(mailbox_id):
+    return f"/v1/mailboxes/{mailbox_id}/otp"
+
+
+def use_mailbox(run_script, declaration, extra_args=()):
+    return run_script(
+        source(f"email: Mailbox{declaration}", "await ctx.email.wait_for_code()"),
+        extra_args=list(extra_args),
+    )
+
+
+def test_label_picks_the_mailbox_with_that_exact_label(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([
+        (200, mailbox_page(OTHER, mailbox_item(label="work-2"), mailbox_item(label="work"))),
+        (200, OTP_OK),
+    ])
+    result = use_mailbox(run_script, ' = binding(label="work")')
+    assert result.code == 0, result.err
+    assert [request.url.path for request in requests] == ["/v1/mailboxes", otp_path(MAILBOX_ID)]
+
+
+def test_label_is_found_on_a_later_page(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([
+        (200, mailbox_page(OTHER, has_next=True)),
+        (200, mailbox_page(mailbox_item(), page=2)),
+        (200, OTP_OK),
+    ])
+    result = use_mailbox(run_script, ' = binding(label="work")')
+    assert result.code == 0, result.err
+    assert [str(request.url.params) for request in requests[:2]] == ["page=1", "page=2"]
+    assert requests[2].url.path == otp_path(MAILBOX_ID)
+
+
+def test_the_only_mailbox_is_used_without_a_label(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([(200, mailbox_page(mailbox_item(label=None))), (200, OTP_OK)])
+    result = use_mailbox(run_script, "")
+    assert result.code == 0, result.err
+    assert requests[1].url.path == otp_path(MAILBOX_ID)
+
+
+@pytest.mark.parametrize("declaration,pages,message", [
+    (' = binding(label="work")', [mailbox_page(OTHER)], 'no mailbox labelled "work"'),
+    (' = binding(label="work")', [mailbox_page()], 'no mailbox labelled "work"'),
+    (' = binding(label="Work")', [mailbox_page(mailbox_item())], 'no mailbox labelled "Work"'),
+    ("", [mailbox_page()], "no mailbox in this account"),
+    (
+        "", [mailbox_page(mailbox_item(), OTHER)],
+        'several mailboxes; declare binding(label="...") to choose one',
+    ),
+    (
+        ' = binding(label="work")',
+        [mailbox_page(mailbox_item(), mailbox_item(OTHER_MAILBOX_ID))],
+        'several mailboxes are labelled "work"',
+    ),
+    (
+        ' = binding(label="work")',
+        [mailbox_page(mailbox_item(), has_next=True),
+         mailbox_page(mailbox_item(OTHER_MAILBOX_ID), page=2)],
+        'several mailboxes are labelled "work"',
+    ),
 ])
-def test_programmatic_run_info_gets_the_same_validation(sdk, tmp_path, write_script, run_info,
-                                                         message):
-    from mobilerun_functions import RunInfo
-    from mobilerun_functions.runner import RunOptions, run
-
-    _, requests = sdk
-    (tmp_path / "in.json").write_text("{}")
-    path = write_script(source("email: Mailbox", 'print("MAIN")'))
-    code = run(RunOptions(
-        path=str(path), input_file=str(tmp_path / "in.json"),
-        result_file=str(tmp_path / "out.json"), run_info=RunInfo(**run_info), cloud=True,
-    ))
-    envelope = json.loads((tmp_path / "out.json").read_text())
-    assert code == 1
-    assert envelope["error"]["message"] == f"NotAvailableError: {message}"
-    assert requests == []
+def test_no_or_ambiguous_mailbox_fails_before_main_and_never_picks_one(
+    sdk, run_script, declaration, pages, message
+):
+    responses, requests = sdk
+    responses.extend((200, page) for page in pages)
+    result = run_script(source(f"email: Mailbox{declaration}", 'print("MAIN")'))
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.email {message}"
+    assert result.out == ""
+    assert all(request.url.path == "/v1/mailboxes" for request in requests)
 
 
-def test_programmatic_proxy_id_is_validated(sdk, core, tmp_path, write_script):
-    from mobilerun_functions import ProxyRef, RunInfo
-    from mobilerun_functions.runner import RunOptions, run
-
-    _, requests = sdk
-    (tmp_path / "in.json").write_text("{}")
-    path = write_script(source("device: Device\nproxy: Proxy", 'print("MAIN")'))
-    code = run(RunOptions(
-        path=str(path), input_file=str(tmp_path / "in.json"),
-        result_file=str(tmp_path / "out.json"),
-        run_info=RunInfo(device_id="dev-1", proxy=ProxyRef("connect", "proxy-1")), cloud=True,
-    ))
-    envelope = json.loads((tmp_path / "out.json").read_text())
-    assert code == 1
-    assert envelope["error"]["message"] == "NotAvailableError: ctx.proxy has an invalid proxy id"
-    assert requests == []
+@pytest.mark.parametrize("flags,env", [
+    ([], {}),
+    (["--cloud"], {}),
+    ([], {"MOBILERUN_FUNCTIONS_ENV": "cloud"}),
+])
+def test_local_and_cloud_resolve_the_mailbox_the_same_way(
+    sdk, monkeypatch, run_script, flags, env
+):
+    responses, requests = sdk
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    responses.extend([(200, mailbox_page(OTHER, mailbox_item())), (200, OTP_OK)])
+    result = use_mailbox(run_script, ' = binding(label="work")', flags)
+    assert result.code == 0, result.err
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("GET", "/v1/mailboxes"), ("GET", otp_path(MAILBOX_ID)),
+    ]
+    assert {request.headers["authorization"] for request in requests} == {"Bearer test-key"}

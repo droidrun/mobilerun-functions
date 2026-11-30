@@ -65,6 +65,8 @@ class Credentials(Protocol):
 
 
 class Mailbox(Protocol):
+    """The owner's mailbox: the one labelled `binding(label=...)`, or their only mailbox."""
+
     @property
     def address(self) -> str | None: ...
     async def wait_for_code(
@@ -77,6 +79,8 @@ class Mailbox(Protocol):
 
 
 class Proxy(Protocol):
+    """The proxy of the run's device."""
+
     async def status(self) -> dict[str, Any]: ...
 
 
@@ -109,8 +113,13 @@ class Tasks(Protocol):
 @dataclass(frozen=True)
 class Binding:
     package: str | None = None
+    label: str | None = None
 
 
-def binding(*, package: str | None = None) -> Any:
-    """A declaration, replaced by the runner before the entry point is called."""
-    return Binding(package=package)
+def binding(*, package: str | None = None, label: str | None = None) -> Any:
+    """A declaration, replaced by the runner before the entry point is called.
+
+    `package` selects the credentials of an app; `label` selects the mailbox with that exact
+    label. The two are mutually exclusive and each applies to one interface only.
+    """
+    return Binding(package=package, label=label)
