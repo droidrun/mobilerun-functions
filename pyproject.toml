@@ -16,7 +16,7 @@ local = ["mobilerun-core[local]>=1.12.1,<2"]
 ai = ["openai>=3,<4"]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mobilerun-sdk>=6.3.1,<7", "types-PyYAML", "PyYAML>=6", "openai>=3,<4"]
+dev = ["pytest", "ruff", "mobilerun-core>=1.12.1,<2", "mobilerun-sdk>=6.3.1,<7", "types-PyYAML", "PyYAML>=6", "openai>=3,<4"]
 
 [tool.hatch.version]
 path = "mobilerun_functions/_version.py"

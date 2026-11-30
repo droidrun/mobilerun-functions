@@ -406,7 +406,7 @@ another_account: example-only
 and returns no secret value; the package is the one declared with `binding(package=...)`.
 It accepts only the run's own bound device. It refreshes state and refuses to type unless the
 bound package is the foreground app (Android package or iOS bundle id; an unknown foreground
-app is refused) and a focused element is reported with `isEditable: true`. The typing call
+app is refused) and a focused element is reported editable (`is_editable` in the core's phone state). The typing call
 raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value. A flat `name: value` entry of a local credentials file binds to the
 declared package. In the cloud, only the declared packages are read (one request per
 package); other packages' values never enter the run. The runtime reads only the declared

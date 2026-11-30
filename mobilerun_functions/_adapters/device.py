@@ -14,6 +14,19 @@ from ..bindings import UIState
 from ..errors import NotAvailableError
 
 SCREENSHOT_PREFIX = "mobilerun-screenshot-"
+# The core reports phone_state in snake_case on the cloud and local paths; the wire's
+# camelCase is only a legacy fallback.
+_LEGACY_PHONE_KEYS = {
+    "focused_element": "focusedElement",
+    "is_editable": "isEditable",
+}
+
+
+def phone_field(phone_state: dict[str, Any], key: str) -> Any:
+    """Read a phone_state fact in the core's shape (`key`), else under its legacy camelCase name."""
+    if key in phone_state:
+        return phone_state[key]
+    return phone_state.get(_LEGACY_PHONE_KEYS[key])
 
 
 class _Snapshot:
@@ -21,8 +34,9 @@ class _Snapshot:
         self.elements: list[dict[str, Any]] = raw.nodes
         self.formatted_text = json.dumps(self.elements, ensure_ascii=False)
         self.phone_state: dict[str, Any] = raw.get("phone_state") or {}
-        focused = self.phone_state.get("focusedElement")
-        self.focused_text = str(focused.get("text", "")) if isinstance(focused, dict) else ""
+        focused = phone_field(self.phone_state, "focused_element")
+        text = focused.get("text") if isinstance(focused, dict) else None
+        self.focused_text = "" if text is None else str(text)
         self.screen_width = width
         self.screen_height = height
 

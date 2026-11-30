@@ -402,6 +402,7 @@ local = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "mobilerun-core" },
     { name = "mobilerun-sdk" },
     { name = "openai" },
     { name = "pytest" },
@@ -423,6 +424,7 @@ provides-extras = ["ai", "device", "local"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "mobilerun-core", specifier = ">=1.12.1,<2" },
     { name = "mobilerun-sdk", specifier = ">=6.3.1,<7" },
     { name = "openai", specifier = ">=3,<4" },
     { name = "pytest" },
