@@ -750,60 +750,27 @@ def test_missing_return_annotation_warns_but_runs(inspect_source, run_script):
     assert run_script(source).code == 0
 
 
-# run resources: mailbox and proxy selected by CLI flags
+# the run carries no mailbox or proxy: ports find their resource from their declaration
 
-RESOURCE_MAILBOX = "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"
-RESOURCE_PROXY = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
-RUN_INFO_SOURCE = (
-    "from pydantic import BaseModel\n"
-    "from mobilerun_functions import Context, script\n"
-    "class Input(BaseModel):\n    mailbox_id: str = 'business-value'\n"
-    "@script\n"
-    "def main(input: Input, ctx: Context) -> None:\n"
-    "    print(ctx.run.mailbox_id, ctx.run.proxy)\n"
-    "    print(input.mailbox_id)\n"
-)
-
-
-def test_run_info_carries_resource_flags(run_script):
-    from mobilerun_functions import ProxyRef
-
-    r = run_script(RUN_INFO_SOURCE, extra_args=[
-        "--mailbox-id", RESOURCE_MAILBOX, "--proxy-kind", "connect", "--proxy-id", RESOURCE_PROXY,
-    ])
-    assert r.code == 0, r.err
-    assert r.out == (
-        f"{RESOURCE_MAILBOX} {ProxyRef('connect', RESOURCE_PROXY)!r}\nbusiness-value\n"
-    )
-
-
-def test_run_info_resources_default_to_none(run_script):
-    r = run_script(RUN_INFO_SOURCE)
-    assert r.code == 0, r.err
-    assert r.out == "None None\nbusiness-value\n"
-
-
-def test_byo_proxy_kind_parses_as_the_reserved_kind(run_script):
-    r = run_script(RUN_INFO_SOURCE, extra_args=[
-        "--proxy-kind", "byo", "--proxy-id", RESOURCE_PROXY,
-    ])
-    assert r.code == 0, r.err
-    assert f"ProxyRef(kind='byo', id='{RESOURCE_PROXY}')" in r.out
-
-
-@pytest.mark.parametrize("flags,message", [
-    (["--proxy-kind", "connect"], "--proxy-kind and --proxy-id must be given together"),
-    (["--proxy-id", RESOURCE_PROXY], "--proxy-kind and --proxy-id must be given together"),
-    (["--proxy-kind", "vpn", "--proxy-id", RESOURCE_PROXY], "invalid choice: 'vpn'"),
-    (["--proxy-kind", "connect", "--proxy-id", "proxy-1"], "argument --proxy-id: must be a UUID"),
-    (["--proxy-kind", "connect", "--proxy-id", f" {RESOURCE_PROXY}"], "must be a UUID"),
-    (["--mailbox-id", "mailbox-1"], "argument --mailbox-id: must be a UUID"),
-    (["--mailbox-id", RESOURCE_MAILBOX.replace("-", "")], "must be a UUID"),
+@pytest.mark.parametrize("flags", [
+    ["--mailbox-id", "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"],
+    ["--proxy-kind", "connect"],
+    ["--proxy-id", "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"],
 ])
-def test_resource_flag_misuse_is_a_usage_error_before_main(run_script, capsys, flags, message):
+def test_removed_resource_flags_are_usage_errors(run_script, capsys, flags):
     with pytest.raises(SystemExit) as info:
-        run_script(RUN_INFO_SOURCE, extra_args=flags)
+        run_script(
+            "from pydantic import BaseModel\n"
+            "from mobilerun_functions import script\n"
+            "class Input(BaseModel):\n    pass\n"
+            "@script\ndef main(input: Input) -> None:\n    pass\n",
+            extra_args=flags,
+        )
     assert info.value.code == 64
-    captured = capsys.readouterr()
-    assert message in captured.err
-    assert captured.out == ""
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+def test_run_info_has_no_resource_fields():
+    from mobilerun_functions import RunInfo
+
+    assert not {"mailbox_id", "proxy"} & set(RunInfo.__dataclass_fields__)

@@ -13,11 +13,11 @@ from ._adapters.ai import AIAdapter, ai_base_url
 from ._adapters.credentials import Credential, CredentialsAdapter, read_cloud, read_file
 from ._adapters.device import DeviceAdapter
 from ._adapters.owner import LoopOwner
-from ._adapters.resources import MailboxAdapter, ProxyAdapter
+from ._adapters.resources import MailboxAdapter, ProxyAdapter, find_mailbox
 from ._adapters.tasks import CloudTasks, RunTasks
 from ._connection import Connection
-from .bindings import AI, Credentials, Mailbox, Proxy, Tasks
-from .context import Context, DeviceTarget, RunInfo, is_uuid
+from .bindings import AI, Credentials, Device, Mailbox, Proxy, Tasks
+from .context import Context, DeviceTarget, RunInfo
 from .device import connect_device
 from .entry import EntryPoint
 from .errors import NotAvailableError
@@ -51,8 +51,13 @@ async def _resolve(
     client: Any = None
     device = None
     credential_file: list[Credential] | None = None
+    provided = ctx._provided
     for item in entry.bindings:
         member = item.name
+        if member in provided:  # given explicitly: no adapter is resolved for it
+            if item.interface is Device:
+                device = getattr(ctx, member)
+            continue
         reading_credentials = item.interface is Credentials
         try:
             remote_resource = item.interface in (Mailbox, Proxy, Tasks)
@@ -77,16 +82,11 @@ async def _resolve(
                     credentials = credential_file
                 value: Any = CredentialsAdapter(credentials, item.options.package)
             elif item.interface is Mailbox:
-                mailbox_id = ctx.run.mailbox_id
-                assert mailbox_id is not None
-                response = await client.mailboxes.retrieve(mailbox_id)
-                value = MailboxAdapter(client, mailbox_id, response.data.address, owner=owner)
+                mailbox_id, address = await find_mailbox(client, item.options.label)
+                value = MailboxAdapter(client, mailbox_id, address, owner=owner)
             elif item.interface is Proxy:
-                proxy = ctx.run.proxy
                 device_id = ctx.run.device_id
-                assert proxy is not None and device_id is not None
-                if ctx.run.mode == "live":
-                    await client.devices.proxy.connect(device_id, connect={"id": proxy.id})
+                assert device_id is not None
                 value = ProxyAdapter(client, device_id, owner)
             elif item.interface is Tasks:
                 continue  # Built below: it needs the device binding.
@@ -108,6 +108,8 @@ async def _resolve(
         except Exception as exc:
             raise NotAvailableError(member, _resolution_reason(exc, reading_credentials)) from None
     for item in entry.bindings:
+        if item.name in provided:
+            continue
         if item.interface is Tasks:
             assert device is not None
             setattr(ctx, item.name, _tasks(client, device, ctx.run, connection, owner))
@@ -120,20 +122,11 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
     run = ctx.run
     for item in entry.bindings:
         name = item.name
+        if name in ctx._provided:
+            continue
         if item.interface is Tasks and not connection.cloud:
             raise NotAvailableError(name, LOCAL_TASKS_REASON)
-        if item.interface is Mailbox:
-            if run.mailbox_id is None:
-                raise NotAvailableError(name, "this run has no mailbox")
-            if not is_uuid(run.mailbox_id):
-                raise NotAvailableError(name, "has an invalid mailbox id")
         if item.interface is Proxy:
-            if run.proxy is None:
-                raise NotAvailableError(name, "this run has no proxy")
-            if run.proxy.kind != "connect":
-                raise NotAvailableError(name, "supports only connect proxies")
-            if not is_uuid(run.proxy.id):
-                raise NotAvailableError(name, "has an invalid proxy id")
             if not _cloud_device(run, connection):
                 raise NotAvailableError(
                     name, "needs a cloud device (use --cloud or --device-target cloud)"

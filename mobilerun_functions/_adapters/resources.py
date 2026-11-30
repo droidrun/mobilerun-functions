@@ -7,12 +7,44 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..errors import NotAvailableError
 from .owner import LoopOwner
 from .tasks import POLL_INTERVAL
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+async def find_mailbox(client: Any, label: str | None) -> tuple[str, str | None]:
+    """The id and address of the owner's mailbox labelled `label`.
+
+    Without a label the owner's only mailbox. Zero or several matches are an error: the
+    function never guesses between mailboxes.
+    """
+    matches: list[Any] = []
+    page = 1
+    while True:
+        response = await client.mailboxes.list(page=page)
+        matches += [item for item in response.items if label is None or item.label == label]
+        if len(matches) > 1 or not response.pagination.has_next:
+            break
+        page += 1
+    if len(matches) == 1:
+        return str(matches[0].id), matches[0].address
+    if label is None:
+        reason = (
+            "no mailbox in this account"
+            if not matches
+            else 'several mailboxes; declare binding(label="...") to choose one'
+        )
+    else:
+        reason = (
+            f'no mailbox labelled "{label}"'
+            if not matches
+            else f'several mailboxes are labelled "{label}"'
+        )
+    raise NotAvailableError("mailbox", reason)
 
 
 class MailboxAdapter:
