@@ -86,15 +86,12 @@ def _validate_options(name: str, interface: type, options: Binding) -> None:
 
 def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     interfaces = {item.interface for item in items}
-    labels = [item.options.label for item in items if item.interface is Mailbox]
-    label = {"mailboxLabel": labels[0]} if labels and labels[0] is not None else {}
     return {
         "device": Device in interfaces,
         "credentials": sorted({
             item.options.package for item in items if item.interface is Credentials
         }),
         "mailbox": Mailbox in interfaces,
-        **label,
         "proxy": Proxy in interfaces,
         "tasks": Tasks in interfaces,
         "ai": AI in interfaces,

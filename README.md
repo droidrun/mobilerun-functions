@@ -315,10 +315,11 @@ implementation, other field type, or concrete instance in `Ctx` fails `inspect` 
 `inspect` always emits `requires`, including for legacy scripts and scripts without `ctx`:
 
 ```json
-{"device": true, "credentials": ["com.example.app"], "mailbox": true, "mailboxLabel": "signup", "proxy": true, "tasks": true, "ai": true}
+{"device": true, "credentials": ["com.example.app"], "mailbox": true, "proxy": true, "tasks": true, "ai": true}
 ```
 
-`mailboxLabel` is present only when the `Mailbox` binding declares a label.
+A `Mailbox` binding reports `"mailbox": true` whether or not it declares a label; the label is
+not part of `requires`.
 
 Packages are sorted and unique. Legacy scripts and scripts without `ctx` get all false and
 an empty credentials list. The platform can use this declaration for admission.

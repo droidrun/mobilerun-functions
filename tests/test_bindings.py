@@ -56,23 +56,15 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
 
 
-def test_inspect_reports_the_mailbox_label_next_to_the_flag(inspect_source):
-    code, out, err = inspect_source(source('email: Mailbox = binding(label="work")'))
-    assert code == 0, err
-    requires = json.loads(out)["requires"]
-    assert requires["mailbox"] is True
-    assert requires["mailboxLabel"] == "work"
-    assert requires == {
-        "device": False, "credentials": [], "mailbox": True, "mailboxLabel": "work",
-        "proxy": False, "tasks": False, "ai": False,
+def test_requires_is_the_same_with_and_without_a_mailbox_label(inspect_source):
+    expected = {
+        "device": False, "credentials": [], "mailbox": True, "proxy": False, "tasks": False,
+        "ai": False,
     }
-
-
-@pytest.mark.parametrize("fields", ["email: Mailbox", "phone: Device", "pass"])
-def test_inspect_has_no_label_key_without_a_label(inspect_source, fields):
-    code, out, err = inspect_source(source(fields))
-    assert code == 0, err
-    assert "mailboxLabel" not in json.loads(out)["requires"]
+    for declaration in ("email: Mailbox", 'email: Mailbox = binding(label="work")'):
+        code, out, err = inspect_source(source(declaration))
+        assert code == 0, err
+        assert json.loads(out)["requires"] == expected
 
 
 @pytest.mark.parametrize("signature", ["input: Input", "input: Input, ctx: Context"])
