@@ -51,7 +51,7 @@ class FakeCore:
 
 def focused_device(foreground=None, **methods):
     """A device with an editable focused field; `foreground` replaces the app identifier keys."""
-    phone_state = {"focusedElement": {"text": ""}, "isEditable": True}
+    phone_state = {"focused_element": {"text": ""}, "is_editable": True}
     phone_state.update(foreground or {"packageName": "com.example"})
     raw = {"phone_state": phone_state}
     ui = types.SimpleNamespace(nodes=[], get=raw.get)
@@ -441,7 +441,7 @@ def test_binding_state_current_requires_refresh(fake_core, run_script):
 def test_binding_state_refresh_returns_and_caches_six_attributes(fake_core, run_script):
     from test_bindings import source
 
-    raw = {"phone_state": {"focusedElement": {"text": "focused"}}}
+    raw = {"phone_state": {"focused_element": {"text": "focused"}}}
     ui = types.SimpleNamespace(nodes=[{"text": "Hello"}], get=raw.get)
     calls = []
     fake_core.device = types.SimpleNamespace(
@@ -457,7 +457,7 @@ print(state.elements, state.formatted_text, state.focused_text, state.phone_stat
     assert result.code == 0, result.err
     assert result.out == (
         "True\n[{'text': 'Hello'}] [{\"text\": \"Hello\"}] focused "
-        "{'focusedElement': {'text': 'focused'}} 1080 1920\n"
+        "{'focused_element': {'text': 'focused'}} 1080 1920\n"
     )
     assert calls == ["ui"]
 
@@ -634,9 +634,9 @@ def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
 
 
 @pytest.mark.parametrize("phone_state", [
-    {"focusedElement": {"text": "search"}, "isEditable": False},
-    {"focusedElement": None, "isEditable": True},
-    {"focusedElement": "not-a-field", "isEditable": True},
+    {"focused_element": {"text": "search"}, "is_editable": False},
+    {"focused_element": None, "is_editable": True},
+    {"focused_element": "not-a-field", "is_editable": True},
 ])
 def test_credentials_refuse_unfocused_input(
     fake_core, fake_local, tmp_path, run_script, phone_state
@@ -717,7 +717,9 @@ def test_credentials_type_into_an_empty_focused_element_dict(
     fake_core, fake_local, tmp_path, run_script
 ):
     typed = []
-    raw = {"phone_state": {"focusedElement": {}, "isEditable": True, "packageName": "com.example"}}
+    raw = {
+        "phone_state": {"focused_element": {}, "is_editable": True, "package_name": "com.example"}
+    }
     ui = types.SimpleNamespace(nodes=[], get=raw.get)
     fake_core.device = types.SimpleNamespace(
         ui=lambda: ui, screen_size=lambda: (1080, 1920),

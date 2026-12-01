@@ -97,9 +97,14 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` has `FakeDevice` (records its calls in `calls`), `FakeMailbox`
-(returns the queued `codes`) and `FakeProxy`; any object with the interface's methods works too.
-Give the ports to the `Context` for a direct call:
+`mobilerun_functions.testing` has a fake for every port and works after a bare
+`pip install mobilerun-functions` (no extras): `FakeDevice` (records its calls in `calls`),
+`FakeMailbox` (returns the queued `codes`), `FakeProxy`, `FakeCredentials` (entries per package
+and name; `list()` shows field names without values and `type_field` records
+`(package, name, field)` in `typed`, never the value), `FakeTasks` (returns a configured result,
+validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
+`base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
+methods works too. Give the ports to the `Context` for a direct call:
 
 ```python
 import asyncio
@@ -127,6 +132,39 @@ envelope = run_script(
     "signup.py", {"name": "Ada"}, device=FakeDevice(), mailbox=FakeMailbox(codes=["123456"])
 )
 assert envelope["ok"] is True
+```
+
+A script that uses every port runs the same way, with only the adapters swapped:
+
+```python
+from mobilerun_functions.testing import (
+    FakeAI,
+    FakeCredentials,
+    FakeDevice,
+    FakeMailbox,
+    FakeProxy,
+    FakeTasks,
+    run_script,
+)
+
+device, credentials, tasks = (
+    FakeDevice(),
+    FakeCredentials({"com.example.app": {"login": {"user": "ada", "password": "s3cret"}}}),
+    FakeTasks(answer="signed in", output={"confirmed": True}),
+)
+envelope = run_script(
+    "signup.py",
+    {"name": "Ada"},
+    device=device,
+    credentials=credentials,
+    mailbox=FakeMailbox(codes=["123456"]),
+    proxy=FakeProxy({"connected": True}),
+    tasks=tasks,
+    ai=FakeAI(),
+)
+assert envelope["ok"] is True
+assert credentials.typed == [("com.example.app", "login", "password")]
+assert tasks.calls[0]["task"] == "Check the confirmation"
 ```
 
 A name that is not a binding of the script raises `TypeError` (`Context`) or `RunnerFault`
@@ -368,7 +406,7 @@ another_account: example-only
 and returns no secret value; the package is the one declared with `binding(package=...)`.
 It accepts only the run's own bound device. It refreshes state and refuses to type unless the
 bound package is the foreground app (Android package or iOS bundle id; an unknown foreground
-app is refused) and a focused element is reported with `isEditable: true`. The typing call
+app is refused) and a focused element is reported editable (`is_editable` in the core's phone state). The typing call
 raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value. A flat `name: value` entry of a local credentials file binds to the
 declared package. In the cloud, only the declared packages are read (one request per
 package); other packages' values never enter the run. The runtime reads only the declared

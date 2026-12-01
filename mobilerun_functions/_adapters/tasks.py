@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 from uuid import uuid4
 
-from mobilerun_sdk._utils import path_template
 from pydantic import BaseModel, ValidationError
 
 from ..errors import NotAvailableError
@@ -161,6 +160,8 @@ class RunTasks(_Tasks):
 
 
 def _path(template: str, **ids: Any) -> str:
+    from mobilerun_sdk._utils import path_template  # lazy: needs the [device] extra
+
     try:
         return path_template(template, **{key: str(value) for key, value in ids.items()})
     except ValueError:
