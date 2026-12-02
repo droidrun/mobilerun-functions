@@ -160,11 +160,13 @@ class RunTasks(_Tasks):
         return data
 
 
-def _path(template: str, **ids: Any) -> str:
+def _path(
+    template: str, *, member: str = "tasks", what: str = "run or task id", **ids: Any
+) -> str:
     try:
         return path_template(template, **{key: str(value) for key, value in ids.items()})
     except ValueError:
-        raise NotAvailableError("tasks", "run or task id is not a valid path segment") from None
+        raise NotAvailableError(member, f"{what} is not a valid path segment") from None
 
 
 async def _poll(

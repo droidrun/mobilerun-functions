@@ -27,6 +27,7 @@ from pydantic import (
     ValidationError,
 )
 
+from ._adapters.outputs import run_outputs
 from ._connection import Connection
 from ._constants import (
     ERROR_MESSAGE_MAX_CHARS,
@@ -109,6 +110,7 @@ class RunOptions:
     dataset_file: str | None = None
     cloud: bool = False
     credentials_file: str | None = None
+    files_dir: str | None = None
 
 
 class _StateMeta(BaseModel):
@@ -256,8 +258,10 @@ def _execute(
 ) -> tuple[dict[str, Any], int]:
     state = _read_state(opts.state_file)
     raw_input = _read_input(opts.input_file)
+    files, artifacts = run_outputs(connection, opts.run_info.run_id, opts.files_dir)
     ctx = entry.context_model(
-        run=opts.run_info, state=state, dataset=DatasetSink(dataset, entry.item_type)
+        run=opts.run_info, state=state, dataset=DatasetSink(dataset, entry.item_type),
+        files=files, artifacts=artifacts,
     )
     try:
         try:
