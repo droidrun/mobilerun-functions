@@ -93,6 +93,13 @@ def test_a_directly_built_context_records_for_the_authors_own_tests():
     assert ctx.artifacts.added == [by_file, by_id]
 
 
+def test_a_local_upload_leaves_the_callers_file_where_it_stood():
+    handle = io.BytesIO(b"HEADabc")
+    handle.seek(4)
+    file = asyncio.run(Context(RunInfo()).files.upload("a.txt", "text/plain", handle))
+    assert file.size_bytes == 3 and handle.tell() == 4
+
+
 def test_local_sinks_are_the_default_members_of_every_context():
     ctx = Context(RunInfo())
     assert isinstance(ctx.files, LocalFiles)

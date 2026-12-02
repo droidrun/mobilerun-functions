@@ -1136,10 +1136,12 @@ def test_programmatic_proxy_id_is_validated(sdk, core, tmp_path, write_script):
 RUN_ID = "5f0c3d7e-8a1b-4c2d-9e3f-4a5b6c7d8e9f"
 FILE_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
 OTHER_FILE_ID = "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d"
+THIRD_FILE_ID = "7e6d5c4b-3a29-4817-9605-f4e3d2c1b0a9"
 RUN_ARGS = ["--run-id", RUN_ID]
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SIGNED = {"content-type": XLSX_MIME, "content-length": "7", "if-none-match": "*"}
 SIGNED_ABC = {"content-type": "text/plain", "content-length": "3"}
+CREATE_ONLY_ABC = {**SIGNED_ABC, "if-none-match": "*"}
 FILES_PATH = f"/v1/compute/runs/{RUN_ID}/files"
 OUTPUTS_BEFORE = """
 import io
@@ -1305,6 +1307,79 @@ def test_a_failed_put_is_typed_and_a_retry_with_its_key_repeats_the_same_create(
     assert [put["body"] for put in upload_server.requests] == [b"abc", b"abc"]
 
 
+def test_a_create_only_target_that_already_holds_the_bytes_goes_on_to_confirm(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.extend([(500, {}), (412, {})])  # bytes stored, first answer lost
+    responses.extend([
+        created(upload_server.url(), CREATE_ONLY_ABC),
+        created(upload_server.url(), CREATE_ONLY_ABC),
+        confirmed(),
+    ])
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            key = error.idempotency_key
+        file = await ctx.files.upload("a.txt", "text/plain", b"abc", idempotency_key=key)
+        print(file.id)
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == f"{FILE_ID}\n"
+    assert [request.url.path for request in requests] == [
+        FILES_PATH, FILES_PATH, f"{FILES_PATH}/{FILE_ID}/confirm",
+    ]
+    assert requests[0].headers["idempotency-key"] == requests[1].headers["idempotency-key"]
+    assert len(upload_server.requests) == 2
+
+
+def test_a_412_from_a_target_that_is_not_create_only_is_a_failed_upload(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.append((412, {}))
+    responses.append(created(upload_server.url(), SIGNED_ABC))
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            print(error.status_code)
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == "412\n"
+    assert len(requests) == 1
+
+
+def test_a_retry_with_the_same_open_file_repeats_the_same_size_key_and_bytes(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.append((500, {}))
+    responses.extend([
+        created(upload_server.url(), SIGNED_ABC), created(upload_server.url(), SIGNED_ABC),
+        confirmed(),
+    ])
+    result = run_script(outputs_script("""
+        handle = io.BytesIO(b"HEADabc")
+        handle.seek(4)
+        try:
+            await ctx.files.upload("a.txt", "text/plain", handle)
+        except FileUploadError as error:
+            key = error.idempotency_key
+        position = handle.tell()
+        file = await ctx.files.upload("a.txt", "text/plain", handle, idempotency_key=key)
+        print(json.dumps([position, file.id]))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert json.loads(result.out) == [4, FILE_ID]
+    first, second = requests[0], requests[1]
+    assert first.content == second.content
+    assert json.loads(first.content)["sizeBytes"] == 3
+    assert first.headers["idempotency-key"] == second.headers["idempotency-key"]
+    assert [put["body"] for put in upload_server.requests] == [b"abc", b"abc"]
+
+
 def test_a_put_that_cannot_connect_is_typed_and_never_names_the_signed_address(
     hosted, run_script
 ):
@@ -1379,14 +1454,14 @@ def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_
     responses.extend([
         (201, {"data": {"fileId": FILE_ID, "kind": "output"}}),
         (200, {"data": {"fileId": OTHER_FILE_ID, "kind": "output"}}),
-        (201, {"data": {"fileId": OTHER_FILE_ID, "kind": "screenshot"}}),
+        (201, {"data": {"fileId": THIRD_FILE_ID, "kind": "screenshot"}}),
     ])
     result = run_script(outputs_script(f"""
         file = File(id="{FILE_ID}", filename="a", mime_type="text/plain", size_bytes=1)
         refs = [
             await ctx.artifacts.add(file),
             await ctx.artifacts.add("{OTHER_FILE_ID}"),
-            await ctx.artifacts.add("{OTHER_FILE_ID}", "screenshot"),
+            await ctx.artifacts.add("{THIRD_FILE_ID}", "screenshot"),
         ]
         print(json.dumps([ref.model_dump(by_alias=True) for ref in refs]))
     """), extra_args=RUN_ARGS)
@@ -1394,7 +1469,7 @@ def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_
     assert json.loads(result.out) == [
         {"fileId": FILE_ID, "kind": "output"},
         {"fileId": OTHER_FILE_ID, "kind": "output"},
-        {"fileId": OTHER_FILE_ID, "kind": "screenshot"},
+        {"fileId": THIRD_FILE_ID, "kind": "screenshot"},
     ]
     assert [(request.method, request.url.path) for request in requests] == [
         ("POST", f"/v1/compute/runs/{RUN_ID}/artifacts")
@@ -1402,7 +1477,7 @@ def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_
     assert [json.loads(request.content) for request in requests] == [
         {"fileId": FILE_ID, "kind": "output"},
         {"fileId": OTHER_FILE_ID, "kind": "output"},
-        {"fileId": OTHER_FILE_ID, "kind": "screenshot"},
+        {"fileId": THIRD_FILE_ID, "kind": "screenshot"},
     ]
 
 

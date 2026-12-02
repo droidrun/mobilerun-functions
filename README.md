@@ -431,7 +431,8 @@ async def main(input: Input, ctx: Context) -> Output:
   (`id`, `filename`, `mime_type`, `size_bytes`, `status`, `expires_at`, ...) exactly as the
   platform describes it. Without a key every call makes a new File. If storing the bytes
   fails, `FileUploadError` carries its `idempotency_key`: call `upload` again with that key
-  and the same details to finish the same File.
+  and the same details to finish the same File; a file you passed is put back where it
+  started, so the same handle works again, and bytes the platform already holds are not sent twice.
 - `await ctx.artifacts.add(file_or_id, kind="output") -> ArtifactRef` registers an existing
   File, one this run uploaded or any other File of the run's owner that the platform allows,
   with `kind` `output`, `screenshot` or `recording`. Adding the same File and kind again

@@ -28,6 +28,7 @@ RUN_FILES_PATH = "/compute/runs/{run_id}/files"
 RUN_FILE_CONFIRM_PATH = RUN_FILES_PATH + "/{file_id}/confirm"
 RUN_ARTIFACTS_PATH = "/compute/runs/{run_id}/artifacts"
 UPLOAD_TIMEOUT = 60.0
+PRECONDITION_FAILED = 412
 
 
 class RunApi:
@@ -106,7 +107,11 @@ class HostedFiles:
             )
             # `upload` is null once the bytes are stored or the upload window is over.
             if created["upload"] is not None:
-                await _put(created["upload"], payload, key)
+                try:
+                    await _put(created["upload"], payload, key)
+                finally:
+                    # A retry with the same key measures the same file again.
+                    payload.rewind()
             confirm = self._api.path(RUN_FILE_CONFIRM_PATH, "files", file_id=created["file"]["id"])
             confirmed = await self._api.post(client, confirm)
         return File.model_validate(confirmed)
@@ -115,7 +120,8 @@ class HostedFiles:
 async def _put(upload: dict[str, Any], payload: Payload, key: str) -> None:
     """One PUT with the signed headers and no others; the run's key never goes to this address."""
     headers = dict(upload["headers"])
-    if "content-length" not in {name.lower() for name in headers}:
+    lowered = {name.lower() for name in headers}
+    if "content-length" not in lowered:
         headers["content-length"] = str(payload.size)
     try:
         async with httpx.AsyncClient(timeout=UPLOAD_TIMEOUT, follow_redirects=False) as http:
@@ -125,6 +131,8 @@ async def _put(upload: dict[str, Any], payload: Payload, key: str) -> None:
         raise FileUploadError(
             f"the upload request failed: {type(exc).__name__}", None, key
         ) from None
+    if response.status_code == PRECONDITION_FAILED and "if-none-match" in lowered:
+        return  # A create-only target refuses a second write: the bytes are already stored.
     if not response.is_success:
         raise FileUploadError(
             f"the upload was refused with status {response.status_code}",
