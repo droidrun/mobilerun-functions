@@ -19,6 +19,7 @@ from ._io import atomic_write_text, dumps_json, one_line
 from .dataset import DatasetSink
 from .device import connect_device
 from .errors import NotAvailableError
+from .files import LocalArtifacts, LocalFiles, RunArtifacts, RunFiles
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
@@ -162,11 +163,15 @@ class Context:
         log: Log | None = None,
         state: State | None = None,
         dataset: DatasetSink | None = None,
+        files: RunFiles | None = None,
+        artifacts: RunArtifacts | None = None,
     ) -> None:
         self.run = run
         self.log = log if log is not None else Log()
         self.state = state if state is not None else State()
         self.dataset = dataset if dataset is not None else DatasetSink()
+        self.files = files if files is not None else LocalFiles()
+        self.artifacts = artifacts if artifacts is not None else LocalArtifacts()
         self._partial_reason: str | None = None
         self._device: Device | None = None
         self._device_warned = False
@@ -203,10 +208,6 @@ class Context:
     @property
     def credentials(self) -> NoReturn:
         raise NotAvailableError("credentials")
-
-    @property
-    def files(self) -> NoReturn:
-        raise NotAvailableError("files")
 
     @property
     def ai(self) -> NoReturn:

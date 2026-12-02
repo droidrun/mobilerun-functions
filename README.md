@@ -396,6 +396,65 @@ own key. Local execution without `--cloud` fails before `main` with
 
 No ctx method buys, creates, or deletes resources. Tasks consume usage like any task.
 
+### Files and artifacts
+
+`ctx.files` and `ctx.artifacts` need no declaration in your `Ctx`. A **File** is a stored
+object; creating one does not make it part of the run's result. An **artifact** is the run's
+reference `{fileId, kind}` to a File, and the run's result lists exactly the artifacts you
+add. (This is not the routine step `files.upload`, which stores an agent file.)
+
+```python
+from pydantic import BaseModel
+from mobilerun_functions import Context, script
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+class Input(BaseModel):
+    customers: list[str]
+
+class Output(BaseModel):
+    file_id: str
+
+def build_workbook(customers: list[str]) -> bytes:
+    ...  # your code (openpyxl, xlsxwriter, ...): returns the .xlsx bytes
+
+@script
+async def main(input: Input, ctx: Context) -> Output:
+    file = await ctx.files.upload("kunden.xlsx", XLSX_MIME, build_workbook(input.customers))
+    ref = await ctx.artifacts.add(file)  # or ctx.artifacts.add(file_id) for an existing File
+    return Output(file_id=ref.file_id)
+```
+
+- `await ctx.files.upload(name, mime_type, data, *, idempotency_key=None) -> File` creates a
+  File of the run, stores `data` (`bytes`, or a seekable binary file that is streamed in
+  1 MiB chunks) at the address the platform signs, confirms it and returns the `File`
+  (`id`, `filename`, `mime_type`, `size_bytes`, `status`, `expires_at`, ...) exactly as the
+  platform describes it. Without a key every call makes a new File. If storing the bytes
+  fails, `FileUploadError` carries its `idempotency_key`: call `upload` again with that key
+  and the same details to finish the same File; a file you passed is put back where it
+  started, so the same handle works again, and bytes the platform already holds are not sent twice.
+- `await ctx.artifacts.add(file_or_id, kind="output") -> ArtifactRef` registers an existing
+  File, one this run uploaded or any other File of the run's owner that the platform allows,
+  with `kind` `output`, `screenshot` or `recording`. Adding the same File and kind again
+  returns the same artifact. The File is not changed.
+- The SDK checks nothing about size, type, quota or eligibility: the platform decides and its
+  error code arrives as a typed exception, all subclasses of `RunOutputError` with `.code`,
+  `.message`, `.status_code` and `.retry_after_seconds`, for example `RunNotActiveError`,
+  `RunFilesLimitReachedError`, `StorageLimitReachedError`, `ArtifactFileNotFoundError`,
+  `ArtifactFileExpiredError`, `ArtifactFileNotEligibleError`, `ArtifactLimitReachedError`
+  and `ArtifactKindConflictError`. A code without its own class raises `RunOutputError`.
+- A key the run's version provides itself needs the `file` permissions `create` (upload) and
+  `share` (add), or the platform answers 403.
+- The run's key never goes to the storage address, and redirects from it are not followed.
+
+Outside a hosted run (`run` without the platform, also with `--cloud`) nothing reaches the
+platform. `ctx.files` and `ctx.artifacts` are local sinks that record what the script does:
+`ctx.files.uploads` holds each `RecordedUpload(file, data, path)` and `ctx.artifacts.added`
+the `ArtifactRef`s. Their File ids are `local-1`, `local-2`, ... and never look like platform
+ids; `ctx.artifacts.add` records any id you give it without checking it. `--files-dir DIR`
+also writes each upload to `DIR/<id>-<name>` (the folder must exist). A `Context(RunInfo())`
+you build in your own tests has the same sinks.
+
 ### Legacy Context
 
 
@@ -417,7 +476,8 @@ No ctx method buys, creates, or deletes resources. Tasks consume usage like any 
 | `dataset.push(item)` | Validates and emits an item for a dataset entry point; buffers without a file. |
 | `partial(reason)` | Marks a successful run incomplete; the last reason wins. |
 | `device()` | Deprecated: connects once and returns the run's `mobilerun_core.Device`; see below. |
-| `credentials` / `files` / `ai` | Legacy stubs raise `NotAvailableError`; declare `credentials` or `ai` in your `Ctx` to get the binding. |
+| `files.upload(name, mime_type, data)` / `artifacts.add(file_or_id, kind)` | Create a File of the run and register an artifact; see Files and artifacts. |
+| `credentials` / `ai` | Legacy stubs raise `NotAvailableError`; declare `credentials` or `ai` in your `Ctx` to get the binding. |
 
 ### Control the device
 
@@ -568,6 +628,7 @@ exception as `import_failed` and exits 3.
 | `--result-file` | Required envelope output path (written atomically). |
 | `--state-file` | Prior state file, may not exist on the first run. |
 | `--dataset-file` | Incremental JSON Lines output (truncated at start). |
+| `--files-dir` | Existing folder that receives `ctx.files` uploads of a local run. |
 | `--run-id` | Run identifier; `local`. |
 | `--attempt` | Attempt number; `1`. |
 | `--mode` | `live`, `dry_run`, `verification`; `live`. |

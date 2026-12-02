@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import socket
 import sys
+import threading
 import types
 import uuid
 from collections import deque
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from mobilerun_sdk import AsyncMobilerun as SDKClient
+from script_source import script_source
 from test_bindings import source
 from test_device import FakeCore, focused_device
 
@@ -1123,4 +1128,446 @@ def test_programmatic_proxy_id_is_validated(sdk, core, tmp_path, write_script):
     envelope = json.loads((tmp_path / "out.json").read_text())
     assert code == 1
     assert envelope["error"]["message"] == "NotAvailableError: ctx.proxy has an invalid proxy id"
+    assert requests == []
+
+
+# run files and artifacts (platform)
+
+RUN_ID = "5f0c3d7e-8a1b-4c2d-9e3f-4a5b6c7d8e9f"
+FILE_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
+OTHER_FILE_ID = "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d"
+THIRD_FILE_ID = "7e6d5c4b-3a29-4817-9605-f4e3d2c1b0a9"
+RUN_ARGS = ["--run-id", RUN_ID]
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+SIGNED = {"content-type": XLSX_MIME, "content-length": "7", "if-none-match": "*"}
+SIGNED_ABC = {"content-type": "text/plain", "content-length": "3"}
+CREATE_ONLY_ABC = {**SIGNED_ABC, "if-none-match": "*"}
+FILES_PATH = f"/v1/compute/runs/{RUN_ID}/files"
+OUTPUTS_BEFORE = """
+import io
+import json
+from mobilerun_functions import (
+    ArtifactRef, File, FileUploadError, NotAvailableError, RunOutputError,
+)
+"""
+
+
+def api_file(status="pending", file_id=FILE_ID, **fields):
+    """The File of sandbox-api's openapi.json (8a472ba), `POST /compute/runs/{runId}/files`."""
+    return {
+        "id": file_id, "purpose": "sandbox_run_output", "filename": "kunden.xlsx",
+        "mimeType": XLSX_MIME, "sizeBytes": 7, "md5": None, "status": status,
+        "attachedTo": {"type": "run", "id": RUN_ID}, "source": "user", "createdBy": None,
+        "billed": False, "createdAt": "2026-12-02T10:00:00.000Z",
+        "expiresAt": "2026-12-09T10:00:00.000Z", "deletedAt": None, "deleteReason": None,
+        "url": f"/v1/files/{file_id}", **fields,
+    }
+
+
+def created(url, headers=None):
+    upload = None if url is None else {
+        "method": "PUT", "url": url, "headers": SIGNED if headers is None else headers,
+        "expiresAt": "2026-12-02T10:15:00.000Z",
+    }
+    return (201, {"data": {"file": api_file(), "upload": upload}})
+
+
+def confirmed():
+    return (200, {"data": api_file("ready")})
+
+
+def outputs_script(body, *, is_async=True):
+    return script_source(body, ret="None", is_async=is_async, before=OUTPUTS_BEFORE)
+
+
+class UploadServer:
+    """The signed address: records each PUT as the wire carried it."""
+
+    def __init__(self):
+        self.requests = []
+        self.replies = deque()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_PUT(self):
+                headers = {key.lower(): value for key, value in self.headers.items()}
+                length = int(headers.get("content-length", 0))
+                body = self.rfile.read(length) if "transfer-encoding" not in headers else None
+                outer.requests.append({"path": self.path, "headers": headers, "body": body})
+                status, reply_headers = outer.replies.popleft() if outer.replies else (200, {})
+                self.send_response(status)
+                for key, value in reply_headers.items():
+                    self.send_header(key, value)
+                self.send_header("content-length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def url(self, path="/object?sig=signed-secret"):
+        return f"http://127.0.0.1:{self._server.server_port}{path}"
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def upload_server(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    server = UploadServer()
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def hosted(sdk, upload_server, monkeypatch):
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    return sdk
+
+
+def closed_port_url():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://127.0.0.1:{port}/object?sig=signed-secret"
+
+
+def test_upload_creates_puts_with_the_signed_headers_and_confirms(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    responses.extend([created(upload_server.url()), confirmed()])
+    result = run_script(outputs_script(f"""
+        file = await ctx.files.upload("kunden.xlsx", "{XLSX_MIME}", b"PK-xlsx")
+        print(file.model_dump_json(by_alias=True))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("POST", FILES_PATH), ("POST", f"{FILES_PATH}/{FILE_ID}/confirm"),
+    ]
+    assert json.loads(requests[0].content) == {
+        "filename": "kunden.xlsx", "mimeType": XLSX_MIME, "sizeBytes": 7,
+    }
+    assert requests[0].headers["authorization"] == "Bearer test-key"
+    assert re.fullmatch(r"[\x21-\x7e]{1,255}", requests[0].headers["idempotency-key"])
+    (put,) = upload_server.requests
+    assert put["path"] == "/object?sig=signed-secret"
+    assert put["body"] == b"PK-xlsx"
+    assert {key: put["headers"][key] for key in SIGNED} == SIGNED
+    assert "authorization" not in put["headers"] and "test-key" not in str(put["headers"])
+    file = json.loads(result.out)
+    assert (file["id"], file["status"], file["expiresAt"]) == (
+        FILE_ID, "ready", "2026-12-09T10:00:00Z",
+    )
+
+
+def test_upload_after_the_bytes_are_stored_skips_the_put_and_confirms(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    responses.extend([created(None), confirmed()])
+    result = run_script(outputs_script(f"""
+        file = await ctx.files.upload("kunden.xlsx", "{XLSX_MIME}", b"PK-xlsx")
+        print(file.id)
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == f"{FILE_ID}\n"
+    assert upload_server.requests == []
+    assert [request.url.path for request in requests][-1] == f"{FILES_PATH}/{FILE_ID}/confirm"
+
+
+def test_a_failed_put_is_typed_and_a_retry_with_its_key_repeats_the_same_create(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.append((500, {}))
+    responses.extend([
+        created(upload_server.url(), SIGNED_ABC), created(upload_server.url(), SIGNED_ABC),
+        confirmed(),
+    ])
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            failure = [error.idempotency_key, error.status_code, error.code, str(error)]
+        file = await ctx.files.upload("a.txt", "text/plain", b"abc", idempotency_key=failure[0])
+        print(json.dumps([failure, file.id]))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    (key, status, code, message), file_id = json.loads(result.out)
+    assert (status, code, file_id) == (500, "file_upload_failed", FILE_ID)
+    assert "signed-secret" not in message
+    first, second = requests[0], requests[1]
+    assert first.headers["idempotency-key"] == second.headers["idempotency-key"] == key
+    assert first.content == second.content
+    assert [put["body"] for put in upload_server.requests] == [b"abc", b"abc"]
+
+
+def test_a_create_only_target_that_already_holds_the_bytes_goes_on_to_confirm(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.extend([(500, {}), (412, {})])  # bytes stored, first answer lost
+    responses.extend([
+        created(upload_server.url(), CREATE_ONLY_ABC),
+        created(upload_server.url(), CREATE_ONLY_ABC),
+        confirmed(),
+    ])
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            key = error.idempotency_key
+        file = await ctx.files.upload("a.txt", "text/plain", b"abc", idempotency_key=key)
+        print(file.id)
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == f"{FILE_ID}\n"
+    assert [request.url.path for request in requests] == [
+        FILES_PATH, FILES_PATH, f"{FILES_PATH}/{FILE_ID}/confirm",
+    ]
+    assert requests[0].headers["idempotency-key"] == requests[1].headers["idempotency-key"]
+    assert len(upload_server.requests) == 2
+
+
+def test_a_412_from_a_target_that_is_not_create_only_is_a_failed_upload(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.append((412, {}))
+    responses.append(created(upload_server.url(), SIGNED_ABC))
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            print(error.status_code)
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == "412\n"
+    assert len(requests) == 1
+
+
+def test_a_retry_with_the_same_open_file_repeats_the_same_size_key_and_bytes(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    upload_server.replies.append((500, {}))
+    responses.extend([
+        created(upload_server.url(), SIGNED_ABC), created(upload_server.url(), SIGNED_ABC),
+        confirmed(),
+    ])
+    result = run_script(outputs_script("""
+        handle = io.BytesIO(b"HEADabc")
+        handle.seek(4)
+        try:
+            await ctx.files.upload("a.txt", "text/plain", handle)
+        except FileUploadError as error:
+            key = error.idempotency_key
+        position = handle.tell()
+        file = await ctx.files.upload("a.txt", "text/plain", handle, idempotency_key=key)
+        print(json.dumps([position, file.id]))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert json.loads(result.out) == [4, FILE_ID]
+    first, second = requests[0], requests[1]
+    assert first.content == second.content
+    assert json.loads(first.content)["sizeBytes"] == 3
+    assert first.headers["idempotency-key"] == second.headers["idempotency-key"]
+    assert [put["body"] for put in upload_server.requests] == [b"abc", b"abc"]
+
+
+def test_a_put_that_cannot_connect_is_typed_and_never_names_the_signed_address(
+    hosted, run_script
+):
+    responses, _ = hosted
+    responses.append(created(closed_port_url(), SIGNED_ABC))
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            print(json.dumps([error.status_code, str(error)]))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    status, message = json.loads(result.out)
+    assert status is None and "ConnectError" in message
+    assert "signed-secret" not in message + result.err and "127.0.0.1" not in message
+
+
+def test_a_redirect_from_the_signed_address_is_not_followed(hosted, upload_server, run_script):
+    responses, _ = hosted
+    upload_server.replies.append((307, {"Location": upload_server.url("/elsewhere")}))
+    responses.append(created(upload_server.url(), SIGNED_ABC))
+    result = run_script(outputs_script("""
+        try:
+            await ctx.files.upload("a.txt", "text/plain", b"abc")
+        except FileUploadError as error:
+            print(error.status_code)
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == "307\n"
+    assert [put["path"] for put in upload_server.requests] == ["/object?sig=signed-secret"]
+
+
+def test_a_file_is_streamed_with_its_length_when_the_signed_headers_have_none(
+    hosted, upload_server, run_script
+):
+    size = 3 * 1024 * 1024 + 1
+    responses, requests = hosted
+    responses.extend([
+        created(upload_server.url(), {"content-type": "application/octet-stream"}), confirmed(),
+    ])
+    result = run_script(outputs_script(f"""
+        data = b"z" * {size}
+        await ctx.files.upload("big.bin", "application/octet-stream", io.BytesIO(data))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert json.loads(requests[0].content)["sizeBytes"] == size
+    (put,) = upload_server.requests
+    assert put["headers"]["content-length"] == str(size)
+    assert "transfer-encoding" not in put["headers"]
+    assert put["body"] == b"z" * size
+
+
+def test_every_upload_gets_its_own_key_unless_the_caller_gives_one(
+    hosted, upload_server, run_script
+):
+    responses, requests = hosted
+    for _ in range(3):
+        responses.extend([created(None), confirmed()])
+    result = run_script(outputs_script("""
+        await ctx.files.upload("a.txt", "text/plain", b"abc")
+        await ctx.files.upload("a.txt", "text/plain", b"abc")
+        await ctx.files.upload("a.txt", "text/plain", b"abc", idempotency_key="my-key-1")
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    keys = [request.headers["idempotency-key"] for request in requests if "confirm" not in
+            request.url.path]
+    assert keys[0] != keys[1] and keys[2] == "my-key-1"
+
+
+def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_script):
+    responses, requests = hosted
+    responses.extend([
+        (201, {"data": {"fileId": FILE_ID, "kind": "output"}}),
+        (200, {"data": {"fileId": OTHER_FILE_ID, "kind": "output"}}),
+        (201, {"data": {"fileId": THIRD_FILE_ID, "kind": "screenshot"}}),
+    ])
+    result = run_script(outputs_script(f"""
+        file = File(id="{FILE_ID}", filename="a", mime_type="text/plain", size_bytes=1)
+        refs = [
+            await ctx.artifacts.add(file),
+            await ctx.artifacts.add("{OTHER_FILE_ID}"),
+            await ctx.artifacts.add("{THIRD_FILE_ID}", "screenshot"),
+        ]
+        print(json.dumps([ref.model_dump(by_alias=True) for ref in refs]))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert json.loads(result.out) == [
+        {"fileId": FILE_ID, "kind": "output"},
+        {"fileId": OTHER_FILE_ID, "kind": "output"},
+        {"fileId": THIRD_FILE_ID, "kind": "screenshot"},
+    ]
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("POST", f"/v1/compute/runs/{RUN_ID}/artifacts")
+    ] * 3
+    assert [json.loads(request.content) for request in requests] == [
+        {"fileId": FILE_ID, "kind": "output"},
+        {"fileId": OTHER_FILE_ID, "kind": "output"},
+        {"fileId": THIRD_FILE_ID, "kind": "screenshot"},
+    ]
+
+
+REFUSALS = [
+    ("upload", 409, "run_not_active", "RunNotActiveError"),
+    ("upload", 409, "run_files_limit_reached", "RunFilesLimitReachedError"),
+    ("upload", 422, "idempotency_key_reused", "IdempotencyKeyReusedError"),
+    ("add", 404, "artifact_file_not_found", "ArtifactFileNotFoundError"),
+    ("add", 409, "artifact_file_expired", "ArtifactFileExpiredError"),
+    ("add", 409, "run_not_active", "RunNotActiveError"),
+    ("add", 403, "forbidden", "RunOutputError"),
+]
+CALLS = {
+    "upload": 'await ctx.files.upload("a.txt", "text/plain", b"abc")',
+    "add": f'await ctx.artifacts.add("{FILE_ID}")',
+}
+
+
+@pytest.mark.parametrize(("call", "status", "code", "error_type"), REFUSALS)
+def test_api_refusals_arrive_as_typed_exceptions(
+    hosted, run_script, call, status, code, error_type
+):
+    responses, _ = hosted
+    responses.append((status, {"code": code, "message": "no way", "retryAfterSeconds": 2}))
+    result = run_script(outputs_script(f"""
+        try:
+            {CALLS[call]}
+        except RunOutputError as error:
+            print(json.dumps([
+                type(error).__name__, error.code, error.message, error.status_code,
+                error.retry_after_seconds,
+            ]))
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert json.loads(result.out) == [error_type, code, "no way", status, 2]
+
+
+def test_an_uncaught_refusal_ends_the_run_with_its_code_in_the_message(hosted, run_script):
+    responses, _ = hosted
+    responses.append((409, {"code": "run_not_active", "message": "the run is over"}))
+    result = run_script(outputs_script(CALLS["add"]), extra_args=RUN_ARGS)
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "RunNotActiveError: run_not_active: the run is over"
+    )
+
+
+def test_a_sync_main_can_run_the_calls_in_its_own_event_loop(hosted, run_script):
+    responses, requests = hosted
+    responses.append((201, {"data": {"fileId": FILE_ID, "kind": "output"}}))
+    result = run_script(outputs_script(
+        f'print(asyncio.run(ctx.artifacts.add("{FILE_ID}")).file_id)', is_async=False
+    ).replace("import io", "import asyncio\nimport io"), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == f"{FILE_ID}\n"
+    assert len(requests) == 1
+
+
+def test_outside_a_hosted_run_nothing_reaches_the_platform_even_with_cloud(
+    sdk, upload_server, run_script
+):
+    _, requests = sdk
+    result = run_script(outputs_script("""
+        file = await ctx.files.upload("a.txt", "text/plain", b"abc")
+        ref = await ctx.artifacts.add(file)
+        print(file.id, ref.file_id)
+    """), extra_args=["--cloud", "--run-id", RUN_ID])
+    assert result.code == 0, result.err
+    assert result.out == "local-1 local-1\n"
+    assert requests == [] and upload_server.requests == []
+
+
+def test_a_hosted_run_without_a_key_fails_at_the_call_not_before_main(
+    hosted, monkeypatch, run_script
+):
+    monkeypatch.delenv("MOBILERUN_API_KEY")
+    quiet = run_script(outputs_script('print("MAIN")'), extra_args=RUN_ARGS)
+    assert quiet.code == 0 and quiet.out == "MAIN\n"
+    result = run_script(outputs_script(CALLS["add"]), extra_args=RUN_ARGS)
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.artifacts set MOBILERUN_API_KEY"
+    )
+
+
+def test_a_run_id_that_is_a_dot_segment_is_refused_before_any_call(hosted, run_script):
+    _, requests = hosted
+    result = run_script(outputs_script(CALLS["upload"]), extra_args=["--run-id", ".."])
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.files run or file id is not a valid path segment"
+    )
     assert requests == []
