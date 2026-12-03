@@ -32,7 +32,6 @@ from .errors import (
     UploadUnavailableError,
 )
 from .files import (
-    ArtifactKind,
     ArtifactRef,
     File,
     LocalArtifacts,
@@ -79,7 +78,6 @@ __all__ = [
     "ArtifactFileNotEligibleError",
     "ArtifactFileNotFoundError",
     "ArtifactFileNotReadyError",
-    "ArtifactKind",
     "ArtifactKindConflictError",
     "ArtifactLimitReachedError",
     "ArtifactRef",

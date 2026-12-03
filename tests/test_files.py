@@ -82,14 +82,14 @@ def test_a_directly_built_context_records_for_the_authors_own_tests():
     async def exercise():
         file = await ctx.files.upload("a.txt", "text/plain", io.BytesIO(b"abc"))
         by_file = await ctx.artifacts.add(file)
-        by_id = await ctx.artifacts.add("11111111-1111-4111-8111-111111111111", "screenshot")
+        by_id = await ctx.artifacts.add("11111111-1111-4111-8111-111111111111")
         again = await ctx.artifacts.add(file)
         return file, by_file, by_id, again
 
     file, by_file, by_id, again = asyncio.run(exercise())
     assert [(item.file.id, item.data) for item in ctx.files.uploads] == [("local-1", b"abc")]
     assert by_file == again == ArtifactRef(file_id=file.id, kind="output")
-    assert by_id == ArtifactRef(file_id="11111111-1111-4111-8111-111111111111", kind="screenshot")
+    assert by_id == ArtifactRef(file_id="11111111-1111-4111-8111-111111111111", kind="output")
     assert ctx.artifacts.added == [by_file, by_id]
 
 

@@ -400,7 +400,7 @@ No ctx method buys, creates, or deletes resources. Tasks consume usage like any 
 
 `ctx.files` and `ctx.artifacts` need no declaration in your `Ctx`. A **File** is a stored
 object; creating one does not make it part of the run's result. An **artifact** is the run's
-reference `{fileId, kind}` to a File, and the run's result lists exactly the artifacts you
+reference to a File, and the run's result lists exactly the artifacts you
 add. (This is not the routine step `files.upload`, which stores an agent file.)
 
 ```python
@@ -433,9 +433,10 @@ async def main(input: Input, ctx: Context) -> Output:
   fails, `FileUploadError` carries its `idempotency_key`: call `upload` again with that key
   and the same details to finish the same File; a file you passed is put back where it
   started, so the same handle works again, and bytes the platform already holds are not sent twice.
-- `await ctx.artifacts.add(file_or_id, kind="output") -> ArtifactRef` registers an existing
-  File, one this run uploaded or any other File of the run's owner that the platform allows,
-  with `kind` `output`, `screenshot` or `recording`. Adding the same File and kind again
+- `await ctx.artifacts.add(file_or_id) -> ArtifactRef` registers an existing
+  File, one this run uploaded or any other File of the run's owner that the platform allows.
+  The platform sets the kind from the File and `ArtifactRef.kind` returns it; you do not
+  name it. (Local runs have no platform and report `output`.) Adding the same File again
   returns the same artifact. The File is not changed.
 - The SDK checks nothing about size, type, quota or eligibility: the platform decides and its
   error code arrives as a typed exception, all subclasses of `RunOutputError` with `.code`,
@@ -476,7 +477,7 @@ you build in your own tests has the same sinks.
 | `dataset.push(item)` | Validates and emits an item for a dataset entry point; buffers without a file. |
 | `partial(reason)` | Marks a successful run incomplete; the last reason wins. |
 | `device()` | Deprecated: connects once and returns the run's `mobilerun_core.Device`; see below. |
-| `files.upload(name, mime_type, data)` / `artifacts.add(file_or_id, kind)` | Create a File of the run and register an artifact; see Files and artifacts. |
+| `files.upload(name, mime_type, data)` / `artifacts.add(file_or_id)` | Create a File of the run and register an artifact; see Files and artifacts. |
 | `credentials` / `ai` | Legacy stubs raise `NotAvailableError`; declare `credentials` or `ai` in your `Ctx` to get the binding. |
 
 ### Control the device
