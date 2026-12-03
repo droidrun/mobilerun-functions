@@ -13,7 +13,6 @@ from .._connection import Connection
 from .._payload import Payload, UploadData
 from ..errors import FileUploadError, RunOutputError
 from ..files import (
-    ArtifactKind,
     ArtifactRef,
     File,
     LocalArtifacts,
@@ -147,13 +146,13 @@ class HostedArtifacts:
     def __init__(self, api: RunApi) -> None:
         self._api = api
 
-    async def add(self, file: File | str, kind: ArtifactKind = "output") -> ArtifactRef:
+    async def add(self, file: File | str) -> ArtifactRef:
         file_id = file_id_of(file)
         async with self._api.client("artifacts") as client:
             data = await self._api.post(
                 client,
                 self._api.path(RUN_ARTIFACTS_PATH, "artifacts"),
-                body={"fileId": file_id, "kind": kind},
+                body={"fileId": file_id},
             )
         return ArtifactRef.model_validate(data)
 

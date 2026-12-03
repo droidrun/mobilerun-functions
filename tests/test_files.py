@@ -82,14 +82,14 @@ def test_a_directly_built_context_records_for_the_authors_own_tests():
     async def exercise():
         file = await ctx.files.upload("a.txt", "text/plain", io.BytesIO(b"abc"))
         by_file = await ctx.artifacts.add(file)
-        by_id = await ctx.artifacts.add("11111111-1111-4111-8111-111111111111", "screenshot")
+        by_id = await ctx.artifacts.add("11111111-1111-4111-8111-111111111111")
         again = await ctx.artifacts.add(file)
         return file, by_file, by_id, again
 
     file, by_file, by_id, again = asyncio.run(exercise())
     assert [(item.file.id, item.data) for item in ctx.files.uploads] == [("local-1", b"abc")]
     assert by_file == again == ArtifactRef(file_id=file.id, kind="output")
-    assert by_id == ArtifactRef(file_id="11111111-1111-4111-8111-111111111111", kind="screenshot")
+    assert by_id == ArtifactRef(file_id="11111111-1111-4111-8111-111111111111", kind="output")
     assert ctx.artifacts.added == [by_file, by_id]
 
 
@@ -220,7 +220,7 @@ def test_every_documented_code_has_its_own_type_and_others_keep_their_code():
         "storage_limit_reached", "pending_uploads_limit", "upload_mismatch",
         "run_file_upload_unavailable", "idempotency_key_reused", "artifact_file_not_found",
         "artifact_file_not_ready", "artifact_file_expired", "artifact_file_not_eligible",
-        "artifact_limit_reached", "artifact_kind_conflict", "run_files_limit_reached",
+        "artifact_limit_reached", "run_files_limit_reached",
     }
     types = {RunOutputError.from_api(code, "m", 400, None).__class__ for code in documented}
     assert len(types) == len(documented) and RunOutputError not in types

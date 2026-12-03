@@ -1449,7 +1449,7 @@ def test_every_upload_gets_its_own_key_unless_the_caller_gives_one(
     assert keys[0] != keys[1] and keys[2] == "my-key-1"
 
 
-def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_script):
+def test_artifacts_add_takes_a_file_or_an_id_and_sends_only_the_file_id(hosted, run_script):
     responses, requests = hosted
     responses.extend([
         (201, {"data": {"fileId": FILE_ID, "kind": "output"}}),
@@ -1461,7 +1461,7 @@ def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_
         refs = [
             await ctx.artifacts.add(file),
             await ctx.artifacts.add("{OTHER_FILE_ID}"),
-            await ctx.artifacts.add("{THIRD_FILE_ID}", "screenshot"),
+            await ctx.artifacts.add("{THIRD_FILE_ID}"),
         ]
         print(json.dumps([ref.model_dump(by_alias=True) for ref in refs]))
     """), extra_args=RUN_ARGS)
@@ -1475,10 +1475,23 @@ def test_artifacts_add_takes_a_file_or_an_id_and_defaults_to_output(hosted, run_
         ("POST", f"/v1/compute/runs/{RUN_ID}/artifacts")
     ] * 3
     assert [json.loads(request.content) for request in requests] == [
-        {"fileId": FILE_ID, "kind": "output"},
-        {"fileId": OTHER_FILE_ID, "kind": "output"},
-        {"fileId": THIRD_FILE_ID, "kind": "screenshot"},
+        {"fileId": FILE_ID},
+        {"fileId": OTHER_FILE_ID},
+        {"fileId": THIRD_FILE_ID},
     ]
+
+
+def test_artifacts_add_refuses_a_kind(hosted, run_script):
+    responses, requests = hosted
+    result = run_script(outputs_script(f"""
+        try:
+            await ctx.artifacts.add("{FILE_ID}", kind="screenshot")
+        except TypeError:
+            print("type-error")
+    """), extra_args=RUN_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == "type-error\n"
+    assert requests == []
 
 
 REFUSALS = [

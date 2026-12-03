@@ -1,23 +1,22 @@
 """`ctx.files` and `ctx.artifacts`: Files a run creates and the artifacts that point at them.
 
 A File is a stored object; creating one does not make it an artifact. An artifact is the run's
-reference `{fileId, kind}` to a File. Hosted runs reach the platform; every other run uses the
-local sinks below, which record in memory (and optionally write a folder) and never invent ids
-that look like platform ids.
+reference to a File; the platform sets its kind from the File. Hosted runs reach the platform;
+every other run uses the local sinks below, which record in memory (and optionally write a
+folder) and never invent ids that look like platform ids.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 from ._payload import Payload, UploadData
 
-ArtifactKind = Literal["output", "screenshot", "recording"]
 LOCAL_ID_PREFIX = "local-"
 
 
@@ -47,7 +46,7 @@ class File(_ApiModel):
 
 
 class ArtifactRef(_ApiModel):
-    """The run's reference to a File; `kind` is what the artifact is for."""
+    """The run's reference to a File; `kind` is the kind the platform answered for that File."""
 
     file_id: str
     kind: str
@@ -82,10 +81,11 @@ class RunFiles(Protocol):
 
 
 class RunArtifacts(Protocol):
-    async def add(self, file: File | str, kind: ArtifactKind = "output") -> ArtifactRef:
+    async def add(self, file: File | str) -> ArtifactRef:
         """Register an existing File (or its id) as an artifact of the run.
 
-        Adding the same File and kind again returns the same artifact. The File itself is never
+        The platform sets the kind from the File; the caller does not name it. Adding the same File
+        again returns the same artifact. The File itself is never
         changed. Raises `RunOutputError` subclasses for refusals.
         """
         ...
@@ -137,8 +137,9 @@ class LocalArtifacts:
     def __init__(self) -> None:
         self.added: list[ArtifactRef] = []
 
-    async def add(self, file: File | str, kind: ArtifactKind = "output") -> ArtifactRef:
-        ref = ArtifactRef(file_id=file_id_of(file), kind=kind)
+    async def add(self, file: File | str) -> ArtifactRef:
+        # Local stand-in: no platform answers a kind, and a Function's own File is a run output.
+        ref = ArtifactRef(file_id=file_id_of(file), kind="output")
         if ref not in self.added:
             self.added.append(ref)
         return ref

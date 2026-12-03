@@ -200,12 +200,6 @@ class ArtifactLimitReachedError(RunOutputError):
     api_code = "artifact_limit_reached"
 
 
-class ArtifactKindConflictError(RunOutputError):
-    """The file is already an artifact of this run with another kind."""
-
-    api_code = "artifact_kind_conflict"
-
-
 class FileUploadError(RunOutputError):
     """The bytes could not be stored at the address the platform gave.
 
