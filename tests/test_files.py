@@ -220,7 +220,7 @@ def test_every_documented_code_has_its_own_type_and_others_keep_their_code():
         "storage_limit_reached", "pending_uploads_limit", "upload_mismatch",
         "run_file_upload_unavailable", "idempotency_key_reused", "artifact_file_not_found",
         "artifact_file_not_ready", "artifact_file_expired", "artifact_file_not_eligible",
-        "artifact_limit_reached", "artifact_kind_conflict", "run_files_limit_reached",
+        "artifact_limit_reached", "run_files_limit_reached",
     }
     types = {RunOutputError.from_api(code, "m", 400, None).__class__ for code in documented}
     assert len(types) == len(documented) and RunOutputError not in types

@@ -442,8 +442,8 @@ async def main(input: Input, ctx: Context) -> Output:
   error code arrives as a typed exception, all subclasses of `RunOutputError` with `.code`,
   `.message`, `.status_code` and `.retry_after_seconds`, for example `RunNotActiveError`,
   `RunFilesLimitReachedError`, `StorageLimitReachedError`, `ArtifactFileNotFoundError`,
-  `ArtifactFileExpiredError`, `ArtifactFileNotEligibleError`, `ArtifactLimitReachedError`
-  and `ArtifactKindConflictError`. A code without its own class raises `RunOutputError`.
+  `ArtifactFileExpiredError`, `ArtifactFileNotEligibleError` and `ArtifactLimitReachedError`.
+  A code without its own class raises `RunOutputError`.
 - A key the run's version provides itself needs the `file` permissions `create` (upload) and
   `share` (add), or the platform answers 403.
 - The run's key never goes to the storage address, and redirects from it are not followed.
