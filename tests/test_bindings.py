@@ -56,12 +56,17 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
 
 
-def test_requires_is_the_same_with_and_without_a_mailbox_label(inspect_source):
-    expected = {
+def test_requires_emits_the_mailbox_label_only_when_declared(inspect_source):
+    base = {
         "device": False, "credentials": [], "mailbox": True, "proxy": False, "tasks": False,
         "ai": False,
     }
-    for declaration in ("email: Mailbox", 'email: Mailbox = binding(label="work")'):
+    cases = {
+        "email: Mailbox": base,
+        "email: Mailbox = binding()": base,
+        'email: Mailbox = binding(label="signup")': {**base, "mailboxLabel": "signup"},
+    }
+    for declaration, expected in cases.items():
         code, out, err = inspect_source(source(declaration))
         assert code == 0, err
         assert json.loads(out)["requires"] == expected
