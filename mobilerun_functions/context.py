@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import warnings
 from dataclasses import dataclass
@@ -35,22 +34,7 @@ LEGACY_DEVICE_WARNING = (
 RunMode = Literal["live", "dry_run", "verification"]
 DeviceTarget = Literal["local", "cloud"]
 DevicePlatform = Literal["android", "ios"]
-ProxyKind = Literal["connect", "byo"]
-_UUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 _STRICT_INT: TypeAdapter[int] = TypeAdapter(StrictInt)
-
-
-def is_uuid(value: object) -> bool:
-    """True for a UUID in its canonical 8-4-4-4-12 spelling, with no surrounding text."""
-    return isinstance(value, str) and _UUID.fullmatch(value) is not None
-
-
-@dataclass(frozen=True)
-class ProxyRef:
-    """An existing proxy selected for the run; `byo` is reserved and refused at resolution."""
-
-    kind: ProxyKind
-    id: str
 
 
 @dataclass(frozen=True)
@@ -63,8 +47,6 @@ class RunInfo:
     device_target: DeviceTarget = "cloud"
     device_platform: DevicePlatform | None = None
     device_url: str | None = None
-    mailbox_id: str | None = None
-    proxy: ProxyRef | None = None
 
 
 class Log:
@@ -165,7 +147,22 @@ class Context:
         dataset: DatasetSink | None = None,
         files: RunFiles | None = None,
         artifacts: RunArtifacts | None = None,
+        **ports: Any,
     ) -> None:
+        """`ports` give declared bindings explicit values, e.g. `Ctx(RunInfo(), mailbox=fake)`.
+
+        The runner does not resolve a binding that was given here; unknown names raise
+        `TypeError`. See `mobilerun_functions.testing` for ready-made fakes.
+        """
+        self._provided = frozenset(ports)
+        if ports:
+            from ._declarations import declarations
+
+            unknown = ports.keys() - {item.name for item in declarations(type(self))}
+            if unknown:
+                raise TypeError(f"not declared bindings of this Context: {sorted(unknown)}")
+            for name, value in ports.items():
+                setattr(self, name, value)
         self.run = run
         self.log = log if log is not None else Log()
         self.state = state if state is not None else State()

@@ -1,4 +1,4 @@
-"""Existing resources only. The run selects them: --mailbox-id, --proxy-kind and --proxy-id."""
+"""Resources are found from their declaration: the mailbox by label, the proxy from the device."""
 
 from pydantic import BaseModel
 
@@ -30,7 +30,7 @@ class Confirmation(BaseModel):
 class Ctx(Context):
     device: Device
     credentials: Credentials = binding(package="com.example.app")
-    mailbox: Mailbox
+    mailbox: Mailbox = binding(label="signup")
     proxy: Proxy
     tasks: Tasks
     ai: AI

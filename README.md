@@ -93,6 +93,84 @@ def test_greeting() -> None:
 Direct calls keep the function's signature for type checkers. Use `await main(...)` for async
 scripts. Direct calls do not run the CLI's input/output validation or size checks.
 
+### Fake adapters
+
+Every member a script declares in its `Ctx` is a port that the runner fills with the local or
+the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
+`mobilerun_functions.testing` has a fake for every port and works after a bare
+`pip install mobilerun-functions` (no extras): `FakeDevice` (records its calls in `calls`),
+`FakeMailbox` (returns the queued `codes`), `FakeProxy`, `FakeCredentials` (entries per package
+and name; `list()` shows field names without values and `type_field` records
+`(package, name, field)` in `typed`, never the value), `FakeTasks` (returns a configured result,
+validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
+`base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
+methods works too. Give the ports to the `Context` for a direct call:
+
+```python
+import asyncio
+
+from mobilerun_functions import RunInfo
+from mobilerun_functions.testing import FakeDevice, FakeMailbox
+
+from signup import Ctx, Input, main  # a script with `device: Device` and `mailbox: Mailbox`
+
+
+def test_signup_types_the_code() -> None:
+    device = FakeDevice()
+    ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
+    asyncio.run(main(Input(), ctx))
+    assert ("input_text", ("123456", False, False, 0)) in device.calls
+```
+
+or run the script file through the runner (input and output validation included) and read the
+result envelope:
+
+```python
+from mobilerun_functions.testing import FakeDevice, FakeMailbox, run_script
+
+envelope = run_script(
+    "signup.py", {"name": "Ada"}, device=FakeDevice(), mailbox=FakeMailbox(codes=["123456"])
+)
+assert envelope["ok"] is True
+```
+
+A script that uses every port runs the same way, with only the adapters swapped:
+
+```python
+from mobilerun_functions.testing import (
+    FakeAI,
+    FakeCredentials,
+    FakeDevice,
+    FakeMailbox,
+    FakeProxy,
+    FakeTasks,
+    run_script,
+)
+
+device, credentials, tasks = (
+    FakeDevice(),
+    FakeCredentials({"com.example.app": {"login": {"user": "ada", "password": "s3cret"}}}),
+    FakeTasks(answer="signed in", output={"confirmed": True}),
+)
+envelope = run_script(
+    "signup.py",
+    {"name": "Ada"},
+    device=device,
+    credentials=credentials,
+    mailbox=FakeMailbox(codes=["123456"]),
+    proxy=FakeProxy({"connected": True}),
+    tasks=tasks,
+    ai=FakeAI(),
+)
+assert envelope["ok"] is True
+assert credentials.typed == [("com.example.app", "login", "password")]
+assert tasks.calls[0]["task"] == "Check the confirmation"
+```
+
+A name that is not a binding of the script raises `TypeError` (`Context`) or `RunnerFault`
+(`run_script`). Bindings you leave out are resolved as in a normal run, so pass every binding
+the script declares to stay offline.
+
 ## State between runs
 
 Pass `--state-file PATH` to enable saving. A missing file or JSON `null` means no previous
@@ -238,7 +316,7 @@ class Input(BaseModel):
 class Ctx(Context):
     device: Device
     account: Credentials = binding(package="com.example.app")
-    email: Mailbox
+    email: Mailbox = binding(label="signup")
     proxy: Proxy
     tasks: Tasks
     ai: AI
@@ -249,16 +327,25 @@ async def main(input: Input, ctx: Ctx) -> None:
     await ctx.account.type_field(ctx.device, "password")
 ```
 
+`ctx.device.push_file(source, device_path)` writes bytes or a local file path to a full path on
+the device; `await ctx.device.pull_file(device_path)` returns the file's raw bytes. Both forward
+to mobilerun-core (cloud and local Android over adb; other backends raise its unsupported error).
+
+```python
+await ctx.device.push_file(b"hello", "/sdcard/Download/hello.txt")
+data = await ctx.device.pull_file("/sdcard/Download/hello.txt")
+```
+
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
-backends. `Device`, `Mailbox`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
-options. Credentials require
+backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
+options. `Mailbox` accepts `binding(label="...")` (see below). Credentials require
 `binding(package="...")`; without it `inspect` fails. Each credentials binding is bound to its
 package, and several bindings may declare distinct packages. A `Proxy` binding requires a
-`Device` binding, as `Tasks` does. `Mailbox` and `Proxy` are run resources: a bare annotation
-only declares the need, and the Input model stays pure business input. The run selects the
-existing resource (see below), never the input; a field named `mailbox_id` in your Input is
-an ordinary business field and is not read. `binding(input=...)` and package options on
-`Mailbox` or `Proxy` are refused. At most one of each other interface is allowed.
+`Device` binding, as `Tasks` does. `binding(package=...)` belongs to `Credentials` and
+`binding(label=...)` to `Mailbox`; every other combination is refused by `inspect`. The Input
+model stays pure business input: a field named `mailbox_id` in your Input is an ordinary
+business field and is not read, and `binding(input=...)` is refused. At most one of each other
+interface is allowed.
 `Tasks` requires the `Device` binding (there is one device in the context). A concrete
 implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
 “the implementation belongs in the local configuration”.
@@ -268,6 +355,9 @@ implementation, other field type, or concrete instance in `Ctx` fails `inspect` 
 ```json
 {"device": true, "credentials": ["com.example.app"], "mailbox": true, "proxy": true, "tasks": true, "ai": true}
 ```
+
+A `Mailbox` binding reports `"mailbox": true` whether or not it declares a label; the label is
+not part of `requires`.
 
 Packages are sorted and unique. Legacy scripts and scripts without `ctx` get all false and
 an empty credentials list. The platform can use this declaration for admission.
@@ -288,17 +378,15 @@ python -m mobilerun_functions run function.py --input-file in.json --result-file
   --device-target local --device-id emulator-5554 --credentials-file credentials.yaml
 
 # Mailbox-only function, with MOBILERUN_API_KEY already set in the environment
-python -m mobilerun_functions run mailbox_only.py --input-file in.json --result-file out.json \
-  --mailbox-id MAILBOX_UUID
+python -m mobilerun_functions run mailbox_only.py --input-file in.json --result-file out.json
 
 # Same file, cloud resources with your own key already set in the environment
 python -m mobilerun_functions run function.py --input-file in.json --result-file out.json \
   --cloud --device-id YOUR_EXISTING_DEVICE_ID
 
-# Existing cloud mailbox and Connect proxy (this process drives existing cloud resources)
+# Your mailbox and the proxy of an existing cloud device
 python -m mobilerun_functions run function.py --input-file in.json --result-file out.json \
-  --cloud --device-id DEVICE_UUID --mailbox-id MAILBOX_UUID \
-  --proxy-kind connect --proxy-id CONNECT_UUID
+  --cloud --device-id DEVICE_UUID
 ```
 
 The credentials file uses the framework's YAML format, package → name → fields. A flat
@@ -318,34 +406,37 @@ another_account: example-only
 and returns no secret value; the package is the one declared with `binding(package=...)`.
 It accepts only the run's own bound device. It refreshes state and refuses to type unless the
 bound package is the foreground app (Android package or iOS bundle id; an unknown foreground
-app is refused) and a focused element is reported with `isEditable: true`. The typing call
+app is refused) and a focused element is reported editable (`is_editable` in the core's phone state). The typing call
 raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value. A flat `name: value` entry of a local credentials file binds to the
 declared package. In the cloud, only the declared packages are read (one request per
 package); other packages' values never enter the run. The runtime reads only the declared
 credential packages; your function's own code can use whatever its run key allows. Function
 code holding a full run key can call any API that key allows, including the device proxy
-endpoint; the runtime itself only attaches the proxy selected by id. Driver failures while typing
+endpoint; the runtime itself never changes a device's proxy. Driver failures while typing
 credentials are reported without the value. Never put credential values in input JSON or log
 them.
 
-The run selects the resources: `ctx.run.mailbox_id` (a UUID or `None`) and `ctx.run.proxy`
-(a `ProxyRef(kind, id)` or `None`; `kind` is `"connect"` or the reserved `"byo"`), set by
-`--mailbox-id` and the paired `--proxy-kind`/`--proxy-id`. A half pair, an unknown kind or an
-invalid UUID is a usage error before `main`. A declared `Mailbox` or `Proxy` without its
-selection, a `byo` proxy and a proxy without a cloud device fail before `main` and before any
-remote call, whatever the declaration order. Mailbox access always uses the cloud SDK, also for a local device, and needs
-`MOBILERUN_API_KEY` (or its legacy name); the base URL defaults as above. `address` is the
-resolved address;
+The context carries capabilities, never run data: only the device comes from the run
+(`--device-id`); every other binding finds its resource from its declaration through the same
+SDK, locally with your API key and in the cloud with the run's key.
+
+`Mailbox` is the mailbox you own. With `binding(label="signup")` it is the one whose label is
+exactly `signup` (case-sensitive); without a label it is your only mailbox. The runtime lists
+your mailboxes page by page and never guesses: no match, or several matches, or a missing label
+when you own several mailboxes, fails before `main` with a `NotAvailableError` that names the
+label, for example `ctx.email no mailbox labelled "signup"`. Access always uses the cloud SDK,
+also for a local device, and needs `MOBILERUN_API_KEY` (or its legacy name); the base URL
+defaults as above. `address` is the resolved address;
 `await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
 when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
 conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`.
-Proxy resolution requires a cloud device (`--cloud` or
-`--device-target cloud`) and a `connect` proxy: it connects the selected existing proxy to the run's `--device-id` through the device proxy endpoint, exactly once and before `main`, and **leaves it connected** after the run. The proxy is attached
-only in live runs; in `dry_run` and `verification` runs nothing is attached and `status()` still
-reads the device's proxy. Adapter I/O of a synchronous `main` runs on the runner's event loop, so
-`asyncio.run(ctx.email.wait_for_code())` is safe there.
-No resource is bought, created, or deleted during resolution.
+
+`Proxy` is the proxy of the run's device: `await proxy.status()` reads
+`GET /devices/{id}/proxy`. It needs a `Device` binding on a cloud device (`--cloud` or
+`--device-target cloud`) and never connects or changes a proxy. Adapter I/O of a synchronous
+`main` runs on the runner's event loop, so `asyncio.run(ctx.email.wait_for_code())` is safe
+there. No resource is bought, created, or deleted during resolution.
 
 Declaring `ai: AI` (`binding()` only, at most one) gives an OpenAI-compatible client for the
 platform AI: `ctx.ai.base_url` (the API base URL plus `/ai`, for example `https://api.mobilerun.ai/v1/ai`), `ctx.ai.api_key` (a bearer for that base URL
@@ -468,8 +559,6 @@ you build in your own tests has the same sinks.
 | `run.device_target` | `cloud` (default) or `local`. |
 | `run.device_platform` | Optional local device platform: `android` or `ios`. |
 | `run.device_url` | Optional local Portal HTTP URL. |
-| `run.mailbox_id` | UUID of the run's existing mailbox, or `None`. |
-| `run.proxy` | `ProxyRef(kind, id)` of the run's existing proxy, or `None`. |
 | `log.info` / `log.warning` / `log.error` | One line on stderr per call. |
 | `log.status` | Replaces the file named by `MOBILERUN_FUNCTIONS_STATUS_FILE`; no-op if unset, best effort. |
 | `state.previous` / `state.previous_schema` | Prior saved JSON data and its schema number, or `None`. |
@@ -640,9 +729,6 @@ exception as `import_failed` and exits 3.
 | `--device-target` | `cloud` (default) or `local`. |
 | `--device-platform` | Local `android` (default) or `ios`; only with local target. |
 | `--device-url` | Local Portal HTTP URL; only with local target. |
-| `--mailbox-id` | UUID of the existing mailbox for a declared `Mailbox`. |
-| `--proxy-kind` | `connect` (or the reserved `byo`); paired with `--proxy-id`. |
-| `--proxy-id` | UUID of the existing proxy for a declared `Proxy`; paired with `--proxy-kind`. |
 
 Every failed run with exit 1 or 2 writes one summary line `error CODE: MESSAGE` to stderr,
 including field paths and error types for validation failures. The result file remains the

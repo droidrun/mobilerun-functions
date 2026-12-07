@@ -13,7 +13,8 @@ import json
 import signal
 import sys
 import traceback
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,8 @@ class RunOptions:
     cloud: bool = False
     credentials_file: str | None = None
     files_dir: str | None = None
+    # Explicit values for declared bindings (see `Context`); these are not resolved.
+    ports: Mapping[str, Any] = field(default_factory=dict)
 
 
 class _StateMeta(BaseModel):
@@ -259,10 +262,16 @@ def _execute(
     state = _read_state(opts.state_file)
     raw_input = _read_input(opts.input_file)
     files, artifacts = run_outputs(connection, opts.run_info.run_id, opts.files_dir)
-    ctx = entry.context_model(
-        run=opts.run_info, state=state, dataset=DatasetSink(dataset, entry.item_type),
-        files=files, artifacts=artifacts,
-    )
+    try:
+        ctx = entry.context_model(
+            run=opts.run_info, state=state, dataset=DatasetSink(dataset, entry.item_type),
+            files=files, artifacts=artifacts,
+            **opts.ports,
+        )
+    except TypeError as exc:
+        if not opts.ports:
+            raise
+        raise RunnerFault(str(exc)) from exc
     try:
         try:
             model_input = entry.input_model.model_validate_json(raw_input)

@@ -51,7 +51,7 @@ class FakeCore:
 
 def focused_device(foreground=None, **methods):
     """A device with an editable focused field; `foreground` replaces the app identifier keys."""
-    phone_state = {"focusedElement": {"text": ""}, "isEditable": True}
+    phone_state = {"focused_element": {"text": ""}, "is_editable": True}
     phone_state.update(foreground or {"packageName": "com.example"})
     raw = {"phone_state": phone_state}
     ui = types.SimpleNamespace(nodes=[], get=raw.get)
@@ -441,7 +441,7 @@ def test_binding_state_current_requires_refresh(fake_core, run_script):
 def test_binding_state_refresh_returns_and_caches_six_attributes(fake_core, run_script):
     from test_bindings import source
 
-    raw = {"phone_state": {"focusedElement": {"text": "focused"}}}
+    raw = {"phone_state": {"focused_element": {"text": "focused"}}}
     ui = types.SimpleNamespace(nodes=[{"text": "Hello"}], get=raw.get)
     calls = []
     fake_core.device = types.SimpleNamespace(
@@ -457,7 +457,7 @@ print(state.elements, state.formatted_text, state.focused_text, state.phone_stat
     assert result.code == 0, result.err
     assert result.out == (
         "True\n[{'text': 'Hello'}] [{\"text\": \"Hello\"}] focused "
-        "{'focusedElement': {'text': 'focused'}} 1080 1920\n"
+        "{'focused_element': {'text': 'focused'}} 1080 1920\n"
     )
     assert calls == ["ui"]
 
@@ -490,6 +490,62 @@ def test_binding_device_primitives_use_core_backend(
     assert result.code == 0, result.err
     assert result.out == repr(returned) + "\n"
     assert calls == [(args, kwargs)]
+
+
+PULLED = b"\xff\xfe\x00caf\xc3\xa9"  # not valid UTF-8: a decode or re-encode changes it
+
+
+def test_binding_push_file_forwards_source_and_device_path(fake_core, run_script):
+    from test_bindings import source
+
+    calls = []
+    fake_core.device = types.SimpleNamespace(
+        push_file=lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    body = "\n    ".join([
+        'print(await ctx.device.push_file(b"\\x00data", "/sdcard/a.bin"))',
+        'print(await ctx.device.push_file("/tmp/local.txt", "/sdcard/b.txt"))',
+    ])
+    result = run_script(source("device: Device", body), extra_args=["--device-id", "dev-1"])
+    assert result.code == 0, result.err
+    assert result.out == "None\nNone\n"
+    assert calls == [
+        ((b"\x00data", "/sdcard/a.bin"), {}),
+        (("/tmp/local.txt", "/sdcard/b.txt"), {}),
+    ]
+
+
+def test_binding_pull_file_returns_core_bytes_unchanged(fake_core, run_script):
+    from test_bindings import source
+
+    calls = []
+    fake_core.device = types.SimpleNamespace(
+        pull_file=lambda *args, **kwargs: calls.append((args, kwargs)) or PULLED,
+    )
+    result = run_script(source("device: Device", 'print(repr(await ctx.device.pull_file("/x")))'),
+                        extra_args=["--device-id", "dev-1"])
+    assert result.code == 0, result.err
+    assert result.out == f"{PULLED!r}\n"
+    assert calls == [(("/x",), {})]
+
+
+@pytest.mark.parametrize("verb,call", [
+    ("push_file", 'await ctx.device.push_file(b"x", "/sdcard/x")'),
+    ("pull_file", 'await ctx.device.pull_file("/sdcard/x")'),
+])
+def test_binding_file_verbs_surface_core_unsupported_error(fake_core, run_script, verb, call):
+    from test_bindings import source
+
+    class UnsupportedOperation(NotImplementedError):  # core's class for a backend without the verb
+        pass
+
+    def unsupported(*args, **kwargs):
+        raise UnsupportedOperation(f"{verb} is not supported on this backend")
+
+    fake_core.device = types.SimpleNamespace(**{verb: unsupported})
+    result = run_script(source("device: Device", call), extra_args=["--device-id", "dev-1"])
+    assert result.code == 1
+    assert f"{verb} is not supported on this backend" in result.envelope["error"]["message"]
 
 
 def test_binding_screenshot_decodes_local_base64(fake_core, run_script):
@@ -578,9 +634,9 @@ def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
 
 
 @pytest.mark.parametrize("phone_state", [
-    {"focusedElement": {"text": "search"}, "isEditable": False},
-    {"focusedElement": None, "isEditable": True},
-    {"focusedElement": "not-a-field", "isEditable": True},
+    {"focused_element": {"text": "search"}, "is_editable": False},
+    {"focused_element": None, "is_editable": True},
+    {"focused_element": "not-a-field", "is_editable": True},
 ])
 def test_credentials_refuse_unfocused_input(
     fake_core, fake_local, tmp_path, run_script, phone_state
@@ -661,7 +717,9 @@ def test_credentials_type_into_an_empty_focused_element_dict(
     fake_core, fake_local, tmp_path, run_script
 ):
     typed = []
-    raw = {"phone_state": {"focusedElement": {}, "isEditable": True, "packageName": "com.example"}}
+    raw = {
+        "phone_state": {"focused_element": {}, "is_editable": True, "package_name": "com.example"}
+    }
     ui = types.SimpleNamespace(nodes=[], get=raw.get)
     fake_core.device = types.SimpleNamespace(
         ui=lambda: ui, screen_size=lambda: (1080, 1920),

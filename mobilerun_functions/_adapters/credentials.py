@@ -13,6 +13,7 @@ from typing import Any
 
 from ..bindings import Device
 from ..errors import NotAvailableError
+from .device import phone_field
 
 # The core reads the foreground app (Android package, iOS bundle id) from these keys.
 FOREGROUND_KEYS = ("app_id", "package_name", "bundle_id", "packageName")
@@ -52,8 +53,8 @@ class CredentialsAdapter:
                 continue
             phone_state = (await device.state.refresh()).phone_state
             self._require_foreground_package(phone_state)
-            focused = phone_state.get("focusedElement")
-            if not (isinstance(focused, dict) and phone_state.get("isEditable") is True):
+            focused = phone_field(phone_state, "focused_element")
+            if not (isinstance(focused, dict) and phone_field(phone_state, "is_editable") is True):
                 raise NotAvailableError(
                     "credentials",
                     "no text field is focused; tap the field before typing a credential",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
@@ -47,6 +48,8 @@ class Device(Protocol):
     async def start_app(self, package: str, activity: str | None = None) -> str: ...
     async def list_apps(self, include_system: bool = False) -> list[dict[str, str]]: ...
     async def wait(self, seconds: float) -> None: ...
+    async def push_file(self, source: bytes | str | os.PathLike[str], device_path: str) -> None: ...
+    async def pull_file(self, device_path: str) -> bytes: ...
     @property
     def state(self) -> DeviceState: ...
     async def press_key_code(self, key_code: int) -> None: ...
@@ -62,6 +65,8 @@ class Credentials(Protocol):
 
 
 class Mailbox(Protocol):
+    """The owner's mailbox: the one labelled `binding(label=...)`, or their only mailbox."""
+
     @property
     def address(self) -> str | None: ...
     async def wait_for_code(
@@ -74,6 +79,8 @@ class Mailbox(Protocol):
 
 
 class Proxy(Protocol):
+    """The proxy of the run's device."""
+
     async def status(self) -> dict[str, Any]: ...
 
 
@@ -106,8 +113,13 @@ class Tasks(Protocol):
 @dataclass(frozen=True)
 class Binding:
     package: str | None = None
+    label: str | None = None
 
 
-def binding(*, package: str | None = None) -> Any:
-    """A declaration, replaced by the runner before the entry point is called."""
-    return Binding(package=package)
+def binding(*, package: str | None = None, label: str | None = None) -> Any:
+    """A declaration, replaced by the runner before the entry point is called.
+
+    `package` selects the credentials of an app; `label` selects the mailbox with that exact
+    label. The two are mutually exclusive and each applies to one interface only.
+    """
+    return Binding(package=package, label=label)
