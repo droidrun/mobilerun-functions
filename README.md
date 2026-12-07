@@ -345,7 +345,8 @@ package, and several bindings may declare distinct packages. A `Proxy` binding r
 `binding(label=...)` to `Mailbox`; every other combination is refused by `inspect`. The Input
 model stays pure business input: a field named `mailbox_id` in your Input is an ordinary
 business field and is not read, and `binding(input=...)` is refused. At most one of each other
-interface is allowed.
+interface is allowed. When `Mailbox` declares a label, the `inspect` document's `requires`
+also carries it as `mailboxLabel`.
 `Tasks` requires the `Device` binding (there is one device in the context). A concrete
 implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
 “the implementation belongs in the local configuration”.
