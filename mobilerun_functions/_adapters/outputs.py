@@ -7,8 +7,6 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
-import httpx
-
 from .._connection import Connection
 from .._payload import Payload, UploadData
 from ..errors import FileUploadError, RunOutputError
@@ -118,6 +116,8 @@ class HostedFiles:
 
 async def _put(upload: dict[str, Any], payload: Payload, key: str) -> None:
     """One PUT with the signed headers and no others; the run's key never goes to this address."""
+    import httpx  # hosted runs only: a base install has no httpx
+
     headers = dict(upload["headers"])
     lowered = {name.lower() for name in headers}
     if "content-length" not in lowered:

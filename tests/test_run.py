@@ -284,6 +284,15 @@ def test_context_members_not_available(run_script):
     assert r.envelope["result"] == {"greeting": "device,credentials,ai"}
 
 
+def test_cli_help_without_httpx():
+    code = (
+        "import sys; sys.modules['httpx'] = None\n"
+        "from mobilerun_functions.cli import main; main(['--help'])"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_run_info_from_flags(run_script):
     r = run_script(
         script_source(RUN_INFO),
