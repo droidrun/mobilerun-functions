@@ -7,7 +7,7 @@ import os
 import sys
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal
 
 from pydantic import BaseModel, JsonValue, StrictInt, TypeAdapter
 
@@ -19,7 +19,6 @@ from .errors import NotAvailableError
 from .files import LocalArtifacts, LocalFiles, RunArtifacts, RunFiles
 
 STATUS_FILE_ENV = "MOBILERUN_FUNCTIONS_STATUS_FILE"
-_BINDING_OVERRIDES = frozenset({"credentials", "ai"})
 
 
 RunMode = Literal["live", "dry_run", "verification"]
@@ -119,17 +118,6 @@ class State:
 class Context:
     """Passed to the entry point as `ctx`."""
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        # Shadow legacy members (including the read-only credentials stub) with
-        # declarations, so the runner can assign the resolved resource normally.
-        from .bindings import binding
-
-        for name in cls.__dict__.get("__annotations__", {}):
-            legacy_declaration = name in _BINDING_OVERRIDES and name not in cls.__dict__
-            if legacy_declaration:
-                setattr(cls, name, binding())
-
     def __init__(
         self,
         run: RunInfo,
@@ -171,11 +159,3 @@ class Context:
     @property
     def partial_reason(self) -> str | None:
         return self._partial_reason
-
-    @property
-    def credentials(self) -> NoReturn:
-        raise NotAvailableError("credentials")
-
-    @property
-    def ai(self) -> NoReturn:
-        raise NotAvailableError("ai", "is not available: declare `ai: AI` in your Ctx")

@@ -10,12 +10,10 @@ from dataclasses import dataclass
 from typing import Any, get_type_hints
 
 from .bindings import AI, Binding, Credentials, Mailbox, Proxy, Tasks
-from .context import _BINDING_OVERRIDES, Context, RunInfo
+from .context import Context, RunInfo
 from .errors import EntryPointError
 
-_RESERVED_CONTEXT_MEMBERS = (
-    vars(Context).keys() | vars(Context(RunInfo())).keys()
-) - _BINDING_OVERRIDES
+_RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
 INTERFACES = (Credentials, Mailbox, Proxy, Tasks, AI)
 _IMPLEMENTATION_HINT = (

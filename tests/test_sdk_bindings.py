@@ -46,8 +46,6 @@ def sdk(monkeypatch):
     monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", client)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test-key")
     monkeypatch.setenv("MOBILERUN_BASE_URL", "https://api.example.test/v1")
-    monkeypatch.delenv("MOBILERUN_CLOUD_API_KEY", raising=False)
-    monkeypatch.delenv("MOBILERUN_API_BASE_URL", raising=False)
     monkeypatch.delenv("MOBILERUN_FUNCTIONS_ENV", raising=False)
     return responses, requests
 
@@ -317,16 +315,14 @@ def test_proxy_only_reads_in_every_mode(sdk, core, run_script, mode):
     ]
 
 
-def test_cloud_flag_defaults_to_public_base_and_legacy_key(sdk, monkeypatch, run_script):
+def test_cloud_flag_defaults_to_public_base_url(sdk, monkeypatch, run_script):
     responses, requests = sdk
     monkeypatch.delenv("MOBILERUN_BASE_URL")
-    monkeypatch.delenv("MOBILERUN_API_KEY")
-    monkeypatch.setenv("MOBILERUN_CLOUD_API_KEY", "legacy-test-key")
     responses.append((200, mailbox_page(mailbox_item())))
     result = run_script(source('email: Mailbox'), extra_args=["--cloud"])
     assert result.code == 0, result.err
     assert str(requests[0].url) == "https://api.mobilerun.ai/v1/mailboxes?page=1"
-    assert requests[0].headers["authorization"] == "Bearer legacy-test-key"
+    assert requests[0].headers["authorization"] == "Bearer test-key"
 
 
 def test_tasks_run_and_poll_structured_output(sdk, core, run_script):

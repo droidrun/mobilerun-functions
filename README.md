@@ -408,9 +408,9 @@ The runner captures `MOBILERUN_FUNCTIONS_ENV=cloud` before importing the functio
 platform signal selects cloud bindings even when local device flags are present. Outside the
 platform, local device flags select the existing backends and credentials come from
 `--credentials-file PATH`. `--cloud` forces every binding to the cloud with your own API key.
-The base URL comes from `MOBILERUN_BASE_URL`, then `MOBILERUN_API_BASE_URL`; `--cloud`
-and local mailbox/proxy access default it to `https://api.mobilerun.ai/v1`. Keys come from
-`MOBILERUN_API_KEY`, then `MOBILERUN_CLOUD_API_KEY`. These connection choices cannot be changed by the function's module.
+The base URL comes from `MOBILERUN_BASE_URL`; `--cloud` and local mailbox/proxy access
+default it to `https://api.mobilerun.ai/v1`. Keys come from `MOBILERUN_API_KEY`. These
+connection choices cannot be changed by the function's module.
 A binding that cannot be resolved fails the run before `main` with `NotAvailableError` in the
 usual failure envelope.
 
@@ -474,7 +474,7 @@ exactly `signup` (case-sensitive); without a label it is your only mailbox. The 
 your mailboxes page by page and never guesses: no match, or several matches, or a missing label
 when you own several mailboxes, fails before `main` with a `NotAvailableError` that names the
 label, for example `ctx.email no mailbox labelled "signup"`. Access always uses the cloud SDK,
-also for a local device, and needs `MOBILERUN_API_KEY` (or its legacy name); the base URL
+also for a local device, and needs `MOBILERUN_API_KEY`; the base URL
 defaults as above. `address` is the resolved address;
 `await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
@@ -614,7 +614,6 @@ you build in your own tests has the same sinks.
 | `dataset.push(item)` | Validates and emits an item for a dataset entry point; buffers without a file. |
 | `partial(reason)` | Marks a successful run incomplete; the last reason wins. |
 | `files.upload(name, mime_type, data)` / `artifacts.add(file_or_id)` | Create a File of the run and register an artifact; see Files and artifacts. |
-| `credentials` / `ai` | Legacy stubs raise `NotAvailableError`; declare `credentials` or `ai` in your `Ctx` to get the binding. |
 
 ### Control the device
 
@@ -622,8 +621,7 @@ Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). T
 optional dependency: install `mobilerun-functions[device]`. A run without a device, without
 `mobilerun-core`, or without the platform's environment raises `NotAvailableError` before `main`
 is called; scripts never build a client or read the environment. The platform handles the
-credentials and sets the API base URL in `MOBILERUN_BASE_URL`; the older
-`MOBILERUN_API_BASE_URL` is still read when the new name is unset or empty.
+credentials and sets the API base URL in `MOBILERUN_BASE_URL`.
 
 ### Run against a local device
 

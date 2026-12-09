@@ -108,6 +108,4 @@ def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> CloudPhone:
     monkeypatch.setattr(cloud_driver, "AsyncMobilerun", faked)
     monkeypatch.setenv("MOBILERUN_BASE_URL", CLOUD_URL)
     monkeypatch.setenv("MOBILERUN_API_KEY", CLOUD_KEY)
-    monkeypatch.delenv("MOBILERUN_API_BASE_URL", raising=False)
-    monkeypatch.delenv("MOBILERUN_CLOUD_API_KEY", raising=False)
     return phone

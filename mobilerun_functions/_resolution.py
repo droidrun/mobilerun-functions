@@ -90,7 +90,7 @@ async def _resolve(
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
-                value = ProxyAdapter(client, device_id, owner)
+                value = ProxyAdapter(client, device_id)
             elif item.interface is Tasks:
                 continue  # Built below: it needs the device binding.
             elif item.interface is AI:
@@ -112,7 +112,7 @@ async def _resolve(
             continue
         if item.interface is Tasks:
             assert device is not None
-            setattr(ctx, item.name, _tasks(client, device, ctx.run, connection, owner))
+            setattr(ctx, item.name, _tasks(client, device, ctx.run, connection))
         if item.interface is Credentials:
             getattr(ctx, item.name).run_device = device
 
@@ -135,12 +135,10 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
                 raise NotAvailableError(name, "this run has no device")
 
 
-def _tasks(
-    client: Any, device: AsyncDevice, run: RunInfo, connection: Connection, owner: LoopOwner
-) -> Any:
+def _tasks(client: Any, device: AsyncDevice, run: RunInfo, connection: Connection) -> Any:
     if connection.platform:
-        return RunTasks(client, device, run.run_id, owner)
-    return CloudTasks(client, device, owner)
+        return RunTasks(client, device, run.run_id)
+    return CloudTasks(client, device)
 
 
 def _cloud_device(run: RunInfo, connection: Connection) -> bool:

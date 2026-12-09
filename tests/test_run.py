@@ -257,30 +257,10 @@ def test_optional_output_returning_none(run_script):
 
 # context
 
-CONTEXT_MEMBERS = """
-seen = []
-for name, get in [
-    ("credentials", lambda: ctx.credentials),
-    ("ai", lambda: ctx.ai),
-]:
-    try:
-        get()
-    except NotAvailableError as exc:
-        assert name in str(exc) and exc.member == name
-        seen.append(name)
-return Out(greeting=",".join(seen))
-"""
-
 RUN_INFO = (
     "run = ctx.run\n"
     'return Out(greeting=f"{run.run_id}|{run.attempt}|{run.mode}|{run.device_id}|{run.deadline}")'
 )
-
-
-def test_context_members_not_available(run_script):
-    r = run_script(script_source(CONTEXT_MEMBERS))
-    assert r.code == 0
-    assert r.envelope["result"] == {"greeting": "credentials,ai"}
 
 
 def test_cli_help_without_httpx():

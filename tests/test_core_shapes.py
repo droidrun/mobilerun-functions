@@ -323,6 +323,7 @@ try:
     await ctx.device.delete_file("/sdcard/a.txt")
 except HitlDenied as denied:
     print(denied.action)
+    print(denied.reason)
 """.strip().replace("\n", "\n    ")
 
 
@@ -336,7 +337,10 @@ def test_tap_element_is_approved_through_the_functions_built_factory(cloud_phone
 def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, run_script):
     result = run_script(source("device: AsyncDevice", GATED_BODY), extra_args=CLI)
     assert result.code == 0, result.err
-    assert result.out == "device.delete_file\n"
+    assert result.out == (
+        "device.delete_file\n"
+        "not allowed in Functions runs; only tap_element is approved\n"
+    )
     assert [method for method, _, _ in cloud_phone.requests] == ["GET", "GET"]  # connect only
 
 

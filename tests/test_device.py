@@ -16,13 +16,11 @@ from mobilerun_core import AsyncDevice
 from test_bindings import source
 
 from mobilerun_functions import Context, EntryPointError, NotAvailableError
+from mobilerun_functions._connection import _cloud_connection
 from mobilerun_functions.context import RunInfo
 from mobilerun_functions.device import (
     API_BASE_URL_ENV,
     API_KEY_ENV,
-    LEGACY_API_BASE_URL_ENV,
-    LEGACY_API_KEY_ENV,
-    _cloud_connection,
     connect_device,
     device_gate,
 )
@@ -75,8 +73,6 @@ def fake_core(monkeypatch: pytest.MonkeyPatch) -> FakeCore:
     monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", core.factory)
     monkeypatch.setenv(API_BASE_URL_ENV, BASE_URL)
     monkeypatch.setenv(API_KEY_ENV, SECRET)
-    monkeypatch.delenv(LEGACY_API_BASE_URL_ENV, raising=False)
-    monkeypatch.delenv(LEGACY_API_KEY_ENV, raising=False)
     return core
 
 
@@ -124,48 +120,6 @@ def test_missing_env_names_the_variable(
     assert missing in str(info.value)
     assert SECRET not in str(info.value)
     assert fake_core.connects == []
-
-
-def test_new_key_name_wins_over_the_legacy_one(
-    fake_core: FakeCore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv(LEGACY_API_KEY_ENV, "legacy-value")
-    connect()
-    assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
-
-
-@pytest.mark.parametrize("empty", [False, True])
-def test_legacy_key_name_alone_works(
-    fake_core: FakeCore, monkeypatch: pytest.MonkeyPatch, empty: bool
-) -> None:
-    if empty:
-        monkeypatch.setenv(API_KEY_ENV, "")
-    else:
-        monkeypatch.delenv(API_KEY_ENV)
-    monkeypatch.setenv(LEGACY_API_KEY_ENV, "legacy-value")
-    connect()
-    assert fake_core.clients == [{"bearer": "legacy-value", "base_url": BASE_URL}]
-
-
-def test_new_base_url_name_wins_over_the_legacy_one(
-    fake_core: FakeCore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv(LEGACY_API_BASE_URL_ENV, "https://legacy.example.test")
-    connect()
-    assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
-
-
-@pytest.mark.parametrize("empty", [False, True])
-def test_legacy_base_url_name_alone_works(
-    fake_core: FakeCore, monkeypatch: pytest.MonkeyPatch, empty: bool
-) -> None:
-    if empty:
-        monkeypatch.setenv(API_BASE_URL_ENV, "")
-    else:
-        monkeypatch.delenv(API_BASE_URL_ENV)
-    monkeypatch.setenv(LEGACY_API_BASE_URL_ENV, "https://legacy.example.test")
-    connect()
-    assert fake_core.clients == [{"bearer": SECRET, "base_url": "https://legacy.example.test"}]
 
 
 def test_missing_library(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -403,12 +357,10 @@ def test_a_sync_entry_point_with_a_supplied_mock_device_fails_early(write_script
         run_with_ports(script, {}, device=AsyncMock(spec=AsyncDevice))
 
 
-def test_other_members_still_unavailable() -> None:
+def test_undeclared_bindings_are_plain_missing_attributes() -> None:
     ctx = Context(RunInfo(run_id="r"))
-    for name in ("credentials", "ai"):
-        with pytest.raises(NotAvailableError):
-            getattr(ctx, name)
-    assert not hasattr(ctx, "device")
+    for name in ("credentials", "ai", "device"):
+        assert not hasattr(ctx, name)
 
 
 @pytest.mark.parametrize("contents", [

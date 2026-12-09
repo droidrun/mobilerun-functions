@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 import importlib
-import os
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
+from ._connection import API_BASE_URL_ENV, API_KEY_ENV
 from .errors import NotAvailableError
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
 
     from .context import DevicePlatform, DeviceTarget
-
-# Set by the platform. The key is a placeholder; the platform attaches the real credential
-# to outbound API requests, so this package never handles a real one.
-API_BASE_URL_ENV = "MOBILERUN_BASE_URL"
-# Older platform executors set this name; it is read only when `API_BASE_URL_ENV` is unset or empty.
-LEGACY_API_BASE_URL_ENV = "MOBILERUN_API_BASE_URL"
-API_KEY_ENV = "MOBILERUN_API_KEY"
-# Older platform executors set this name; it is read only when `API_KEY_ENV` is unset or empty.
-LEGACY_API_KEY_ENV = "MOBILERUN_CLOUD_API_KEY"
-
 
 _LOCAL_HINT = (
     "is not available: the local device backend is not installed "
@@ -41,13 +31,16 @@ def _missing(reason: str) -> NotAvailableError:
     return NotAvailableError("device", reason)
 
 
+GATE_DENIAL = "not allowed in Functions runs; only tap_element is approved"
+
+
 def device_gate(action: str, args: dict[str, Any]) -> None:
     """Core's approval gate for a function: approve `tap_element`, refuse the rest."""
     if action == ALLOWED_GATED_ACTION:
         return
-    from mobilerun_core.hitl import deny_all
+    from mobilerun_core.hitl import HitlDenied
 
-    deny_all(action, args)
+    raise HitlDenied(action, reason=GATE_DENIAL)
 
 
 async def connect_device(
@@ -93,13 +86,6 @@ async def _connect_local(
     except ValueError as exc:
         raise _missing(f"is not available: {' '.join(str(exc).split())}") from None
     return device
-
-
-def _cloud_connection() -> tuple[str | None, str | None]:
-    return (
-        os.environ.get(API_BASE_URL_ENV) or os.environ.get(LEGACY_API_BASE_URL_ENV),
-        os.environ.get(API_KEY_ENV) or os.environ.get(LEGACY_API_KEY_ENV),
-    )
 
 
 async def _connect_cloud(

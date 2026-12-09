@@ -213,14 +213,6 @@ def test_reserved_context_binding_names_are_rejected(inspect_source, run_script,
     assert result.err == err
 
 
-def test_ai_stub_on_plain_context_says_how_to_declare_it(run_script):
-    result = run_script(source("pass", "ctx.ai"))
-    assert result.code == 1
-    assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.ai is not available: declare `ai: AI` in your Ctx"
-    )
-
-
 def test_postponed_annotations_declare_the_same_device(inspect_source):
     script = "from __future__ import annotations\n" + source("any_name: AsyncDevice")
     code, out, err = inspect_source(script)

@@ -12,7 +12,6 @@ from pydantic import BaseModel, ValidationError
 
 from ..errors import NotAvailableError
 from ..results import ExecutionResult
-from .owner import LoopOwner
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
@@ -32,12 +31,9 @@ RUN_TASK_REFUSALS = frozenset({
 
 
 class _Tasks:
-    def __init__(
-        self, client: Any, device: AsyncDevice, owner: LoopOwner | None = None
-    ) -> None:
+    def __init__(self, client: Any, device: AsyncDevice) -> None:
         self._client = client
         self._device = device
-        self._owner = owner or LoopOwner()
 
     def _device_id(self, device: AsyncDevice) -> str:
         device_id = device.device_id if device is self._device else None
@@ -57,16 +53,6 @@ class CloudTasks(_Tasks):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
-    ) -> ExecutionResult[T]:
-        return await self._owner.run(self._run(task, device, output, max_steps, timeout))
-
-    async def _run(
-        self,
-        task: str,
-        device: AsyncDevice,
-        output: type[T] | None,
-        max_steps: int | None,
-        timeout: float | None,
     ) -> ExecutionResult[T]:
         params: dict[str, Any] = {"device_id": self._device_id(device), "task": task}
         if output is not None:
@@ -92,10 +78,8 @@ class CloudTasks(_Tasks):
 class RunTasks(_Tasks):
     """The run's own task routes: the platform holds the device lease for the run."""
 
-    def __init__(
-        self, client: Any, device: AsyncDevice, run_id: str, owner: LoopOwner | None = None
-    ) -> None:
-        super().__init__(client, device, owner)
+    def __init__(self, client: Any, device: AsyncDevice, run_id: str) -> None:
+        super().__init__(client, device)
         self._run_id = run_id
         self._path = _path(RUN_TASKS_PATH, run_id=run_id)
 
@@ -107,16 +91,6 @@ class RunTasks(_Tasks):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
-    ) -> ExecutionResult[T]:
-        return await self._owner.run(self._run(task, device, output, max_steps, timeout))
-
-    async def _run(
-        self,
-        task: str,
-        device: AsyncDevice,
-        output: type[T] | None,
-        max_steps: int | None,
-        timeout: float | None,
     ) -> ExecutionResult[T]:
         body: dict[str, Any] = {"task": task, "deviceId": self._device_id(device)}
         if output is not None:

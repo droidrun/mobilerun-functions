@@ -37,7 +37,7 @@ def no_network(monkeypatch):
         raise AssertionError("a fake-adapter run must not open a connection")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
-    for name in ("MOBILERUN_API_KEY", "MOBILERUN_CLOUD_API_KEY", "MOBILERUN_BASE_URL"):
+    for name in ("MOBILERUN_API_KEY", "MOBILERUN_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
 
 
