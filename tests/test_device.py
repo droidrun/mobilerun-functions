@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -7,10 +8,12 @@ import os
 import sys
 import tempfile
 import types
+import warnings
 from pathlib import Path
 from typing import Any
 
 import pytest
+from observations import fake_observation, real_observation
 
 from mobilerun_functions import Context, NotAvailableError
 from mobilerun_functions.context import RunInfo
@@ -23,6 +26,9 @@ from mobilerun_functions.device import (
 
 SECRET = "sk-placeholder-secret-value"
 BASE_URL = "https://api.example.test"
+# rc3 behaviour on core 1.12.1: cloud gestures were humanized per call, local ones were not.
+LOCAL_GESTURES = {"humanize": False}
+ADB = {"backend": "local-android-adb", **LOCAL_GESTURES}
 
 
 def make_ctx(device_id: str | None = "dev-1") -> Context:
@@ -53,8 +59,7 @@ def focused_device(foreground=None, **methods):
     """A device with an editable focused field; `foreground` replaces the app identifier keys."""
     phone_state = {"focused_element": {"text": ""}, "is_editable": True}
     phone_state.update(foreground or {"packageName": "com.example"})
-    raw = {"phone_state": phone_state}
-    ui = types.SimpleNamespace(nodes=[], get=raw.get)
+    ui = fake_observation(phone_state)
     return types.SimpleNamespace(ui=lambda: ui, screen_size=lambda: (1080, 1920), **methods)
 
 
@@ -146,7 +151,7 @@ def test_happy_path_returns_library_object(fake_core: FakeCore) -> None:
     device = make_ctx("dev-42").device()
     assert device is fake_core.device
     assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
-    assert fake_core.connects == [("dev-42", {"cloud": True})]
+    assert fake_core.connects == [("dev-42", {"backend": "cloud", "humanize": True})]
 
 
 def test_connects_once_per_run(fake_core: FakeCore) -> None:
@@ -197,25 +202,27 @@ def test_local_adb_serial_has_no_bearer_and_needs_no_cloud_env(
     device = local_ctx("emulator-5554").device()
     assert device is fake_core.device
     assert fake_core.clients == [{"bearer": None, "base_url": None}]
-    assert fake_core.connects == [("emulator-5554", {"backend": "local-android-adb", "url": None})]
+    assert fake_core.connects == [("emulator-5554", {**ADB, "url": None})]
 
 
 def test_local_android_never_opens_a_cloud_device(fake_core: FakeCore, fake_local: None) -> None:
     uuid = "11111111-2222-3333-4444-555555555555"
     local_ctx(uuid, device_platform="android").device()
-    assert fake_core.connects == [(uuid, {"backend": "local-android-adb", "url": None})]
+    assert fake_core.connects == [(uuid, {**ADB, "url": None})]
     assert all(c["bearer"] is None for c in fake_core.clients)
 
 
 def test_local_android_url(fake_core: FakeCore, fake_local: None) -> None:
     local_ctx(None, device_platform="android", device_url="http://h:8080").device()
-    assert fake_core.connects == [(None, {"backend": "local-android-http", "url": "http://h:8080"})]
+    assert fake_core.connects == [
+        (None, {"backend": "local-android-http", "url": "http://h:8080", **LOCAL_GESTURES})
+    ]
 
 
 def test_local_ios_url(fake_core: FakeCore, fake_local: None) -> None:
     local_ctx(None, device_platform="ios", device_url="http://10.0.0.5:6643").device()
     assert fake_core.connects == [
-        (None, {"backend": "local-ios-http", "url": "http://10.0.0.5:6643"})
+        (None, {"backend": "local-ios-http", "url": "http://10.0.0.5:6643", **LOCAL_GESTURES})
     ]
 
 
@@ -269,7 +276,7 @@ def test_executor_argv_is_the_cloud_call(fake_core: FakeCore, run_script: Any) -
     result = run_script(SCRIPT, extra_args=["--device-id", CLOUD_UUID])
     assert result.code == 0 and result.envelope["ok"] is True
     assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
-    assert fake_core.connects == [(CLOUD_UUID, {"cloud": True})]
+    assert fake_core.connects == [(CLOUD_UUID, {"backend": "cloud", "humanize": True})]
     assert SECRET not in json.dumps(result.envelope) + result.err
 
 
@@ -281,7 +288,9 @@ def test_cli_local_flags(fake_core: FakeCore, fake_local: None, run_script: Any)
         ],
     )  # fmt: skip
     assert result.code == 0 and result.envelope["ok"] is True
-    assert fake_core.connects == [(None, {"backend": "local-ios-http", "url": "http://h:1"})]
+    assert fake_core.connects == [
+        (None, {"backend": "local-ios-http", "url": "http://h:1", **LOCAL_GESTURES})
+    ]
     assert SECRET not in json.dumps(result.envelope) + result.err
 
 
@@ -328,7 +337,7 @@ os.environ["MOBILERUN_BASE_URL"] = "https://changed.example.test"
     fake_core.device = types.SimpleNamespace(tap=lambda x, y: calls.append((x, y)))
     result = run_script(script, extra_args=flags)
     assert result.code == 0, result.err
-    assert fake_core.connects == [("dev-1", {"cloud": True})]
+    assert fake_core.connects == [("dev-1", {"backend": "cloud", "humanize": True})]
     assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
     assert calls == [(3, 7)]
     assert SECRET not in result.err + json.dumps(result.envelope)
@@ -352,7 +361,7 @@ def test_binding_local_flags_and_file_credentials(fake_core, fake_local, tmp_pat
     ])
     assert result.code == 0, result.err
     assert fake_core.connects == [
-        ("emulator-5554", {"backend": "local-android-adb", "url": None})
+        ("emulator-5554", {"backend": "local-android-adb", "url": None, "humanize": False})
     ]
     assert fake_core.clients == [{"bearer": None, "base_url": None}]
     assert typed == [("file-secret-value", {"clear": False, "humanize": False, "wpm": None})]
@@ -441,8 +450,7 @@ def test_binding_state_current_requires_refresh(fake_core, run_script):
 def test_binding_state_refresh_returns_and_caches_six_attributes(fake_core, run_script):
     from test_bindings import source
 
-    raw = {"phone_state": {"focused_element": {"text": "focused"}}}
-    ui = types.SimpleNamespace(nodes=[{"text": "Hello"}], get=raw.get)
+    ui = fake_observation({"focused_element": {"text": "focused"}}, [{"text": "Hello"}])
     calls = []
     fake_core.device = types.SimpleNamespace(
         ui=lambda: calls.append("ui") or ui,
@@ -647,8 +655,7 @@ def test_credentials_refuse_unfocused_input(
     path.write_text('work: "file-secret-value"\n')
     path.chmod(0o600)
     typed = []
-    raw = {"phone_state": {**phone_state, "packageName": "com.example"}}
-    ui = types.SimpleNamespace(nodes=[], get=raw.get)
+    ui = fake_observation({**phone_state, "packageName": "com.example"})
     fake_core.device = types.SimpleNamespace(
         ui=lambda: ui, screen_size=lambda: (1080, 1920),
         type=lambda text, **kwargs: typed.append(text),
@@ -717,10 +724,9 @@ def test_credentials_type_into_an_empty_focused_element_dict(
     fake_core, fake_local, tmp_path, run_script
 ):
     typed = []
-    raw = {
-        "phone_state": {"focused_element": {}, "is_editable": True, "package_name": "com.example"}
-    }
-    ui = types.SimpleNamespace(nodes=[], get=raw.get)
+    ui = fake_observation(
+        {"focused_element": {}, "is_editable": True, "package_name": "com.example"}
+    )
     fake_core.device = types.SimpleNamespace(
         ui=lambda: ui, screen_size=lambda: (1080, 1920),
         type=lambda text, **kwargs: typed.append(text),
@@ -840,3 +846,44 @@ def test_file_credentials_never_type_another_packages_entry(
         "NotAvailableError: ctx.vault no credentials for the declared package"
     )
     assert typed == []
+
+
+def test_state_refresh_reads_core_2_without_deprecation_warnings():
+    from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
+
+    from mobilerun_functions._adapters.device import DeviceAdapter
+
+    node = {"className": "android.widget.TextView", "text": "Hello", "children": []}
+    ui = real_observation({"a11y_tree": node, "phone_state": {"focused_element": {"text": "x"}}})
+    core = types.SimpleNamespace(ui=lambda: ui, screen_size=lambda: (10, 20))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MobilerunCoreDeprecationWarning)
+        state = asyncio.run(DeviceAdapter(core, "dev-1").state.refresh())
+    assert state.elements == [node]
+    assert state.focused_text == "x"
+
+
+def test_list_apps_keeps_the_1x_dict_keys_from_core_2_installed_apps():
+    from mobilerun_core.models.apps import AppIdentity, InstalledApp
+
+    from mobilerun_functions._adapters.device import DeviceAdapter
+
+    calls: list[bool] = []
+
+    def list_apps(*, include_system_apps: bool) -> list[InstalledApp]:
+        calls.append(include_system_apps)
+        return [
+            InstalledApp(AppIdentity("com.example", 7, "1.2"), "Example", False),
+            InstalledApp(AppIdentity("com.bare"), "com.bare"),
+        ]
+
+    core = types.SimpleNamespace(list_apps=list_apps)
+    apps = asyncio.run(DeviceAdapter(core, "d").list_apps(True))
+    assert calls == [True]
+    assert apps == [
+        {
+            "package_name": "com.example", "label": "Example", "version_name": "1.2",
+            "version_code": "7", "is_system_app": "False",
+        },
+        {"package_name": "com.bare", "label": "com.bare"},
+    ]

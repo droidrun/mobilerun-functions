@@ -30,10 +30,11 @@ def phone_field(phone_state: dict[str, Any], key: str) -> Any:
 
 
 class _Snapshot:
-    def __init__(self, raw: Any, width: int, height: int) -> None:
-        self.elements: list[dict[str, Any]] = raw.nodes
+    def __init__(self, observation: Any, width: int, height: int) -> None:
+        nodes = (element.raw for element in observation.elements or ())
+        self.elements: list[dict[str, Any]] = [node for node in nodes if node is not None]
         self.formatted_text = json.dumps(self.elements, ensure_ascii=False)
-        self.phone_state: dict[str, Any] = raw.get("phone_state") or {}
+        self.phone_state: dict[str, Any] = (observation.raw_state or {}).get("phone_state") or {}
         focused = phone_field(self.phone_state, "focused_element")
         text = focused.get("text") if isinstance(focused, dict) else None
         self.focused_text = "" if text is None else str(text)
@@ -47,9 +48,9 @@ class StateAdapter:
         self._current: UIState | None = None
 
     async def refresh(self) -> UIState:
-        raw = await asyncio.to_thread(self._core.ui)
+        observation = await asyncio.to_thread(self._core.ui)
         width, height = await asyncio.to_thread(self._core.screen_size)
-        self._current = _Snapshot(raw, width, height)
+        self._current = _Snapshot(observation, width, height)
         return self._current
 
     @property
@@ -66,6 +67,18 @@ def _is_screenshot_temp_file(path: Path) -> bool:
     """Only the core's own temp file is a path; anything else is base64 (a JPEG starts `/9j/`)."""
     in_temp_dir = path.parent == Path(tempfile.gettempdir())
     return in_temp_dir and path.name.startswith(SCREENSHOT_PREFIX)
+
+
+def _app_row(app: Any) -> dict[str, str]:
+    """An `InstalledApp` as the 1.x row: `package_name`, `label`, `version_*`, `is_system_app`."""
+    row = {
+        "package_name": app.identity.app_id,
+        "label": app.name,
+        "version_name": app.identity.version_name,
+        "version_code": app.identity.version_code,
+        "is_system_app": app.is_system_app,
+    }
+    return {key: str(value) for key, value in row.items() if value is not None}
 
 
 class DeviceAdapter:
@@ -121,7 +134,7 @@ class DeviceAdapter:
 
     async def list_apps(self, include_system: bool = False) -> list[dict[str, str]]:
         apps = await asyncio.to_thread(self._core.list_apps, include_system_apps=include_system)
-        return [{key: str(value) for key, value in app.items()} for app in apps]
+        return [_app_row(app) for app in apps]
 
     async def push_file(self, source: bytes | str | os.PathLike[str], device_path: str) -> None:
         await asyncio.to_thread(self._core.push_file, source, device_path)

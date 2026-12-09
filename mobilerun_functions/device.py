@@ -63,7 +63,8 @@ def _connect_local(device_id: str | None, platform: str | None, url: str | None)
         # An explicit backend means a local run can never reach the cloud. No bearer: local
         # devices need none, and Portal tokens come from core's own environment variables.
         client = core.Mobilerun()
-        device: Device = client.connect(device_id, backend=_local_backend(platform, url), url=url)
+        backend = _local_backend(platform, url)
+        device: Device = client.connect(device_id, backend=backend, url=url, humanize=False)
         return device
     except ValueError as exc:
         raise _missing(f"is not available: {' '.join(str(exc).split())}") from None
@@ -97,5 +98,5 @@ def _connect_cloud(
     if absent:
         raise _missing(f"is not available: {' and '.join(absent)} not set")
     client = core.Mobilerun(bearer=api_key, base_url=base_url)
-    device: Device = client.connect(device_id, cloud=True)
+    device: Device = client.connect(device_id, backend="cloud", humanize=True)
     return device
