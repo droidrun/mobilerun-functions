@@ -33,18 +33,31 @@ _CORE_HINT = (
 )
 
 
+# The one gated Core action a function may run; every other gated action is refused.
+ALLOWED_GATED_ACTION = "device.tap_element"
+
+
 def _missing(reason: str) -> NotAvailableError:
     return NotAvailableError("device", reason)
+
+
+def device_gate(action: str, args: dict[str, Any]) -> None:
+    """Core's approval gate for a function: approve `tap_element`, refuse the rest."""
+    if action == ALLOWED_GATED_ACTION:
+        return
+    from mobilerun_core.hitl import deny_all
+
+    deny_all(action, args)
 
 
 async def connect_device(
     stack: AsyncExitStack,
     device_id: str | None,
     *,
-    target: DeviceTarget = "cloud",
-    platform: DevicePlatform | None = None,
-    url: str | None = None,
-    connection: tuple[str | None, str | None] | None = None,
+    target: DeviceTarget,
+    platform: DevicePlatform | None,
+    url: str | None,
+    connection: tuple[str | None, str | None],
 ) -> AsyncDevice:
     """Connect to the run's existing device and return the `mobilerun_core` device unchanged.
 
@@ -52,7 +65,7 @@ async def connect_device(
     """
     if target == "local":
         return await _connect_local(stack, device_id, platform, url)
-    return await _connect_cloud(stack, device_id, connection=connection)
+    return await _connect_cloud(stack, device_id, connection)
 
 
 def _local_backend(platform: str | None, url: str | None) -> str:
@@ -71,7 +84,7 @@ async def _connect_local(
         raise _missing(_LOCAL_HINT) from None
     # An explicit backend means a local run can never reach the cloud. No bearer: local
     # devices need none, and Portal tokens come from core's own environment variables.
-    client = await stack.enter_async_context(core.AsyncMobilerun())
+    client = await stack.enter_async_context(core.AsyncMobilerun(hitl_gate=device_gate))
     backend = _local_backend(platform, url)
     try:
         device: AsyncDevice = await client.connect(
@@ -90,10 +103,7 @@ def _cloud_connection() -> tuple[str | None, str | None]:
 
 
 async def _connect_cloud(
-    stack: AsyncExitStack,
-    device_id: str | None,
-    *,
-    connection: tuple[str | None, str | None] | None = None,
+    stack: AsyncExitStack, device_id: str | None, connection: tuple[str | None, str | None]
 ) -> AsyncDevice:
     if not device_id:
         raise _missing("is not available: this run has no device")
@@ -101,16 +111,14 @@ async def _connect_cloud(
         core = importlib.import_module("mobilerun_core")
     except ImportError:
         raise _missing(_CORE_HINT) from None
-    if connection is None:
-        connection = _cloud_connection()
     base_url, api_key = connection
     absent = [
         name for name, value in ((API_BASE_URL_ENV, base_url), (API_KEY_ENV, api_key)) if not value
     ]
     if absent:
         raise _missing(f"is not available: {' and '.join(absent)} not set")
-    client: Any = await stack.enter_async_context(
-        core.AsyncMobilerun(bearer=api_key, base_url=base_url)
+    client = await stack.enter_async_context(
+        core.AsyncMobilerun(bearer=api_key, base_url=base_url, hitl_gate=device_gate)
     )
     device: AsyncDevice = await client.connect(device_id, backend="cloud", humanize=False)
     return device

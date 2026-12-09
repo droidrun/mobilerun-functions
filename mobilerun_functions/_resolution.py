@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import AsyncExitStack
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
@@ -21,6 +21,9 @@ from .context import Context, DeviceTarget, RunInfo
 from .device import connect_device
 from .entry import EntryPoint
 from .errors import NotAvailableError
+
+if TYPE_CHECKING:
+    from mobilerun_core import AsyncDevice
 
 LOCAL_TASKS_REASON = "needs --cloud"
 
@@ -133,7 +136,7 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
 
 
 def _tasks(
-    client: Any, device: Any, run: RunInfo, connection: Connection, owner: LoopOwner
+    client: Any, device: AsyncDevice, run: RunInfo, connection: Connection, owner: LoopOwner
 ) -> Any:
     if connection.platform:
         return RunTasks(client, device, run.run_id, owner)
@@ -144,7 +147,9 @@ def _cloud_device(run: RunInfo, connection: Connection) -> bool:
     return connection.cloud or run.device_target == "cloud"
 
 
-async def _device(stack: AsyncExitStack, ctx: Context, connection: Connection) -> Any:
+async def _device(
+    stack: AsyncExitStack, ctx: Context, connection: Connection
+) -> AsyncDevice:
     run = ctx.run
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
     return await connect_device(

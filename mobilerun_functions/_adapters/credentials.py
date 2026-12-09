@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from ..errors import NotAvailableError
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
 
 # SDK debug logs include request bodies; the typed value must never reach them.
-SDK_LOGGERS = ("mobilerun_sdk", "httpx", "httpcore")
+SDK_LOGGERS = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx", "httpcore")
 
 
 @dataclass(repr=False)
@@ -47,9 +47,7 @@ class CredentialsAdapter:
             for item in self._credentials
         ]
 
-    async def type_field(
-        self, device: AsyncDevice, field: str, *, name: str | None = None
-    ) -> None:
+    async def type_field(self, device: AsyncDevice, field: str, *, name: str | None = None) -> None:
         is_run_device = self.run_device is not None and device is self.run_device
         if not is_run_device:
             raise NotAvailableError("credentials", "device is not the run's device")
@@ -62,6 +60,7 @@ class CredentialsAdapter:
         raise NotAvailableError("credentials", "credential field not found")
 
     async def _type(self, device: AsyncDevice, value: str) -> None:
+        """Authorize the bound package, then type through Core's protected input."""
         from mobilerun_core import FocusUnknown, NoFocusedInput, Secret
 
         try:
@@ -75,13 +74,10 @@ class CredentialsAdapter:
         except NotAvailableError:
             raise
         except (NoFocusedInput, FocusUnknown):
-            raise NotAvailableError(
-                "credentials",
-                "no text field is focused; tap the field before typing a credential",
-            ) from None
+            _raise_safe("no text field is focused; tap the field before typing a credential")
         except Exception:
             # Driver exceptions can include the typed text. Do not propagate them.
-            raise NotAvailableError("credentials", "device rejected credential input") from None
+            _raise_safe("device rejected credential input")
 
     def _require_foreground_package(self, foreground: str | None) -> None:
         if foreground is None:
@@ -92,6 +88,15 @@ class CredentialsAdapter:
             raise NotAvailableError(
                 "credentials", "the bound package is not in the foreground; open it first"
             )
+
+
+def _raise_safe(message: str) -> NoReturn:
+    """Raise a fixed error that keeps neither the cause nor the handled exception."""
+    failure = NotAvailableError("credentials", message)
+    try:
+        raise failure from None
+    finally:
+        failure.__context__ = None
 
 
 @contextmanager

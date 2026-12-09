@@ -248,3 +248,21 @@ def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
+
+
+@pytest.mark.parametrize("annotation", [
+    "mobilerun_core.Device", "AsyncCloudDevice", "AsyncDevice | None",
+])
+def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, annotation):
+    script = source(
+        f"phone: {annotation}",
+        before="\nimport mobilerun_core\nfrom mobilerun_core import AsyncCloudDevice\n",
+    )
+    code, out, err = inspect_source(script)
+    assert code == 3
+    document = json.loads(out)["error"]
+    assert document["code"] == "entry_point_invalid"
+    assert document["message"] == "phone: declare the device as mobilerun_core.AsyncDevice"
+    assert len(err.splitlines()) == 1
+    result = run_script(script)
+    assert result.code == 3 and result.envelope is None

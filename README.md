@@ -107,7 +107,8 @@ validates `output` into the model a call asks for, records `calls`) and `FakeAI`
 methods works too.
 
 The device is `mobilerun_core.AsyncDevice`, so there is no Functions fake for it. Use the
-standard library's `AsyncMock(spec=AsyncDevice)` and give each method the result your script
+standard library's `AsyncMock(spec=AsyncDevice)`, set `device_id` (a spec'd mock does not
+supply one, and `Tasks` and `Credentials` read it), and give each method the result your script
 needs, with the real `Observation`, `Element` and `InstalledApp` values of mobilerun-core.
 Importing `AsyncDevice` needs `mobilerun-functions[device]`. Give the ports to the `Context`
 for a direct call:
@@ -367,6 +368,14 @@ apps = await ctx.device.list_apps()  # InstalledApp: app.identity.app_id, app.na
 Which operations a device supports, and every error, is decided by mobilerun-core; Functions
 only selects the run's device, connects it and closes it.
 
+#### Gated Core actions in Functions
+
+Core asks an approval gate before some device actions. Functions gives every factory it builds
+one fixed gate: `tap_element` is approved; install and uninstall, `stop_app(clear_data=True)`,
+`delete_file`, setting or clearing the proxy, location, locale and timezone changes, and Portal
+maintenance are refused with mobilerun-core's `HitlDenied` before any request reaches the
+device. There is no option to widen the gate.
+
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
 options. `Mailbox` accepts `binding(label="...")` (see below). Credentials require
@@ -378,9 +387,10 @@ model stays pure business input: a field named `mailbox_id` in your Input is an 
 business field and is not read, and `binding(input=...)` is refused. At most one of each other
 interface is allowed. When `Mailbox` declares a label, the `inspect` document's `requires`
 also carries it as `mailboxLabel`.
-`Tasks` requires the `AsyncDevice` binding (there is one device in the context). A concrete
-implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
-“the implementation belongs in the local configuration”.
+A concrete implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
+“the implementation belongs in the local configuration”. Any other `mobilerun_core` type
+(`Device`, `AsyncCloudDevice`, `AsyncDevice | None`) fails with “declare the device as
+mobilerun_core.AsyncDevice”.
 
 `inspect` always emits `requires`, including for legacy scripts and scripts without `ctx`:
 
@@ -469,13 +479,14 @@ defaults as above. `address` is the resolved address;
 `await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
 when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
-conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`.
+conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`. Adapter
+I/O of a synchronous `main` (one without a device) runs on the runner's event loop, so
+`asyncio.run(ctx.email.wait_for_code())` is safe there.
 
 `Proxy` is the proxy of the run's device: `await proxy.status()` reads
 `GET /devices/{id}/proxy`. It needs an `AsyncDevice` binding on a cloud device (`--cloud` or
-`--device-target cloud`) and never connects or changes a proxy. Adapter I/O of a synchronous
-`main` without a device runs on the runner's event loop, so
-`asyncio.run(ctx.email.wait_for_code())` is safe there. No resource is bought, created, or deleted during resolution.
+`--device-target cloud`) and never connects or changes a proxy. No resource is bought,
+created, or deleted during resolution.
 
 Declaring `ai: AI` (`binding()` only, at most one) gives an OpenAI-compatible client for the
 platform AI: `ctx.ai.base_url` (the API base URL plus `/ai`, for example `https://api.mobilerun.ai/v1/ai`), `ctx.ai.api_key` (a bearer for that base URL
@@ -494,8 +505,8 @@ reply = await client.chat.completions.create(
 )
 ```
 
-The device is core's `AsyncDevice`; its methods, arguments and results are documented by
-mobilerun-core (for example `observe`, `tap_element`, `swipe` with `ms`, `screenshot_bytes`,
+The device is core's `AsyncDevice`; its methods, arguments and results are documented in the
+[mobilerun-core README and API docs](https://pypi.org/project/mobilerun-core/) (for example `observe`, `tap_element`, `swipe` with `ms`, `screenshot_bytes`,
 `type`, `key`, `start_app`, `list_apps`, `push_file`, `pull_file`).
 
 Declaring `tasks: Tasks` provides `await ctx.tasks.run(task, device=ctx.device, output=Model,

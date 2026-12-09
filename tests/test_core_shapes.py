@@ -210,17 +210,6 @@ def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
     assert PASSWORD not in repr(device.mock_calls)
 
 
-@pytest.mark.parametrize("state,message", [
-    ({"package": "com.other"}, NOT_FOREGROUND),
-    ({"package": None}, UNKNOWN_FOREGROUND),
-], ids=["different-app", "unknown-app"])
-def test_the_adapter_refuses_another_or_unknown_app_without_dispatch(state, message):
-    device = mock_device(**state)
-    assert message in refusal(adapter(device), device)
-    device.type_secret.assert_not_awaited()
-    device.type.assert_not_awaited()
-
-
 def test_the_adapter_refuses_another_device_even_with_valid_focus():
     run_device, other = mock_device(), mock_device()
     assert "device is not the run's device" in refusal(adapter(run_device), other)
@@ -270,9 +259,13 @@ records = []
 class Collect(logging.Handler):
     def emit(self, record):
         records.append(record.getMessage())
-logging.getLogger().addHandler(Collect())  # attached after the run started
-await ctx.device.type("control-secret-value")
-await ctx.vault.type_field(ctx.device, "password")
+handler = Collect()
+logging.getLogger().addHandler(handler)  # attached after the run started
+try:
+    await ctx.device.type("control-secret-value")
+    await ctx.vault.type_field(ctx.device, "password")
+finally:
+    logging.getLogger().removeHandler(handler)
 print(any("control-secret-value" in line for line in records))
 print(any("file-secret-value" in line for line in records))
 """.strip().replace("\n", "\n    ")
@@ -300,7 +293,7 @@ def test_credential_typing_stays_out_of_debug_logs(
 def test_the_adapter_keeps_a_chatty_driver_from_logging_the_value(monkeypatch, caplog):
     import logging
 
-    names = ("mobilerun_sdk", "httpx", "httpcore")
+    names = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx", "httpcore")
     for name in names:
         monkeypatch.setattr(logging.getLogger(name), "level", logging.DEBUG)
     caplog.set_level(logging.DEBUG)
@@ -313,4 +306,121 @@ def test_the_adapter_keeps_a_chatty_driver_from_logging_the_value(monkeypatch, c
     device.type_secret.side_effect = chatty
     asyncio.run(adapter(device).type_field(device, "password"))
     assert PASSWORD not in caplog.text
-    assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * 3
+    assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)
+
+
+# Core's approval gate: the factory Functions builds approves `tap_element` and nothing else
+
+TAP_ELEMENT_BODY = """
+observation = await ctx.device.observe(screenshot=False)
+(field,) = observation.find_nodes(class_name="android.widget.EditText")
+print(await ctx.device.tap_element(field))
+""".strip().replace("\n", "\n    ")
+
+GATED_BODY = """
+from mobilerun_core import HitlDenied
+try:
+    await ctx.device.delete_file("/sdcard/a.txt")
+except HitlDenied as denied:
+    print(denied.action)
+""".strip().replace("\n", "\n    ")
+
+
+def test_tap_element_is_approved_through_the_functions_built_factory(cloud_phone, run_script):
+    result = run_script(source("device: AsyncDevice", TAP_ELEMENT_BODY), extra_args=CLI)
+    assert result.code == 0, result.err
+    assert result.out == "(5, 5)\n"
+    assert cloud_phone.actions("POST", "/tap") == [{"x": 5, "y": 5}]
+
+
+def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, run_script):
+    result = run_script(source("device: AsyncDevice", GATED_BODY), extra_args=CLI)
+    assert result.code == 0, result.err
+    assert result.out == "device.delete_file\n"
+    assert [method for method, _, _ in cloud_phone.requests] == ["GET", "GET"]  # connect only
+
+
+# B1: a real core handle whose backend has no protected input
+
+class RawDriver:
+    """A caller-supplied driver: it reads a valid focused tree but declares no protected read."""
+
+    platform = "Android"
+    supported = {"get_ui_tree", "input_text", "tap", "screenshot"}
+
+    def __init__(self) -> None:
+        self.writes: list[str] = []
+
+    async def connect(self) -> None:
+        return None
+
+    async def get_ui_tree(self, **kwargs: Any) -> dict[str, Any]:
+        return local_payload(phone_state(), FOCUSED_FIELD)
+
+    async def input_text(self, text: str, clear: bool = False) -> bool:
+        self.writes.append(text)
+        return True
+
+
+def test_a_backend_without_protected_input_is_refused_with_zero_raw_writes():
+    driver = RawDriver()
+    device = AsyncDevice.from_driver(driver, platform_hint="android")
+    guard = adapter(device)
+
+    async def attempt() -> None:
+        observation = await device.observe(screenshot=False)  # package and focus are valid
+        assert observation.phone_state.package_name == PACKAGE
+        await guard.type_field(device, "password")
+
+    with pytest.raises(NotAvailableError) as refused:
+        asyncio.run(attempt())
+    assert str(refused.value).endswith(REJECTED)
+    assert driver.writes == []
+
+
+# B2: Core's public action hooks see masked arguments; a failing hook leaks nothing
+
+HOOK_BODY = """
+from mobilerun_functions import NotAvailableError
+seen = []
+
+async def before(device, call):
+    seen.append(dict(call.action.arguments))
+    if HOSTILE:
+        raise ValueError("hook saw file-secret-value " + str(call.action.arguments))
+
+async def after(device, event):
+    seen.append(dict(event.action.arguments))
+    seen.append(repr(event.exception))
+
+async with ctx.device.use_action_hooks(before=before, after=after):
+    try:
+        await ctx.vault.type_field(ctx.device, "password")
+    except NotAvailableError as exc:
+        print("refused", exc, exc.__cause__, exc.__context__)
+print(seen)
+""".strip().replace("\n", "\n    ")
+
+
+@pytest.mark.parametrize("hostile,rejected", [
+    (False, False), (True, False), (False, True),
+], ids=["hooks-observe", "before-hook-fails", "write-fails"])
+def test_action_hooks_see_a_masked_secret_and_failures_stay_safe(
+    cloud_phone, run_script, credentials_file, monkeypatch, hostile, rejected
+):
+    import logging
+
+    names = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx", "httpcore")
+    for name in names:
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.DEBUG)
+    cloud_phone.keyboard_status = 400 if rejected else 200
+    body = HOOK_BODY.replace("HOSTILE", str(hostile))
+    result = run_script(type_script(body), extra_args=[*CLI, *credentials_file])
+    assert result.code == 0, result.err
+    assert PASSWORD not in result.out + result.err + json.dumps(result.envelope)
+    assert "'secret': '***'" in result.out  # the hooks saw the masked argument
+    if hostile or rejected:
+        assert f"refused ctx.credentials {REJECTED} None None\n" in result.out
+    if rejected:
+        assert "SecretInputRejected('Protected action failed')" in result.out  # detached by core
+    assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)

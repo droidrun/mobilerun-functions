@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import socket
 import subprocess
 import sys
@@ -74,6 +75,35 @@ def test_the_example_script_runs_entirely_on_fakes():
     assert [call["task"] for call in tasks.calls][0] == "Focus the password field"
     assert len(tasks.calls) == 2
     assert mailbox.waits and mailbox.waits[0]["sender"] is None
+
+
+def load_example() -> Any:
+    spec = importlib.util.spec_from_file_location("bindings_example", EXAMPLE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_example_main_awaits_every_fake_when_called_directly():
+    example = load_example()
+    device = AsyncMock(spec=AsyncDevice)
+    credentials = FakeCredentials({"com.example.app": {"login": {"password": "s3cret"}}})
+    tasks = FakeTasks(output={"confirmed": True})
+    mailbox = FakeMailbox(codes=["424242"])
+    ctx = example.Ctx(
+        RunInfo(), device=device, credentials=credentials, mailbox=mailbox,
+        proxy=FakeProxy(), tasks=tasks, ai=ChatFakeAI(),
+    )
+    output = asyncio.run(example.main(example.Input(), ctx))
+    assert output == example.Output(success=True)
+    device.start_app.assert_awaited_once_with("com.example.app")
+    device.type.assert_awaited_once_with("424242")
+    assert credentials.typed == [("com.example.app", "login", "password")]
+    assert [call["task"] for call in tasks.calls] == [
+        "Focus the password field", "Check whether the confirmation completed successfully",
+    ]
+    assert all(call["device"] is device for call in tasks.calls)
+    assert mailbox.waits[0]["sender"] is None
 
 
 class Ctx(Context):

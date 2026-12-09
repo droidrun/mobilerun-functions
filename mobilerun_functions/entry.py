@@ -12,7 +12,7 @@ from typing import Any, Literal, TypeGuard, TypeVar
 from pydantic import BaseModel
 
 from ._constants import MODULE_NAME
-from ._declarations import Declaration, declarations, is_device
+from ._declarations import Declaration, declarations, declares_device
 from .context import Context
 from .dataset import Dataset
 from .errors import EntryPointError
@@ -142,8 +142,7 @@ def _build(func: Any) -> EntryPoint:
 
     bindings = declarations(context_model)
     is_async = inspect.iscoroutinefunction(func)
-    declares_device = any(is_device(item.interface) for item in bindings)
-    if declares_device and not is_async:
+    if declares_device(item.interface for item in bindings) and not is_async:
         raise EntryPointError(
             f"{func.__name__}: an AsyncDevice binding needs an async entry point (`async def`)"
         )

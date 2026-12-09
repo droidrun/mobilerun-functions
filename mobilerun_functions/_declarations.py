@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import sys
+import types
+import typing
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
@@ -28,6 +31,21 @@ def is_device(interface: object) -> bool:
     return async_device is not None and interface is async_device
 
 
+def declares_device(interfaces: Iterable[object]) -> bool:
+    return any(is_device(interface) for interface in interfaces)
+
+
+def _is_other_core_device_type(interface: object) -> bool:
+    """A `mobilerun_core` class or an optional/union of one: not the canonical device."""
+    if typing.get_origin(interface) in (typing.Union, types.UnionType):
+        return any(
+            is_device(arg) or _is_other_core_device_type(arg) for arg in typing.get_args(interface)
+        )
+    module = getattr(interface, "__module__", "")
+    from_core = isinstance(interface, type) and module.split(".")[0] == "mobilerun_core"
+    return from_core and not is_device(interface)
+
+
 @dataclass(frozen=True)
 class Declaration:
     name: str
@@ -50,6 +68,8 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         if reserved:
             raise EntryPointError(f"{name}: reserved Context member; choose another name")
         default = getattr(ctx, name, Binding())
+        if _is_other_core_device_type(interface):
+            raise EntryPointError(f"{name}: declare the device as mobilerun_core.AsyncDevice")
         known = interface in INTERFACES or is_device(interface)
         valid = known and isinstance(default, Binding)
         if not valid:
@@ -65,7 +85,7 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
             packages.add(default.package)
         seen.add(interface)
         result.append(Declaration(name, interface, default))
-    has_device = any(is_device(interface) for interface in seen)
+    has_device = declares_device(seen)
     if Tasks in seen and not has_device:
         raise EntryPointError("tasks: requires an AsyncDevice binding")
     if Proxy in seen and not has_device:
@@ -95,7 +115,7 @@ def _validate_options(name: str, interface: type, options: Binding) -> None:
 def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     interfaces = {item.interface for item in items}
     result: dict[str, Any] = {
-        "device": any(is_device(interface) for interface in interfaces),
+        "device": declares_device(interfaces),
         "credentials": sorted({
             item.options.package for item in items if item.interface is Credentials
         }),

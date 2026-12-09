@@ -22,7 +22,9 @@ from mobilerun_functions.device import (
     API_KEY_ENV,
     LEGACY_API_BASE_URL_ENV,
     LEGACY_API_KEY_ENV,
+    _cloud_connection,
     connect_device,
+    device_gate,
 )
 from mobilerun_functions.testing import run_script as run_with_ports
 
@@ -38,14 +40,19 @@ class FakeCore:
 
     def __init__(self) -> None:
         self.clients: list[dict[str, Any]] = []
+        self.gates: list[Any] = []
         self.connects: list[tuple[str | None, dict[str, Any]]] = []
         self.events: list[tuple[str, asyncio.AbstractEventLoop]] = []
         self.device = AsyncMock(spec=AsyncDevice)
         core = self
 
         class AsyncMobilerun:
-            def __init__(self, *, bearer: str | None = None, base_url: str | None = None) -> None:
+            def __init__(
+                self, *, bearer: str | None = None, base_url: str | None = None,
+                hitl_gate: Any = None,
+            ) -> None:
                 core.clients.append({"bearer": bearer, "base_url": base_url})
+                core.gates.append(hitl_gate)
 
             async def __aenter__(self) -> AsyncMobilerun:
                 core.events.append(("enter", asyncio.get_running_loop()))
@@ -78,10 +85,21 @@ def fake_local(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "mobilerun_core_local", types.ModuleType("x"))
 
 
-def connect(device_id: str | None = "dev-1", **kwargs: Any) -> AsyncDevice:
+def connect(
+    device_id: str | None = "dev-1",
+    *,
+    target: str = "cloud",
+    platform: str | None = None,
+    url: str | None = None,
+) -> AsyncDevice:
+    connection = _cloud_connection()  # what `Connection.capture` reads from the environment
+
     async def go() -> AsyncDevice:
         async with AsyncExitStack() as stack:
-            return await connect_device(stack, device_id, **kwargs)
+            return await connect_device(
+                stack, device_id, target=target, platform=platform, url=url,  # type: ignore[arg-type]
+                connection=connection,
+            )
 
     return asyncio.run(go())
 
@@ -167,6 +185,14 @@ def test_cloud_connects_the_cloud_backend_without_humanizing(fake_core: FakeCore
 
 def local_connect(device_id: str | None = None, **kwargs: Any) -> AsyncDevice:
     return connect(device_id, target="local", **kwargs)
+
+
+@pytest.mark.parametrize("target", ["cloud", "local"])
+def test_every_factory_is_built_with_the_functions_gate(
+    fake_core: FakeCore, fake_local: None, target: str
+) -> None:
+    connect("dev-1", target=target)
+    assert fake_core.gates == [device_gate]
 
 
 def test_local_adb_serial_has_no_bearer_and_needs_no_cloud_env(
