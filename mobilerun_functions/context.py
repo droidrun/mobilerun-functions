@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sys
-import warnings
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, NoReturn
+from typing import Any, Literal, NoReturn
 
 from pydantic import BaseModel, JsonValue, StrictInt, TypeAdapter
 
@@ -16,19 +15,11 @@ from ._constants import RESULT_MAX_BYTES as RESULT_MAX_BYTES
 from ._constants import STATE_MAX_BYTES as STATE_MAX_BYTES
 from ._io import atomic_write_text, dumps_json, one_line
 from .dataset import DatasetSink
-from .device import connect_device
 from .errors import NotAvailableError
 from .files import LocalArtifacts, LocalFiles, RunArtifacts, RunFiles
 
-if TYPE_CHECKING:
-    from mobilerun_core import Device
-
 STATUS_FILE_ENV = "MOBILERUN_FUNCTIONS_STATUS_FILE"
-_BINDING_OVERRIDES = frozenset({"device", "credentials", "ai"})
-LEGACY_DEVICE_WARNING = (
-    "ctx.device() is deprecated; declare class Ctx(Context): device: Device "
-    "and use await ctx.device.tap(...) instead"
-)
+_BINDING_OVERRIDES = frozenset({"credentials", "ai"})
 
 
 RunMode = Literal["live", "dry_run", "verification"]
@@ -170,8 +161,6 @@ class Context:
         self.files = files if files is not None else LocalFiles()
         self.artifacts = artifacts if artifacts is not None else LocalArtifacts()
         self._partial_reason: str | None = None
-        self._device: Device | None = None
-        self._device_warned = False
 
     def partial(self, reason: str) -> None:
         """Mark the run as partial; the entry point still returns its result."""
@@ -182,25 +171,6 @@ class Context:
     @property
     def partial_reason(self) -> str | None:
         return self._partial_reason
-
-    def device(self) -> Device:
-        """The run's `mobilerun_core` device (connected once, then reused)."""
-        if not self._device_warned:
-            self._device_warned = True
-            warnings.warn(
-                LEGACY_DEVICE_WARNING,
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            self.log.warning(LEGACY_DEVICE_WARNING)
-        if self._device is None:
-            self._device = connect_device(
-                self.run.device_id,
-                target=self.run.device_target,
-                platform=self.run.device_platform,
-                url=self.run.device_url,
-            )
-        return self._device
 
     @property
     def credentials(self) -> NoReturn:

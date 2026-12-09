@@ -1,15 +1,16 @@
-"""Device access: build the `mobilerun-core` device of a run from the sandbox environment."""
+"""Device access: connect the run's `mobilerun-core` `AsyncDevice` on the runner loop."""
 
 from __future__ import annotations
 
 import importlib
 import os
-from typing import TYPE_CHECKING
+from contextlib import AsyncExitStack
+from typing import TYPE_CHECKING, Any
 
 from .errors import NotAvailableError
 
 if TYPE_CHECKING:
-    from mobilerun_core import Device
+    from mobilerun_core import AsyncDevice
 
     from .context import DevicePlatform, DeviceTarget
 
@@ -27,24 +28,31 @@ _LOCAL_HINT = (
     "is not available: the local device backend is not installed "
     "(install mobilerun-functions[local])"
 )
+_CORE_HINT = (
+    "is not available: mobilerun-core is not installed (install mobilerun-functions[device])"
+)
 
 
 def _missing(reason: str) -> NotAvailableError:
     return NotAvailableError("device", reason)
 
 
-def connect_device(
+async def connect_device(
+    stack: AsyncExitStack,
     device_id: str | None,
     *,
     target: DeviceTarget = "cloud",
     platform: DevicePlatform | None = None,
     url: str | None = None,
     connection: tuple[str | None, str | None] | None = None,
-) -> Device:
-    """Connect to the run's device and return the `mobilerun_core` device unchanged."""
+) -> AsyncDevice:
+    """Connect to the run's existing device and return the `mobilerun_core` device unchanged.
+
+    The factory is entered on `stack`, so leaving the stack closes the device and its client.
+    """
     if target == "local":
-        return _connect_local(device_id, platform, url)
-    return _connect_cloud(device_id, connection=connection)
+        return await _connect_local(stack, device_id, platform, url)
+    return await _connect_cloud(stack, device_id, connection=connection)
 
 
 def _local_backend(platform: str | None, url: str | None) -> str:
@@ -53,21 +61,25 @@ def _local_backend(platform: str | None, url: str | None) -> str:
     return "local-android-http" if url else "local-android-adb"
 
 
-def _connect_local(device_id: str | None, platform: str | None, url: str | None) -> Device:
+async def _connect_local(
+    stack: AsyncExitStack, device_id: str | None, platform: str | None, url: str | None
+) -> AsyncDevice:
     try:
         core = importlib.import_module("mobilerun_core")
         importlib.import_module("mobilerun_core_local")
     except ImportError:
         raise _missing(_LOCAL_HINT) from None
+    # An explicit backend means a local run can never reach the cloud. No bearer: local
+    # devices need none, and Portal tokens come from core's own environment variables.
+    client = await stack.enter_async_context(core.AsyncMobilerun())
+    backend = _local_backend(platform, url)
     try:
-        # An explicit backend means a local run can never reach the cloud. No bearer: local
-        # devices need none, and Portal tokens come from core's own environment variables.
-        client = core.Mobilerun()
-        backend = _local_backend(platform, url)
-        device: Device = client.connect(device_id, backend=backend, url=url, humanize=False)
-        return device
+        device: AsyncDevice = await client.connect(
+            device_id, backend=backend, url=url, humanize=False
+        )
     except ValueError as exc:
         raise _missing(f"is not available: {' '.join(str(exc).split())}") from None
+    return device
 
 
 def _cloud_connection() -> tuple[str | None, str | None]:
@@ -77,18 +89,18 @@ def _cloud_connection() -> tuple[str | None, str | None]:
     )
 
 
-def _connect_cloud(
-    device_id: str | None, *, connection: tuple[str | None, str | None] | None = None
-) -> Device:
+async def _connect_cloud(
+    stack: AsyncExitStack,
+    device_id: str | None,
+    *,
+    connection: tuple[str | None, str | None] | None = None,
+) -> AsyncDevice:
     if not device_id:
         raise _missing("is not available: this run has no device")
     try:
         core = importlib.import_module("mobilerun_core")
     except ImportError:
-        raise _missing(
-            "is not available: mobilerun-core is not installed "
-            "(install mobilerun-functions[device])"
-        ) from None
+        raise _missing(_CORE_HINT) from None
     if connection is None:
         connection = _cloud_connection()
     base_url, api_key = connection
@@ -97,7 +109,8 @@ def _connect_cloud(
     ]
     if absent:
         raise _missing(f"is not available: {' and '.join(absent)} not set")
-    client = core.Mobilerun(bearer=api_key, base_url=base_url)
-    # 0.1.0 parity: core 1 humanized cloud gestures per call; core 2 takes it at connect.
-    device: Device = client.connect(device_id, backend="cloud", humanize=True)
+    client: Any = await stack.enter_async_context(
+        core.AsyncMobilerun(bearer=api_key, base_url=base_url)
+    )
+    device: AsyncDevice = await client.connect(device_id, backend="cloud", humanize=False)
     return device

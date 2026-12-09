@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
-from .bindings import AI, Binding, Credentials, Device, Mailbox, Proxy, Tasks
+from .bindings import AI, Binding, Credentials, Mailbox, Proxy, Tasks
 from .context import _BINDING_OVERRIDES, Context, RunInfo
 from .errors import EntryPointError
 
@@ -13,11 +14,18 @@ _RESERVED_CONTEXT_MEMBERS = (
     vars(Context).keys() | vars(Context(RunInfo())).keys()
 ) - _BINDING_OVERRIDES
 
-INTERFACES = (Device, Credentials, Mailbox, Proxy, Tasks, AI)
+INTERFACES = (Credentials, Mailbox, Proxy, Tasks, AI)
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
     "declare the interface type with binding(...)"
 )
+
+
+def is_device(interface: object) -> bool:
+    """Whether `interface` is Core's `AsyncDevice`; a script that declares it imported Core."""
+    core = sys.modules.get("mobilerun_core")
+    async_device = getattr(core, "AsyncDevice", None)
+    return async_device is not None and interface is async_device
 
 
 @dataclass(frozen=True)
@@ -42,7 +50,8 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         if reserved:
             raise EntryPointError(f"{name}: reserved Context member; choose another name")
         default = getattr(ctx, name, Binding())
-        valid = interface in INTERFACES and isinstance(default, Binding)
+        known = interface in INTERFACES or is_device(interface)
+        valid = known and isinstance(default, Binding)
         if not valid:
             raise EntryPointError(f"{name}: {_IMPLEMENTATION_HINT}")
         duplicate_resource = interface in seen and interface is not Credentials
@@ -56,12 +65,11 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
             packages.add(default.package)
         seen.add(interface)
         result.append(Declaration(name, interface, default))
-    missing_tasks_device = Tasks in seen and Device not in seen
-    if missing_tasks_device:
-        raise EntryPointError("tasks: requires a Device binding")
-    missing_proxy_device = Proxy in seen and Device not in seen
-    if missing_proxy_device:
-        raise EntryPointError("proxy: requires a Device binding")
+    has_device = any(is_device(interface) for interface in seen)
+    if Tasks in seen and not has_device:
+        raise EntryPointError("tasks: requires an AsyncDevice binding")
+    if Proxy in seen and not has_device:
+        raise EntryPointError("proxy: requires an AsyncDevice binding")
     return tuple(result)
 
 
@@ -87,7 +95,7 @@ def _validate_options(name: str, interface: type, options: Binding) -> None:
 def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     interfaces = {item.interface for item in items}
     result: dict[str, Any] = {
-        "device": Device in interfaces,
+        "device": any(is_device(interface) for interface in interfaces),
         "credentials": sorted({
             item.options.package for item in items if item.interface is Credentials
         }),

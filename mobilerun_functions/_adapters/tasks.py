@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
 from ..errors import NotAvailableError
 from ..results import ExecutionResult
-from .device import DeviceAdapter
 from .owner import LoopOwner
+
+if TYPE_CHECKING:
+    from mobilerun_core import AsyncDevice
 
 T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
@@ -31,13 +33,13 @@ RUN_TASK_REFUSALS = frozenset({
 
 class _Tasks:
     def __init__(
-        self, client: Any, device: DeviceAdapter, owner: LoopOwner | None = None
+        self, client: Any, device: AsyncDevice, owner: LoopOwner | None = None
     ) -> None:
         self._client = client
         self._device = device
         self._owner = owner or LoopOwner()
 
-    def _device_id(self, device: Any) -> str:
+    def _device_id(self, device: AsyncDevice) -> str:
         device_id = device.device_id if device is self._device else None
         if device_id is None:
             raise NotAvailableError("tasks", "device is not the run's device")
@@ -51,7 +53,7 @@ class CloudTasks(_Tasks):
         self,
         task: str,
         *,
-        device: Any,
+        device: AsyncDevice,
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
@@ -61,7 +63,7 @@ class CloudTasks(_Tasks):
     async def _run(
         self,
         task: str,
-        device: Any,
+        device: AsyncDevice,
         output: type[T] | None,
         max_steps: int | None,
         timeout: float | None,
@@ -91,7 +93,7 @@ class RunTasks(_Tasks):
     """The run's own task routes: the platform holds the device lease for the run."""
 
     def __init__(
-        self, client: Any, device: DeviceAdapter, run_id: str, owner: LoopOwner | None = None
+        self, client: Any, device: AsyncDevice, run_id: str, owner: LoopOwner | None = None
     ) -> None:
         super().__init__(client, device, owner)
         self._run_id = run_id
@@ -101,7 +103,7 @@ class RunTasks(_Tasks):
         self,
         task: str,
         *,
-        device: Any,
+        device: AsyncDevice,
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
@@ -111,7 +113,7 @@ class RunTasks(_Tasks):
     async def _run(
         self,
         task: str,
-        device: Any,
+        device: AsyncDevice,
         output: type[T] | None,
         max_steps: int | None,
         timeout: float | None,

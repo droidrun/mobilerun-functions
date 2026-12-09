@@ -416,11 +416,12 @@ def test_inspect_bare_resources_reads_no_run_flag_and_needs_no_network(inspect_s
     monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: pytest.fail("network"))
     code, out, err = inspect_source(
         "from pydantic import BaseModel\n"
-        "from mobilerun_functions import Context, Device, Mailbox, Proxy, script\n"
+        "from mobilerun_core import AsyncDevice\n"
+        "from mobilerun_functions import Context, Mailbox, Proxy, script\n"
         "class Input(BaseModel):\n    note: str\n"
-        "class Ctx(Context):\n    device: Device\n    mailbox: Mailbox\n    proxy: Proxy\n"
+        "class Ctx(Context):\n    device: AsyncDevice\n    mailbox: Mailbox\n    proxy: Proxy\n"
         "@script\n"
-        "def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
+        "async def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
     )
     assert code == 0, err
     document = json.loads(out)

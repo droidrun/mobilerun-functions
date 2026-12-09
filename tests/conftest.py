@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from native_core import FOCUSED_FIELD, CloudPhone, phone_state, ui_payload
 
 from mobilerun_functions import cli
 from mobilerun_functions.entry import _ENTRY_POINTS
@@ -82,3 +84,30 @@ def inspect_source(write_script, capsys) -> Callable[[str], tuple[int, str, str]
         return code, captured.out, captured.err
 
     return _inspect
+
+
+CLOUD_URL = "https://api.example.test/v1"
+CLOUD_KEY = "sk-placeholder-secret-value"
+
+
+@pytest.fixture
+def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> CloudPhone:
+    """A cloud environment whose one phone shows a focused editable field of `com.example`.
+
+    Core's real cloud driver talks to it through the SDK over a mock transport.
+    """
+    import mobilerun_core_local.driver.cloud as cloud_driver
+
+    phone = CloudPhone(ui_payload(phone_state(), FOCUSED_FIELD))
+    sdk_client = cloud_driver.AsyncMobilerun
+
+    def faked(**kwargs: object) -> object:
+        transport = httpx.MockTransport(phone.handle)
+        return sdk_client(**kwargs, http_client=httpx.AsyncClient(transport=transport))
+
+    monkeypatch.setattr(cloud_driver, "AsyncMobilerun", faked)
+    monkeypatch.setenv("MOBILERUN_BASE_URL", CLOUD_URL)
+    monkeypatch.setenv("MOBILERUN_API_KEY", CLOUD_KEY)
+    monkeypatch.delenv("MOBILERUN_API_BASE_URL", raising=False)
+    monkeypatch.delenv("MOBILERUN_CLOUD_API_KEY", raising=False)
+    return phone
