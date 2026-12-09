@@ -9,9 +9,11 @@ replaces `mobilerun_core` with the `fake_core` stub.
 from __future__ import annotations
 
 import asyncio
+import json
 import types
 from typing import Any
 
+import httpx
 import pytest
 from mobilerun_core.models.elements import Observation
 from mobilerun_sdk.types.devices.state_ui_response import StateUiResponse
@@ -20,6 +22,7 @@ from observations import fake_observation, real_observation
 from mobilerun_functions import NotAvailableError
 from mobilerun_functions._adapters.credentials import Credential, CredentialsAdapter
 from mobilerun_functions._adapters.device import DeviceAdapter
+from mobilerun_functions.device import connect_device
 
 PACKAGE = "com.example"
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
@@ -197,3 +200,24 @@ def test_a_state_without_phone_state_has_an_empty_one():
     state = asyncio.run(Run(real_observation({"a11y_tree": _NODE})).device.state.refresh())
     assert state.phone_state == {}
     assert state.focused_text == ""
+
+
+def test_a_cloud_connect_runs_its_first_operation_through_the_real_core(monkeypatch):
+    """The `device` extra must carry everything core's cloud handle imports on first use."""
+    device_id = "11111111-2222-3333-4444-555555555555"
+    requests: list[httpx.Request] = []
+
+    async def send(
+        self: httpx.AsyncClient, request: httpx.Request, **kwargs: Any
+    ) -> httpx.Response:
+        requests.append(request)
+        record = {"id": device_id, "platform": "android", "state": "ready", "name": "d"}
+        body = record if request.url.path == f"/devices/{device_id}" else {}
+        return httpx.Response(200, json=body, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    device = connect_device(device_id, connection=("https://api.example.test", "placeholder-key"))
+    device.tap(1, 2)
+    tap = requests[-1]
+    assert (tap.method, tap.url.path) == ("POST", f"/devices/{device_id}/tap")
+    assert json.loads(tap.content) == {"x": 1, "y": 2, "humanize": True}

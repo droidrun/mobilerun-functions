@@ -8,14 +8,18 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..bindings import UIState
 from ..errors import NotAvailableError
 
+if TYPE_CHECKING:
+    from mobilerun_core.models.apps import InstalledApp
+    from mobilerun_core.models.elements import Observation
+
 SCREENSHOT_PREFIX = "mobilerun-screenshot-"
-# The core reports phone_state in snake_case on the cloud and local paths; the wire's
-# camelCase is only a legacy fallback.
+# `raw_state["phone_state"]` carries the driver's wire keys, camelCase in the Portal and cloud
+# JSON; the snake_case names are what the guard reads first, then these.
 _LEGACY_PHONE_KEYS = {
     "focused_element": "focusedElement",
     "is_editable": "isEditable",
@@ -23,14 +27,14 @@ _LEGACY_PHONE_KEYS = {
 
 
 def phone_field(phone_state: dict[str, Any], key: str) -> Any:
-    """Read a phone_state fact in the core's shape (`key`), else under its legacy camelCase name."""
+    """Read a phone_state fact under its snake_case `key`, else under its camelCase wire name."""
     if key in phone_state:
         return phone_state[key]
     return phone_state.get(_LEGACY_PHONE_KEYS[key])
 
 
 class _Snapshot:
-    def __init__(self, observation: Any, width: int, height: int) -> None:
+    def __init__(self, observation: Observation, width: int, height: int) -> None:
         nodes = (element.raw for element in observation.elements or ())
         self.elements: list[dict[str, Any]] = [node for node in nodes if node is not None]
         self.formatted_text = json.dumps(self.elements, ensure_ascii=False)
@@ -69,8 +73,8 @@ def _is_screenshot_temp_file(path: Path) -> bool:
     return in_temp_dir and path.name.startswith(SCREENSHOT_PREFIX)
 
 
-def _app_row(app: Any) -> dict[str, str]:
-    """An `InstalledApp` as the 1.x row: `package_name`, `label`, `version_*`, `is_system_app`."""
+def _app_row(app: InstalledApp) -> dict[str, str]:
+    """An `InstalledApp` as a `list_apps` row."""
     row = {
         "package_name": app.identity.app_id,
         "label": app.name,

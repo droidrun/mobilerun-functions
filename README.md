@@ -575,7 +575,7 @@ you build in your own tests has the same sinks.
 Existing scripts annotated `ctx: Context` keep `ctx.device()` unchanged in 0.2.0rc1.
 The first call per context emits one `DeprecationWarning` naming the new `Ctx` form.
 A run started with a device gives the script `ctx.device()`. It is synchronous and returns the
-`mobilerun-core` 2 device of the run, connected once and reused on every call:
+`mobilerun-core` device of the run (core 2), connected once and reused on every call:
 
 ```python
 @script
@@ -588,8 +588,8 @@ def main(input: Input, ctx: Context) -> None:
     device.start_app("com.android.settings")
 ```
 
-The device is the unchanged `mobilerun_core.Device` (core 2); see that package for all its methods. It is
-an optional dependency: install `mobilerun-functions[device]`. A run without a device, without
+The device is the unchanged `mobilerun_core.Device`; see that package for all its methods. It
+is an optional dependency: install `mobilerun-functions[device]`. A run without a device, without
 `mobilerun-core`, or without the platform's environment raises `NotAvailableError`; scripts
 never build a client or read the environment. The platform handles the credentials and sets the
 API base URL in `MOBILERUN_BASE_URL`; the older `MOBILERUN_API_BASE_URL` is still read when the

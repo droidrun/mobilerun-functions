@@ -26,7 +26,7 @@ from mobilerun_functions.device import (
 
 SECRET = "sk-placeholder-secret-value"
 BASE_URL = "https://api.example.test"
-# rc3 behaviour on core 1.12.1: cloud gestures were humanized per call, local ones were not.
+# Local gestures were never humanized on core 1; cloud ones were (see `_connect_cloud`).
 LOCAL_GESTURES = {"humanize": False}
 ADB = {"backend": "local-android-adb", **LOCAL_GESTURES}
 
@@ -863,7 +863,7 @@ def test_state_refresh_reads_core_2_without_deprecation_warnings():
     assert state.focused_text == "x"
 
 
-def test_list_apps_keeps_the_1x_dict_keys_from_core_2_installed_apps():
+def test_list_apps_rows_come_from_core_2_installed_apps():
     from mobilerun_core.models.apps import AppIdentity, InstalledApp
 
     from mobilerun_functions._adapters.device import DeviceAdapter
