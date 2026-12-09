@@ -98,5 +98,6 @@ def _connect_cloud(
     if absent:
         raise _missing(f"is not available: {' and '.join(absent)} not set")
     client = core.Mobilerun(bearer=api_key, base_url=base_url)
+    # 0.1.0 parity: core 1 humanized cloud gestures per call; core 2 takes it at connect.
     device: Device = client.connect(device_id, backend="cloud", humanize=True)
     return device

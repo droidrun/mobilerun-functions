@@ -393,7 +393,7 @@ ai = [
     { name = "openai" },
 ]
 device = [
-    { name = "mobilerun-core" },
+    { name = "mobilerun-core", extra = ["local"] },
     { name = "mobilerun-sdk" },
     { name = "pyyaml" },
 ]
@@ -403,7 +403,7 @@ local = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "mobilerun-core" },
+    { name = "mobilerun-core", extra = ["local"] },
     { name = "mobilerun-sdk" },
     { name = "openai" },
     { name = "pytest" },
@@ -414,7 +414,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "mobilerun-core", marker = "extra == 'device'", specifier = ">=2.0.0,<3" },
+    { name = "mobilerun-core", extras = ["local"], marker = "extra == 'device'", specifier = ">=2.0.0,<3" },
     { name = "mobilerun-core", extras = ["local"], marker = "extra == 'local'", specifier = ">=2.0.0,<3" },
     { name = "mobilerun-sdk", marker = "extra == 'device'", specifier = ">=6.4.0,<7" },
     { name = "openai", marker = "extra == 'ai'", specifier = ">=3,<4" },
@@ -425,7 +425,7 @@ provides-extras = ["ai", "device", "local"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "mobilerun-core", specifier = ">=2.0.0,<3" },
+    { name = "mobilerun-core", extras = ["local"], specifier = ">=2.0.0,<3" },
     { name = "mobilerun-sdk", specifier = ">=6.4.0,<7" },
     { name = "openai", specifier = ">=3,<4" },
     { name = "pytest" },
