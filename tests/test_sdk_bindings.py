@@ -278,7 +278,8 @@ def test_proxy_comes_from_the_device_alone(sdk, core, run_script):
     ), extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 0, result.err
     assert result.out == (
-        "{'connected': True, 'name': None, 'protocol': None, '$schema': None}\n"
+        "{'id': None, 'connected': True, 'name': None, 'protocol': None, 'source': None, "
+        "'$schema': None}\n"
     )
     assert [(request.method, request.url.path) for request in requests] == [
         ("GET", "/v1/devices/dev-1/proxy"),

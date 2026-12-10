@@ -416,7 +416,7 @@ dev = [
 requires-dist = [
     { name = "mobilerun-core", extras = ["local"], marker = "extra == 'device'", specifier = ">=2.0.0,<3" },
     { name = "mobilerun-core", extras = ["local"], marker = "extra == 'local'", specifier = ">=2.0.0,<3" },
-    { name = "mobilerun-sdk", marker = "extra == 'device'", specifier = ">=6.4.0,<7" },
+    { name = "mobilerun-sdk", marker = "extra == 'device'", specifier = ">=6.5.0,<7" },
     { name = "openai", marker = "extra == 'ai'", specifier = ">=3,<4" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pyyaml", marker = "extra == 'device'", specifier = ">=6" },
@@ -426,7 +426,7 @@ provides-extras = ["ai", "device", "local"]
 [package.metadata.requires-dev]
 dev = [
     { name = "mobilerun-core", extras = ["local"], specifier = ">=2.0.0,<3" },
-    { name = "mobilerun-sdk", specifier = ">=6.4.0,<7" },
+    { name = "mobilerun-sdk", specifier = ">=6.5.0,<7" },
     { name = "openai", specifier = ">=3,<4" },
     { name = "pytest" },
     { name = "pyyaml", specifier = ">=6" },
@@ -436,7 +436,7 @@ dev = [
 
 [[package]]
 name = "mobilerun-sdk"
-version = "6.4.0"
+version = "6.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -446,9 +446,9 @@ dependencies = [
     { name = "sniffio" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/38/b8/bbae700d7405718fcce80a3020ac008009f9b79a97dc9c610bbf19cba53b/mobilerun_sdk-6.4.0.tar.gz", hash = "sha256:1a96c20450a10d21fdd6d7a04e098ad8c0e3cbcbe20d3283adc353a256d87e7c", size = 551600, upload-time = "2026-11-25T07:19:48.752Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ce/50/74d24d4719f8c9cde0e4fca16e908c1d42da4db3937242df3212aa520180/mobilerun_sdk-6.5.0.tar.gz", hash = "sha256:49243c6a47e4a43f2a1b7b8b13b19f0aa5309601ff8bc0fdeb1774a85d665c95", size = 658591, upload-time = "2026-12-10T10:30:11.318Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/67/40df0cce90145ebbcc9566307cb01d80a34abfc66ce1c6b8acc77ee36828/mobilerun_sdk-6.4.0-py3-none-any.whl", hash = "sha256:e494fed39ca6b03f5b1a71fe80024c1252fff1c75748b3686dabf4a14d7c665a", size = 831259, upload-time = "2026-11-25T07:19:47.463Z" },
+    { url = "https://files.pythonhosted.org/packages/11/f2/6795c65cf0fa2e997a609d77124da31668555c54b45fd368de2ac80fc972/mobilerun_sdk-6.5.0-py3-none-any.whl", hash = "sha256:173339f848e2934c805b081d146af6e00edc4a6b066a67a307f884a0f4374109", size = 1025549, upload-time = "2026-12-10T10:30:09.63Z" },
 ]
 
 [[package]]
