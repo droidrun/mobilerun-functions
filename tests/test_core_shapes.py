@@ -1,186 +1,430 @@
-"""The guard and the snapshot read the phone state the way mobilerun-core really emits it.
+"""Functions on real mobilerun-core 2: native observations, protected credential typing.
 
-The states below go through core's own conversions (cloud: the SDK's `StateUiResponse` model and
-core's `to_dict`; local: core's `_normalize_tree`). Both are imported here at module level, before
-any test replaces `mobilerun_core` with the `fake_core` stub.
+The device is the real `AsyncDevice` core returns; only the platform's HTTP exchange is faked
+(`native_core.CloudPhone`). Core's own conversion and focus checks decide what the credential
+binding sees; no case here recomputes them.
 """
 
 from __future__ import annotations
 
 import asyncio
-import types
+import json
+import warnings
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
-from mobilerun_core._a11y import UiState
-from mobilerun_core._utils import to_dict
-from mobilerun_core.connection.framework import _normalize_tree
-from mobilerun_sdk.types.devices.state_ui_response import StateUiResponse
+from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
+from native_core import (
+    DEVICE_ID,
+    FOCUSED_FIELD,
+    PACKAGE,
+    PNG,
+    local_payload,
+    phone_state,
+    real_observation,
+    ui_payload,
+)
+from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
 from mobilerun_functions._adapters.credentials import Credential, CredentialsAdapter
-from mobilerun_functions._adapters.device import DeviceAdapter
 
-PACKAGE = "com.example"
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
 NOT_FOREGROUND = "the bound package is not in the foreground; open it first"
-
-_BOUNDS = {"bottom": 10, "left": 0, "right": 10, "top": 0}
-_NODE = {
-    "boundsInScreen": _BOUNDS, "className": "android.widget.FrameLayout",
-    "contentDescription": "", "isCheckable": False, "isChecked": False, "isClickable": False,
-    "isEnabled": True, "isFocusable": False, "isFocused": False, "isLongClickable": False,
-    "isPassword": False, "isScrollable": False, "isSelected": False, "packageName": PACKAGE,
-    "resourceId": "", "text": "",
-}
+UNKNOWN_FOREGROUND = "the foreground app is unknown; credentials are not typed"
+REJECTED = "device rejected credential input"
+PASSWORD = "file-secret-value"
+CLI = ["--device-id", DEVICE_ID]
+NO_FOCUS_TREE = {**FOCUSED_FIELD, "isFocused": False}
 
 
-def phone_state(*, focused: bool, editable: bool | None, package: str, text: str | None) -> dict:
-    """The Portal / device API wire shape (camelCase), as sent for a state request."""
-    state: dict[str, Any] = {"keyboardVisible": True, "packageName": package}
-    if editable is not None:
-        state["isEditable"] = editable
-    if focused:
-        state["focusedElement"] = {"className": "android.widget.EditText", "resourceId": "user"}
-        if text is not None or editable is not None:
-            state["focusedElement"]["text"] = text
-    return state
+@pytest.fixture
+def credentials_file(tmp_path):
+    path = tmp_path / "credentials.yaml"
+    path.write_text(f'work: "{PASSWORD}"\n')
+    path.chmod(0o600)
+    return ["--credentials-file", str(path)]
 
 
-def cloud_state(wire_phone_state: dict) -> UiState:
-    """Cloud: wire JSON -> SDK model -> core's to_dict -> UiState (`MobilerunCloud.ui`)."""
-    wire_phone_state.setdefault("isEditable", False)  # required by the cloud schema
-    payload = {
-        "a11y_tree": _NODE,
-        "ime_tree": _NODE,
-        "device_context": {
-            "display_metrics": {
-                "density": 1.0, "densityDpi": 160, "heightPixels": 10, "scaledDensity": 1.0,
-                "widthPixels": 10,
-            },
-            "filtering_params": {"min_element_size": 1, "overlay_offset": 0},
-            "screen_bounds": {"height": 10, "width": 10},
-        },
-        "phone_state": wire_phone_state,
-    }
-    return UiState(to_dict(StateUiResponse.model_validate(payload)))
-
-
-def local_state(wire_phone_state: dict) -> UiState:
-    """Local: a Portal-shaped dict through core's normalisation."""
-    return _normalize_tree(
-        {"a11y_tree": _NODE, "phone_state": wire_phone_state}, platform="android"
+def type_script(body: str = 'await ctx.vault.type_field(ctx.device, "password")') -> str:
+    return source(
+        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")', body
     )
 
 
-PATHS = pytest.mark.parametrize("build", [cloud_state, local_state], ids=["cloud", "local"])
+# H1: the original native handle, typed outputs, no projection
+
+NATIVE_BODY = """
+import json
+device = ctx.device
+await device.tap(3, 7)
+observation = await device.observe(screenshot=False)
+apps = await device.list_apps()
+print(json.dumps({
+    "type": type(device).__mro__[1].__name__,
+    "package": observation.phone_state.package_name,
+    "geometry": list(observation.geometry.input_size),
+    "device_id": device.device_id,
+    "screenshot": (await device.screenshot_bytes()).decode("latin-1"),
+    "app": [apps[0].identity.app_id, apps[0].name, apps[0].identity.version_code],
+}))
+""".strip().replace("\n", "\n    ")
 
 
-class Run:
-    def __init__(self, ui: UiState) -> None:
-        self.typed: list[str] = []
-        core = types.SimpleNamespace(
-            ui=lambda: ui, screen_size=lambda: (10, 10),
-            type=lambda text, **kwargs: self.typed.append(text),
-        )
-        self.device = DeviceAdapter(core, "dev-1")
-        self.guard = CredentialsAdapter([Credential(PACKAGE, "work", {"password": "pw"})], PACKAGE)
-        self.guard.run_device = self.device  # type: ignore[assignment]
-
-    def type_field(self, device: Any = None) -> None:
-        asyncio.run(self.guard.type_field(device or self.device, "password"))  # type: ignore[arg-type]
-
-
-def run_for(build, **overrides: Any) -> Run:
-    facts = {"focused": True, "editable": True, "package": PACKAGE, "text": ""} | overrides
-    return Run(build(phone_state(**facts)))
+def test_the_script_gets_the_native_async_device_and_typed_values(cloud_phone, run_script):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MobilerunCoreDeprecationWarning)
+        result = run_script(source("device: AsyncDevice", NATIVE_BODY), extra_args=CLI)
+    assert result.code == 0, result.err
+    report = json.loads(result.out)
+    assert report["type"] == "AsyncDevice"
+    assert report["package"] == PACKAGE
+    assert report["geometry"] == [10, 10]
+    assert report["device_id"] == DEVICE_ID
+    assert report["screenshot"] == PNG.decode("latin-1")
+    assert report["app"] == [PACKAGE, "Example", 7]
+    assert cloud_phone.actions("POST", "/tap") == [{"x": 3, "y": 7}]
+    methods = [method for method, _, _ in cloud_phone.requests]
+    assert "DELETE" not in methods  # nothing is created or terminated for an existing device
 
 
-@PATHS
-def test_a_focused_editable_field_in_the_bound_package_is_typed(build):
-    run = run_for(build)
-    run.type_field()
-    assert run.typed == ["pw"]
+def test_a_cloud_device_is_connected_without_humanization(cloud_phone, run_script):
+    result = run_script(source("device: AsyncDevice", "await ctx.device.tap(1, 2)"), extra_args=CLI)
+    assert result.code == 0, result.err
+    assert cloud_phone.actions("POST", "/tap") == [{"x": 1, "y": 2}]  # no `humanize` in the body
 
 
-@PATHS
-@pytest.mark.parametrize("overrides,message", [
-    ({"editable": False}, NOT_FOCUSED),
-    ({"editable": None}, NOT_FOCUSED),
-    ({"focused": False}, NOT_FOCUSED),
-    ({"package": "com.other"}, NOT_FOREGROUND),
-], ids=["not-editable", "editable-absent", "no-focused-element", "other-package"])
-def test_every_guard_still_refuses(build, overrides, message):
-    run = run_for(build, **overrides)
-    with pytest.raises(NotAvailableError) as refused:
-        run.type_field()
-    assert message in str(refused.value)
-    assert run.typed == []
+# H4: protected typing through core
+
+def test_a_matching_app_and_a_focused_editable_field_dispatch_one_protected_input(
+    cloud_phone, run_script, credentials_file
+):
+    result = run_script(type_script(), extra_args=[*CLI, *credentials_file])
+    assert result.code == 0, result.err
+    assert cloud_phone.typed() == [PASSWORD]
+    # core reads a fresh unfiltered tree before the protected write: `type` never does
+    paths = [path for _, path, _ in cloud_phone.requests]
+    keyboard = max(i for i, path in enumerate(paths) if path.endswith("/keyboard"))
+    assert paths[keyboard - 1].endswith("/ui-state?filter=false")
+    assert PASSWORD not in result.out + result.err + json.dumps(result.envelope)
 
 
-@PATHS
-def test_a_device_that_is_not_the_runs_device_is_refused(build):
-    run = run_for(build)
-    with pytest.raises(NotAvailableError, match="device is not the run's device"):
-        run.type_field(DeviceAdapter(object(), "other"))
-    assert run.typed == []
-
-
-@PATHS
-@pytest.mark.parametrize("text,expected", [(None, ""), ("", ""), ("alice", "alice")])
-def test_focused_text_is_the_field_text_and_never_none(build, text, expected):
-    run = run_for(build, text=text)
-    state = asyncio.run(run.device.state.refresh())
-    assert state.focused_text == expected
-
-
-def test_a_state_without_a_focused_element_has_empty_focused_text():
-    state = asyncio.run(run_for(local_state, focused=False).device.state.refresh())
-    assert state.focused_text == ""
-
-
-def test_the_legacy_camel_case_keys_are_still_read():
-    ui = {"phone_state": {"focusedElement": {"text": "x"}, "isEditable": True, "app_id": PACKAGE}}
-    core = types.SimpleNamespace(
-        ui=lambda: types.SimpleNamespace(nodes=[], get=ui.get), screen_size=lambda: (10, 10),
-        type=lambda text, **kwargs: None,
+def test_a_credential_list_has_field_names_only(cloud_phone, run_script, credentials_file):
+    result = run_script(
+        type_script("print(await ctx.vault.list())"), extra_args=[*CLI, *credentials_file]
     )
-    device = DeviceAdapter(core, "dev-1")
-    guard = CredentialsAdapter([Credential(PACKAGE, "work", {"password": "pw"})], PACKAGE)
-    guard.run_device = device  # type: ignore[assignment]
-    asyncio.run(guard.type_field(device, "password"))  # type: ignore[arg-type]
-    assert asyncio.run(device.state.refresh()).focused_text == "x"
+    assert result.out == "[{'package': 'com.example', 'name': 'work', 'fields': ['password']}]\n"
 
 
-def raw_run(phone_state_: dict[str, Any]) -> Run:
-    """A run whose core returns `phone_state_` as is, so both key shapes can be mixed."""
-    ui = types.SimpleNamespace(nodes=[], get={"phone_state": phone_state_}.get)
-    return Run(ui)  # type: ignore[arg-type]
+# E2-focus: core's tree evidence decides, whatever the phone state claims
+
+@pytest.mark.parametrize("payload", [
+    ui_payload(phone_state(), NO_FOCUS_TREE),
+    ui_payload(phone_state(focused=False, editable=True), NO_FOCUS_TREE),
+    ui_payload(phone_state(focused=True, editable=None), NO_FOCUS_TREE),
+    {**ui_payload(phone_state(), FOCUSED_FIELD), "degraded": True},
+], ids=["tree-says-no-focus", "no-focused-element", "editable-absent", "degraded-tree"])
+def test_a_field_that_core_cannot_confirm_as_focused_is_refused(
+    cloud_phone, run_script, credentials_file, payload
+):
+    cloud_phone.payload = payload
+    result = run_script(type_script(), extra_args=[*CLI, *credentials_file])
+    assert result.code == 1
+    message = result.envelope["error"]["message"]
+    assert message == f"NotAvailableError: ctx.credentials {NOT_FOCUSED}"
+    assert cloud_phone.typed() == []
+    assert PASSWORD not in result.err + json.dumps(result.envelope)
 
 
-FOCUS = {"className": "android.widget.EditText", "text": "x"}
+def test_a_rejected_write_is_a_fixed_error_that_never_echoes_the_value(
+    cloud_phone, run_script, credentials_file
+):
+    cloud_phone.keyboard_status = 400  # the platform's error body repeats the typed text
+    result = run_script(type_script(), extra_args=[*CLI, *credentials_file])
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.credentials {REJECTED}"
+    assert PASSWORD not in result.out + result.err + json.dumps(result.envelope)
 
 
-@pytest.mark.parametrize("state", [
-    {"is_editable": False, "isEditable": True, "focused_element": FOCUS, "app_id": PACKAGE},
-    {"is_editable": True, "focused_element": None, "focusedElement": FOCUS, "app_id": PACKAGE},
-    {"is_editable": 1, "focused_element": FOCUS, "app_id": PACKAGE},
-    {"is_editable": "true", "focused_element": FOCUS, "app_id": PACKAGE},
-    {"isEditable": 1, "focusedElement": FOCUS, "app_id": PACKAGE},
-    {"isEditable": "true", "focusedElement": FOCUS, "app_id": PACKAGE},
-], ids=["snake-false-camel-true", "snake-null-focus", "snake-1", "snake-true-string",
-        "camel-1", "camel-true-string"])
-def test_conflicting_or_non_boolean_facts_refuse(state):
-    run = raw_run(state)
+# E2-package / E6: the package check reads only core's typed `phone_state.package_name`
+
+@pytest.mark.parametrize("state,message", [
+    (phone_state(package="com.other"), NOT_FOREGROUND),
+    (phone_state(package="com.android.systemui", activityName="com.example/.MainActivity"),
+     NOT_FOREGROUND),
+    (phone_state(package=None), UNKNOWN_FOREGROUND),
+    (phone_state(package=None, currentApp=PACKAGE), UNKNOWN_FOREGROUND),
+    (phone_state(package=None, currentApp=PACKAGE, activityName="com.example/.Main"),
+     UNKNOWN_FOREGROUND),
+], ids=[
+    "other-app", "systemui-with-bound-activity", "unknown-app", "label-equal-to-package",
+    "label-and-activity-of-package",
+])
+def test_a_foreground_that_is_not_the_bound_package_is_refused_with_valid_focus(
+    cloud_phone, run_script, credentials_file, state, message
+):
+    cloud_phone.payload = ui_payload(state, FOCUSED_FIELD)
+    result = run_script(type_script(), extra_args=[*CLI, *credentials_file])
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.credentials {message}"
+    assert cloud_phone.typed() == []
+
+
+def test_the_local_portal_payload_reads_the_same_native_facts():
+    observation = real_observation(local_payload(phone_state(), FOCUSED_FIELD))
+    assert observation.phone_state.package_name == PACKAGE
+    assert observation.focus_evidence.value == "focused"
+
+
+# The adapter alone, against a spec'd mock: only the named guard can fail in each row
+
+def adapter(device: Any = None) -> CredentialsAdapter:
+    guard = CredentialsAdapter([Credential(PACKAGE, "work", {"password": PASSWORD})], PACKAGE)
+    guard.run_device = device
+    return guard
+
+
+def mock_device(**state: Any) -> AsyncMock:
+    device = AsyncMock(spec=AsyncDevice)
+    device.observe.return_value = real_observation(
+        local_payload(phone_state(**state), FOCUSED_FIELD)
+    )
+    return device
+
+
+def refusal(guard: CredentialsAdapter, device: Any) -> str:
     with pytest.raises(NotAvailableError) as refused:
-        run.type_field()
-    assert NOT_FOCUSED in str(refused.value)
-    assert run.typed == []
+        asyncio.run(guard.type_field(device, "password"))
+    return str(refused.value)
 
 
-def test_the_snake_focused_element_wins_over_the_camel_one():
-    run = raw_run({
-        "focused_element": {"text": "snake"}, "focusedElement": {"text": "camel"},
-        "is_editable": True, "app_id": PACKAGE,
-    })
-    assert asyncio.run(run.device.state.refresh()).focused_text == "snake"
+def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
+    device = mock_device()
+    asyncio.run(adapter(device).type_field(device, "password"))
+    device.observe.assert_awaited_once_with(screenshot=False)
+    (secret,), kwargs = device.type_secret.await_args
+    assert isinstance(secret, Secret) and secret.reveal() == PASSWORD and kwargs == {}
+    device.type.assert_not_awaited()
+    assert PASSWORD not in repr(device.mock_calls)
+
+
+def test_the_adapter_refuses_another_device_even_with_valid_focus():
+    run_device, other = mock_device(), mock_device()
+    assert "device is not the run's device" in refusal(adapter(run_device), other)
+    other.observe.assert_not_awaited()
+    other.type_secret.assert_not_awaited()
+    run_device.type_secret.assert_not_awaited()
+
+
+def test_the_adapter_refuses_an_observation_without_phone_state():
+    device = AsyncMock(spec=AsyncDevice)
+    device.observe.return_value = real_observation({"a11y_tree": FOCUSED_FIELD})
+    assert UNKNOWN_FOREGROUND in refusal(adapter(device), device)
+    device.type_secret.assert_not_awaited()
+
+
+@pytest.mark.parametrize("device", [None, "other"])
+def test_credentials_without_a_run_device_refuse(device):
+    other = mock_device() if device else None
+    assert "device is not the run's device" in refusal(adapter(None), other)
+    if other is not None:
+        other.type_secret.assert_not_awaited()
+
+
+def test_an_empty_stored_field_is_refused_by_core_before_any_dispatch():
+    device = mock_device()
+    guard = CredentialsAdapter([Credential(PACKAGE, "work", {"password": ""})], PACKAGE)
+    guard.run_device = device
+    assert REJECTED in refusal(guard, device)
+    device.type_secret.assert_not_awaited()
+    device.type.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failing", ["observe", "type_secret"])
+def test_a_hostile_driver_exception_never_reaches_the_caller(failing):
+    device = mock_device()
+    getattr(device, failing).side_effect = ValueError(f"driver says {PASSWORD}")
+    message = refusal(adapter(device), device)
+    assert message.endswith(REJECTED)
+    assert PASSWORD not in message
+
+
+# E2-secret: nothing the typing path logs, even at DEBUG and with a handler added mid-run
+
+LOG_BODY = """
+import logging
+records = []
+class Collect(logging.Handler):
+    def emit(self, record):
+        records.append(record.getMessage())
+handler = Collect()
+logging.getLogger().addHandler(handler)  # attached after the run started
+try:
+    await ctx.device.type("control-secret-value")
+    await ctx.vault.type_field(ctx.device, "password")
+finally:
+    logging.getLogger().removeHandler(handler)
+print(any("control-secret-value" in line for line in records))
+print(any("file-secret-value" in line for line in records))
+""".strip().replace("\n", "\n    ")
+
+
+def test_credential_typing_stays_out_of_debug_logs(
+    cloud_phone, run_script, credentials_file, monkeypatch, caplog
+):
+    import logging
+
+    names = ("mobilerun_sdk", "httpx", "httpcore")
+    for name in names:
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.DEBUG)  # MOBILERUN_LOG=debug
+    monkeypatch.setattr(logging.getLogger(), "level", logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+    result = run_script(type_script(LOG_BODY), extra_args=[*CLI, *credentials_file])
+    assert result.code == 0, result.err
+    # control: an ordinary `type` is visible to the same handler, so the capture can see values
+    assert result.out == "True\nFalse\n"
+    assert PASSWORD not in caplog.text + result.err
+    assert cloud_phone.typed() == ["control-secret-value", PASSWORD]
+    assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * 3
+
+
+def test_the_adapter_keeps_a_chatty_driver_from_logging_the_value(monkeypatch, caplog):
+    import logging
+
+    names = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx", "httpcore")
+    for name in names:
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+    device = mock_device()
+
+    async def chatty(secret: Secret) -> None:
+        for name in names:
+            logging.getLogger(name).debug("request body %s", secret.reveal())
+
+    device.type_secret.side_effect = chatty
+    asyncio.run(adapter(device).type_field(device, "password"))
+    assert PASSWORD not in caplog.text
+    assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)
+
+
+# Core's approval gate: the factory Functions builds approves `tap_element` and nothing else
+
+TAP_ELEMENT_BODY = """
+observation = await ctx.device.observe(screenshot=False)
+(field,) = observation.find_nodes(class_name="android.widget.EditText")
+print(await ctx.device.tap_element(field))
+""".strip().replace("\n", "\n    ")
+
+GATED_BODY = """
+from mobilerun_core import HitlDenied
+try:
+    await ctx.device.delete_file("/sdcard/a.txt")
+except HitlDenied as denied:
+    print(denied.action)
+    print(denied.reason)
+""".strip().replace("\n", "\n    ")
+
+
+def test_tap_element_is_approved_through_the_functions_built_factory(cloud_phone, run_script):
+    result = run_script(source("device: AsyncDevice", TAP_ELEMENT_BODY), extra_args=CLI)
+    assert result.code == 0, result.err
+    assert result.out == "(5, 5)\n"
+    assert cloud_phone.actions("POST", "/tap") == [{"x": 5, "y": 5}]
+
+
+def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, run_script):
+    result = run_script(source("device: AsyncDevice", GATED_BODY), extra_args=CLI)
+    assert result.code == 0, result.err
+    assert result.out == (
+        "device.delete_file\n"
+        "not allowed in Functions runs; only tap_element is approved\n"
+    )
+    assert [method for method, _, _ in cloud_phone.requests] == ["GET", "GET"]  # connect only
+
+
+# B1: a real core handle whose backend has no protected input
+
+class RawDriver:
+    """A caller-supplied driver: it reads a valid focused tree but declares no protected read."""
+
+    platform = "Android"
+    supported = {"get_ui_tree", "input_text", "tap", "screenshot"}
+
+    def __init__(self) -> None:
+        self.writes: list[str] = []
+
+    async def connect(self) -> None:
+        return None
+
+    async def get_ui_tree(self, **kwargs: Any) -> dict[str, Any]:
+        return local_payload(phone_state(), FOCUSED_FIELD)
+
+    async def input_text(self, text: str, clear: bool = False) -> bool:
+        self.writes.append(text)
+        return True
+
+
+def test_a_backend_without_protected_input_is_refused_with_zero_raw_writes():
+    driver = RawDriver()
+    device = AsyncDevice.from_driver(driver, platform_hint="android")
+    guard = adapter(device)
+
+    async def attempt() -> None:
+        observation = await device.observe(screenshot=False)  # package and focus are valid
+        assert observation.phone_state.package_name == PACKAGE
+        await guard.type_field(device, "password")
+
+    with pytest.raises(NotAvailableError) as refused:
+        asyncio.run(attempt())
+    assert str(refused.value).endswith(REJECTED)
+    assert driver.writes == []
+
+
+# B2: Core's public action hooks see masked arguments; a failing hook leaks nothing
+
+HOOK_BODY = """
+from mobilerun_functions import NotAvailableError
+seen = []
+
+async def before(device, call):
+    seen.append(dict(call.action.arguments))
+    if HOSTILE:
+        raise ValueError("hook saw file-secret-value " + str(call.action.arguments))
+
+async def after(device, event):
+    seen.append(dict(event.action.arguments))
+    seen.append(repr(event.exception))
+
+async with ctx.device.use_action_hooks(before=before, after=after):
+    try:
+        await ctx.vault.type_field(ctx.device, "password")
+    except NotAvailableError as exc:
+        print("refused", exc, exc.__cause__, exc.__context__)
+print(seen)
+""".strip().replace("\n", "\n    ")
+
+
+@pytest.mark.parametrize("hostile,rejected", [
+    (False, False), (True, False), (False, True),
+], ids=["hooks-observe", "before-hook-fails", "write-fails"])
+def test_action_hooks_see_a_masked_secret_and_failures_stay_safe(
+    cloud_phone, run_script, credentials_file, monkeypatch, hostile, rejected
+):
+    import logging
+
+    names = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx", "httpcore")
+    for name in names:
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.DEBUG)
+    cloud_phone.keyboard_status = 400 if rejected else 200
+    body = HOOK_BODY.replace("HOSTILE", str(hostile))
+    result = run_script(type_script(body), extra_args=[*CLI, *credentials_file])
+    assert result.code == 0, result.err
+    assert PASSWORD not in result.out + result.err + json.dumps(result.envelope)
+    assert "'secret': '***'" in result.out  # the hooks saw the masked argument
+    if hostile or rejected:
+        assert f"refused ctx.credentials {REJECTED} None None\n" in result.out
+    if rejected:
+        assert "SecretInputRejected('Protected action failed')" in result.out  # detached by core
+    assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)

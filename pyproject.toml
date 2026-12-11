@@ -12,12 +12,12 @@ requires-python = ">=3.11,<3.14"
 dependencies = ["pydantic>=2.11"]
 
 [project.optional-dependencies]
-device = ["mobilerun-core>=1.12.1,<2", "mobilerun-sdk>=6.3.1,<7", "PyYAML>=6"]
-local = ["mobilerun-core[local]>=1.12.1,<2"]
+device = ["mobilerun-core[local]>=2.0.0,<3", "mobilerun-sdk>=6.5.0,<7", "PyYAML>=6"]
+local = ["mobilerun-core[local]>=2.0.0,<3"]
 ai = ["openai>=3,<4"]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mobilerun-core>=1.12.1,<2", "mobilerun-sdk>=6.3.1,<7", "types-PyYAML", "PyYAML>=6", "openai>=3,<4"]
+dev = ["pytest", "ruff", "mobilerun-core[local]>=2.0.0,<3", "mobilerun-sdk>=6.5.0,<7", "types-PyYAML", "PyYAML>=6", "openai>=3,<4"]
 
 [tool.hatch.version]
 path = "mobilerun_functions/_version.py"
@@ -44,5 +44,5 @@ strict = true
 files = ["mobilerun_functions"]
 
 [[tool.mypy.overrides]]
-module = "mobilerun_core"
+module = ["mobilerun_core", "mobilerun_core.*"]
 ignore_missing_imports = true

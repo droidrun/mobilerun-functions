@@ -1,9 +1,11 @@
 """Run a script against fake adapters, without network, a device or credentials.
 
 Every `Context` member a script declares is a port; the runner fills it with the local or the
-cloud adapter. A test fills it with a fake instead::
+cloud adapter. A test fills it with a fake instead. The device is Core's own `AsyncDevice`, so
+a test passes a stdlib mock of that class; there is no Functions fake for it::
 
-    ctx = Ctx(RunInfo(), device=FakeDevice(), mailbox=FakeMailbox(codes=["123456"]))
+    device = AsyncMock(spec=AsyncDevice)
+    ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
     await main(Input(), ctx)
 
 or runs the whole script file through the runner, with input and output validation::
@@ -20,7 +22,6 @@ import os
 import tempfile
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -28,7 +29,6 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel
 
 from ._adapters.ai import AIAdapter
-from .bindings import Device
 from .context import RunInfo
 from .errors import NotAvailableError
 from .results import ExecutionResult
@@ -36,115 +36,18 @@ from .runner import RunOptions, run
 
 if TYPE_CHECKING:
     import openai
+    from mobilerun_core import AsyncDevice
 
 __all__ = [
     "FakeAI",
     "FakeCredentials",
-    "FakeDevice",
     "FakeMailbox",
     "FakeProxy",
     "FakeTasks",
-    "FakeUIState",
     "run_script",
 ]
 
 T = TypeVar("T", bound=BaseModel)
-
-
-@dataclass
-class FakeUIState:
-    """The state a `FakeDevice` reports; set the fields a script reads."""
-
-    elements: list[dict[str, Any]] = field(default_factory=list)
-    formatted_text: str = ""
-    focused_text: str = ""
-    phone_state: dict[str, Any] = field(default_factory=dict)
-    screen_width: int = 1080
-    screen_height: int = 1920
-
-
-class _FakeDeviceState:
-    def __init__(self, ui: FakeUIState) -> None:
-        self._ui = ui
-
-    async def refresh(self) -> FakeUIState:
-        return self._ui
-
-    @property
-    def current(self) -> FakeUIState:
-        return self._ui
-
-
-class FakeDevice:
-    """A `Device` that does nothing and records every call in `calls` as `(name, args)`."""
-
-    def __init__(
-        self,
-        *,
-        ui: FakeUIState | None = None,
-        screenshot: bytes = b"",
-        apps: list[dict[str, str]] | None = None,
-        pulled: dict[str, bytes] | None = None,
-    ) -> None:
-        self.calls: list[tuple[str, tuple[Any, ...]]] = []
-        self._state = _FakeDeviceState(ui if ui is not None else FakeUIState())
-        self._screenshot = screenshot
-        self._apps = apps if apps is not None else []
-        self._pulled = pulled if pulled is not None else {}
-
-    def _record(self, name: str, *args: Any) -> None:
-        self.calls.append((name, args))
-
-    @property
-    def state(self) -> _FakeDeviceState:
-        return self._state
-
-    async def screenshot(self, hide_overlay: bool = True) -> bytes:
-        self._record("screenshot", hide_overlay)
-        return self._screenshot
-
-    async def tap(self, x: int, y: int) -> None:
-        self._record("tap", x, y)
-
-    async def swipe(
-        self, x1: int, y1: int, x2: int, y2: int, duration_ms: float = 1000
-    ) -> None:
-        self._record("swipe", x1, y1, x2, y2, duration_ms)
-
-    async def drag(
-        self, x1: int, y1: int, x2: int, y2: int, duration: float = 3.0
-    ) -> None:
-        self._record("drag", x1, y1, x2, y2, duration)
-
-    async def input_text(
-        self, text: str, clear: bool = False, stealth: bool = False, wpm: int = 0
-    ) -> bool:
-        self._record("input_text", text, clear, stealth, wpm)
-        return True
-
-    async def press_button(self, button: str) -> None:
-        self._record("press_button", button)
-
-    async def press_key_code(self, key_code: int) -> None:
-        self._record("press_key_code", key_code)
-
-    async def start_app(self, package: str, activity: str | None = None) -> str:
-        self._record("start_app", package, activity)
-        return package
-
-    async def list_apps(self, include_system: bool = False) -> list[dict[str, str]]:
-        self._record("list_apps", include_system)
-        return list(self._apps)
-
-    async def wait(self, seconds: float) -> None:
-        self._record("wait", seconds)
-
-    async def push_file(self, source: bytes | str | os.PathLike[str], device_path: str) -> None:
-        self._record("push_file", source, device_path)
-
-    async def pull_file(self, device_path: str) -> bytes:
-        self._record("pull_file", device_path)
-        return self._pulled[device_path]
 
 
 class FakeMailbox:
@@ -206,7 +109,7 @@ class FakeCredentials:
             for name, fields in named.items()
         ]
 
-    async def type_field(self, device: Device, field: str, *, name: str | None = None) -> None:
+    async def type_field(self, device: AsyncDevice, field: str, *, name: str | None = None) -> None:
         for package, named in self._entries.items():
             for entry_name, fields in named.items():
                 if (name is None or entry_name == name) and field in fields:
@@ -241,7 +144,7 @@ class FakeTasks:
         self,
         task: str,
         *,
-        device: Device,
+        device: AsyncDevice,
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,

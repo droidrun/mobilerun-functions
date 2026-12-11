@@ -94,15 +94,11 @@ class MailboxAdapter:
 
 
 class ProxyAdapter:
-    def __init__(self, client: Any, device_id: str, owner: LoopOwner | None = None) -> None:
-        self._owner = owner or LoopOwner()
+    def __init__(self, client: Any, device_id: str) -> None:
         self._client = client
         self._device_id = device_id
 
     async def status(self) -> dict[str, Any]:
-        return await self._owner.run(self._status())
-
-    async def _status(self) -> dict[str, Any]:
         response = await self._client.devices.proxy.status(self._device_id)
         result: dict[str, Any] = response.model_dump(mode="json", by_alias=True)
         return result

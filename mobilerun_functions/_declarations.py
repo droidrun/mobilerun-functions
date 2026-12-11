@@ -2,22 +2,46 @@
 
 from __future__ import annotations
 
+import sys
+import types
+import typing
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
-from .bindings import AI, Binding, Credentials, Device, Mailbox, Proxy, Tasks
-from .context import _BINDING_OVERRIDES, Context, RunInfo
+from .bindings import AI, Binding, Credentials, Mailbox, Proxy, Tasks
+from .context import Context, RunInfo
 from .errors import EntryPointError
 
-_RESERVED_CONTEXT_MEMBERS = (
-    vars(Context).keys() | vars(Context(RunInfo())).keys()
-) - _BINDING_OVERRIDES
+_RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
-INTERFACES = (Device, Credentials, Mailbox, Proxy, Tasks, AI)
+INTERFACES = (Credentials, Mailbox, Proxy, Tasks, AI)
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
     "declare the interface type with binding(...)"
 )
+
+
+def is_device(interface: object) -> bool:
+    """Whether `interface` is Core's `AsyncDevice`; a script that declares it imported Core."""
+    core = sys.modules.get("mobilerun_core")
+    async_device = getattr(core, "AsyncDevice", None)
+    return async_device is not None and interface is async_device
+
+
+def declares_device(interfaces: Iterable[object]) -> bool:
+    return any(is_device(interface) for interface in interfaces)
+
+
+def _is_other_core_device_type(interface: object) -> bool:
+    """A `mobilerun_core` class or an optional/union of one: not the canonical device."""
+    if typing.get_origin(interface) in (typing.Union, types.UnionType):
+        return any(
+            is_device(arg) or _is_other_core_device_type(arg) for arg in typing.get_args(interface)
+        )
+    module = getattr(interface, "__module__", "")
+    from_core = isinstance(interface, type) and module.split(".")[0] == "mobilerun_core"
+    return from_core and not is_device(interface)
 
 
 @dataclass(frozen=True)
@@ -42,7 +66,10 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         if reserved:
             raise EntryPointError(f"{name}: reserved Context member; choose another name")
         default = getattr(ctx, name, Binding())
-        valid = interface in INTERFACES and isinstance(default, Binding)
+        if _is_other_core_device_type(interface):
+            raise EntryPointError(f"{name}: declare the device as mobilerun_core.AsyncDevice")
+        known = interface in INTERFACES or is_device(interface)
+        valid = known and isinstance(default, Binding)
         if not valid:
             raise EntryPointError(f"{name}: {_IMPLEMENTATION_HINT}")
         duplicate_resource = interface in seen and interface is not Credentials
@@ -56,12 +83,11 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
             packages.add(default.package)
         seen.add(interface)
         result.append(Declaration(name, interface, default))
-    missing_tasks_device = Tasks in seen and Device not in seen
-    if missing_tasks_device:
-        raise EntryPointError("tasks: requires a Device binding")
-    missing_proxy_device = Proxy in seen and Device not in seen
-    if missing_proxy_device:
-        raise EntryPointError("proxy: requires a Device binding")
+    has_device = declares_device(seen)
+    if Tasks in seen and not has_device:
+        raise EntryPointError("tasks: requires an AsyncDevice binding")
+    if Proxy in seen and not has_device:
+        raise EntryPointError("proxy: requires an AsyncDevice binding")
     return tuple(result)
 
 
@@ -87,7 +113,7 @@ def _validate_options(name: str, interface: type, options: Binding) -> None:
 def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     interfaces = {item.interface for item in items}
     result: dict[str, Any] = {
-        "device": Device in interfaces,
+        "device": declares_device(interfaces),
         "credentials": sorted({
             item.options.package for item in items if item.interface is Credentials
         }),

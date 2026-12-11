@@ -5,11 +5,18 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-from .device import API_BASE_URL_ENV, API_KEY_ENV, _cloud_connection
 from .errors import NotAvailableError
 
+# Set by the platform. The key is a placeholder; the platform attaches the real credential
+# to outbound API requests, so this package never handles a real one.
+API_BASE_URL_ENV = "MOBILERUN_BASE_URL"
+API_KEY_ENV = "MOBILERUN_API_KEY"
 PLATFORM_ENV = "MOBILERUN_FUNCTIONS_ENV"
 CLOUD_BASE_URL = "https://api.mobilerun.ai/v1"
+
+
+def _cloud_connection() -> tuple[str | None, str | None]:
+    return os.environ.get(API_BASE_URL_ENV) or None, os.environ.get(API_KEY_ENV) or None
 
 
 @dataclass(frozen=True)
