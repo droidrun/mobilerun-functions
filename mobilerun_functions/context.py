@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sys
-import warnings
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, NoReturn
+from typing import Any, Literal
 
 from pydantic import BaseModel, JsonValue, StrictInt, TypeAdapter
 
@@ -16,18 +15,10 @@ from ._constants import RESULT_MAX_BYTES as RESULT_MAX_BYTES
 from ._constants import STATE_MAX_BYTES as STATE_MAX_BYTES
 from ._io import atomic_write_text, dumps_json, one_line
 from .dataset import DatasetSink
-from .device import connect_device
 from .errors import NotAvailableError
-
-if TYPE_CHECKING:
-    from mobilerun_core import Device
+from .files import LocalArtifacts, LocalFiles, RunArtifacts, RunFiles
 
 STATUS_FILE_ENV = "MOBILERUN_FUNCTIONS_STATUS_FILE"
-_BINDING_OVERRIDES = frozenset({"device", "credentials", "ai"})
-LEGACY_DEVICE_WARNING = (
-    "ctx.device() is deprecated; declare class Ctx(Context): device: Device "
-    "and use await ctx.device.tap(...) instead"
-)
 
 
 RunMode = Literal["live", "dry_run", "verification"]
@@ -127,23 +118,14 @@ class State:
 class Context:
     """Passed to the entry point as `ctx`."""
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        # Shadow legacy members (including the read-only credentials stub) with
-        # declarations, so the runner can assign the resolved resource normally.
-        from .bindings import binding
-
-        for name in cls.__dict__.get("__annotations__", {}):
-            legacy_declaration = name in _BINDING_OVERRIDES and name not in cls.__dict__
-            if legacy_declaration:
-                setattr(cls, name, binding())
-
     def __init__(
         self,
         run: RunInfo,
         log: Log | None = None,
         state: State | None = None,
         dataset: DatasetSink | None = None,
+        files: RunFiles | None = None,
+        artifacts: RunArtifacts | None = None,
         **ports: Any,
     ) -> None:
         """`ports` give declared bindings explicit values, e.g. `Ctx(RunInfo(), mailbox=fake)`.
@@ -164,9 +146,9 @@ class Context:
         self.log = log if log is not None else Log()
         self.state = state if state is not None else State()
         self.dataset = dataset if dataset is not None else DatasetSink()
+        self.files = files if files is not None else LocalFiles()
+        self.artifacts = artifacts if artifacts is not None else LocalArtifacts()
         self._partial_reason: str | None = None
-        self._device: Device | None = None
-        self._device_warned = False
 
     def partial(self, reason: str) -> None:
         """Mark the run as partial; the entry point still returns its result."""
@@ -177,34 +159,3 @@ class Context:
     @property
     def partial_reason(self) -> str | None:
         return self._partial_reason
-
-    def device(self) -> Device:
-        """The run's `mobilerun_core` device (connected once, then reused)."""
-        if not self._device_warned:
-            self._device_warned = True
-            warnings.warn(
-                LEGACY_DEVICE_WARNING,
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            self.log.warning(LEGACY_DEVICE_WARNING)
-        if self._device is None:
-            self._device = connect_device(
-                self.run.device_id,
-                target=self.run.device_target,
-                platform=self.run.device_platform,
-                url=self.run.device_url,
-            )
-        return self._device
-
-    @property
-    def credentials(self) -> NoReturn:
-        raise NotAvailableError("credentials")
-
-    @property
-    def files(self) -> NoReturn:
-        raise NotAvailableError("files")
-
-    @property
-    def ai(self) -> NoReturn:
-        raise NotAvailableError("ai", "is not available: declare `ai: AI` in your Ctx")

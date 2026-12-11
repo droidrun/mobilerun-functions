@@ -257,32 +257,51 @@ def test_optional_output_returning_none(run_script):
 
 # context
 
-CONTEXT_MEMBERS = """
-seen = []
-for name, get in [
-    ("device", lambda: ctx.device()),
-    ("credentials", lambda: ctx.credentials),
-    ("files", lambda: ctx.files),
-    ("ai", lambda: ctx.ai),
-]:
-    try:
-        get()
-    except NotAvailableError as exc:
-        assert name in str(exc) and exc.member == name
-        seen.append(name)
-return Out(greeting=",".join(seen))
-"""
-
 RUN_INFO = (
     "run = ctx.run\n"
     'return Out(greeting=f"{run.run_id}|{run.attempt}|{run.mode}|{run.device_id}|{run.deadline}")'
 )
 
 
-def test_context_members_not_available(run_script):
-    r = run_script(script_source(CONTEXT_MEMBERS))
-    assert r.code == 0
-    assert r.envelope["result"] == {"greeting": "device,credentials,files,ai"}
+def test_cli_help_without_httpx():
+    code = (
+        "import sys; sys.modules['httpx'] = None\n"
+        "from mobilerun_functions.cli import main; main(['--help'])"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+BASE_INSTALL_DRIVER = """
+import sys
+for name in sys.argv[1].split(","):
+    sys.modules[name] = None
+from mobilerun_functions.cli import main
+try:
+    main(["--help"])
+except SystemExit as help_exit:
+    assert help_exit.code == 0
+codes = [
+    main(["inspect", sys.argv[2]]),
+    main(["run", sys.argv[2], "--input-file", sys.argv[3], "--result-file", sys.argv[4]]),
+]
+sys.exit(max(codes))
+"""
+OPTIONAL_PACKAGES = "httpx,mobilerun_core,mobilerun_core_local,mobilerun_sdk,yaml,openai"
+
+
+def test_base_install_runs_a_device_free_script_with_no_optional_package(tmp_path, write_script):
+    script_path = write_script(script_source('return Out(greeting="hi")'))
+    input_file = tmp_path / "in.json"
+    input_file.write_text("{}")
+    result_file = tmp_path / "out.json"
+    r = subprocess.run(
+        [sys.executable, "-c", BASE_INSTALL_DRIVER, OPTIONAL_PACKAGES, str(script_path),
+         str(input_file), str(result_file)],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert json.loads(result_file.read_text())["result"] == {"greeting": "hi"}
 
 
 def test_run_info_from_flags(run_script):

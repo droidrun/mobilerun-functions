@@ -5,22 +5,25 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import AsyncExitStack
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
 from ._adapters.ai import AIAdapter, ai_base_url
 from ._adapters.credentials import Credential, CredentialsAdapter, read_cloud, read_file
-from ._adapters.device import DeviceAdapter
 from ._adapters.owner import LoopOwner
 from ._adapters.resources import MailboxAdapter, ProxyAdapter, find_mailbox
 from ._adapters.tasks import CloudTasks, RunTasks
 from ._connection import Connection
-from .bindings import AI, Credentials, Device, Mailbox, Proxy, Tasks
+from ._declarations import is_device
+from .bindings import AI, Credentials, Mailbox, Proxy, Tasks
 from .context import Context, DeviceTarget, RunInfo
 from .device import connect_device
 from .entry import EntryPoint
 from .errors import NotAvailableError
+
+if TYPE_CHECKING:
+    from mobilerun_core import AsyncDevice
 
 LOCAL_TASKS_REASON = "needs --cloud"
 
@@ -55,7 +58,7 @@ async def _resolve(
     for item in entry.bindings:
         member = item.name
         if member in provided:  # given explicitly: no adapter is resolved for it
-            if item.interface is Device:
+            if is_device(item.interface):
                 device = getattr(ctx, member)
             continue
         reading_credentials = item.interface is Credentials
@@ -87,17 +90,14 @@ async def _resolve(
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
-                value = ProxyAdapter(client, device_id, owner)
+                value = ProxyAdapter(client, device_id)
             elif item.interface is Tasks:
                 continue  # Built below: it needs the device binding.
             elif item.interface is AI:
                 base_url, api_key = connection.require_cloud(member)
                 value = AIAdapter(ai_base_url(base_url), api_key)
             else:
-                core = await _device(ctx, connection)
-                if hasattr(core, "close"):
-                    stack.callback(core.close)
-                device = DeviceAdapter(core, ctx.run.device_id)
+                device = await _device(stack, ctx, connection)
                 value = device
             setattr(ctx, item.name, value)
         except NotAvailableError as exc:
@@ -112,7 +112,7 @@ async def _resolve(
             continue
         if item.interface is Tasks:
             assert device is not None
-            setattr(ctx, item.name, _tasks(client, device, ctx.run, connection, owner))
+            setattr(ctx, item.name, _tasks(client, device, ctx.run, connection))
         if item.interface is Credentials:
             getattr(ctx, item.name).run_device = device
 
@@ -135,23 +135,23 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
                 raise NotAvailableError(name, "this run has no device")
 
 
-def _tasks(
-    client: Any, device: DeviceAdapter, run: RunInfo, connection: Connection, owner: LoopOwner
-) -> Any:
+def _tasks(client: Any, device: AsyncDevice, run: RunInfo, connection: Connection) -> Any:
     if connection.platform:
-        return RunTasks(client, device, run.run_id, owner)
-    return CloudTasks(client, device, owner)
+        return RunTasks(client, device, run.run_id)
+    return CloudTasks(client, device)
 
 
 def _cloud_device(run: RunInfo, connection: Connection) -> bool:
     return connection.cloud or run.device_target == "cloud"
 
 
-async def _device(ctx: Context, connection: Connection) -> Any:
+async def _device(
+    stack: AsyncExitStack, ctx: Context, connection: Connection
+) -> AsyncDevice:
     run = ctx.run
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
-    return await asyncio.to_thread(
-        connect_device, run.device_id, target=target, platform=run.device_platform,
+    return await connect_device(
+        stack, run.device_id, target=target, platform=run.device_platform,
         url=run.device_url, connection=(connection.base_url, connection.api_key),
     )
 

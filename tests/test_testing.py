@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import socket
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from mobilerun_core import AsyncDevice
+from native_core import real_observation
 from pydantic import BaseModel, ValidationError
 
-from mobilerun_functions import Context, Device, Mailbox, Proxy, RunInfo
+from mobilerun_functions import Context, Mailbox, Proxy, RunInfo
 from mobilerun_functions.errors import NotAvailableError
 from mobilerun_functions.runner import RunnerFault
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredentials,
-    FakeDevice,
     FakeMailbox,
     FakeProxy,
     FakeTasks,
@@ -34,7 +37,7 @@ def no_network(monkeypatch):
         raise AssertionError("a fake-adapter run must not open a connection")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
-    for name in ("MOBILERUN_API_KEY", "MOBILERUN_CLOUD_API_KEY", "MOBILERUN_BASE_URL"):
+    for name in ("MOBILERUN_API_KEY", "MOBILERUN_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -56,7 +59,7 @@ class ChatFakeAI(FakeAI):
 
 
 def test_the_example_script_runs_entirely_on_fakes():
-    device, mailbox = FakeDevice(), FakeMailbox(codes=["424242"])
+    device, mailbox = AsyncMock(spec=AsyncDevice), FakeMailbox(codes=["424242"])
     credentials = FakeCredentials({"com.example.app": {"login": {"password": "s3cret"}}})
     tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
@@ -66,25 +69,52 @@ def test_the_example_script_runs_entirely_on_fakes():
     )
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"success": True}
-    assert device.calls == [
-        ("start_app", ("com.example.app", None)),
-        ("input_text", ("424242", False, False, 0)),
-    ]
+    device.start_app.assert_awaited_once_with("com.example.app")
+    device.type.assert_awaited_once_with("424242")
     assert credentials.typed == [("com.example.app", "login", "password")]
     assert [call["task"] for call in tasks.calls][0] == "Focus the password field"
     assert len(tasks.calls) == 2
     assert mailbox.waits and mailbox.waits[0]["sender"] is None
 
 
+def load_example() -> Any:
+    spec = importlib.util.spec_from_file_location("bindings_example", EXAMPLE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_example_main_awaits_every_fake_when_called_directly():
+    example = load_example()
+    device = AsyncMock(spec=AsyncDevice)
+    credentials = FakeCredentials({"com.example.app": {"login": {"password": "s3cret"}}})
+    tasks = FakeTasks(output={"confirmed": True})
+    mailbox = FakeMailbox(codes=["424242"])
+    ctx = example.Ctx(
+        RunInfo(), device=device, credentials=credentials, mailbox=mailbox,
+        proxy=FakeProxy(), tasks=tasks, ai=ChatFakeAI(),
+    )
+    output = asyncio.run(example.main(example.Input(), ctx))
+    assert output == example.Output(success=True)
+    device.start_app.assert_awaited_once_with("com.example.app")
+    device.type.assert_awaited_once_with("424242")
+    assert credentials.typed == [("com.example.app", "login", "password")]
+    assert [call["task"] for call in tasks.calls] == [
+        "Focus the password field", "Check whether the confirmation completed successfully",
+    ]
+    assert all(call["device"] is device for call in tasks.calls)
+    assert mailbox.waits[0]["sender"] is None
+
+
 class Ctx(Context):
-    device: Device
+    device: AsyncDevice
     mailbox: Mailbox
     proxy: Proxy
 
 
 def test_a_context_takes_ports_for_direct_calls():
     mailbox, proxy = FakeMailbox("a@example.test", ["1234"]), FakeProxy({"connected": False})
-    ctx = Ctx(RunInfo(), device=FakeDevice(), mailbox=mailbox, proxy=proxy)
+    ctx = Ctx(RunInfo(), device=AsyncMock(spec=AsyncDevice), mailbox=mailbox, proxy=proxy)
 
     async def use() -> tuple[str | None, str, dict[str, Any]]:
         return ctx.mailbox.address, await ctx.mailbox.wait_for_code(), await ctx.proxy.status()
@@ -103,13 +133,16 @@ def test_run_script_refuses_a_port_the_script_does_not_declare(tmp_path):
     script_file = tmp_path / "device_only.py"
     script_file.write_text(
         "from pydantic import BaseModel\n"
-        "from mobilerun_functions import Context, Device, script\n"
+        "from mobilerun_core import AsyncDevice\n"
+        "from mobilerun_functions import Context, script\n"
         "class Input(BaseModel):\n    pass\n"
-        "class Ctx(Context):\n    device: Device\n"
+        "class Ctx(Context):\n    device: AsyncDevice\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
     )
     with pytest.raises(RunnerFault, match=r"\['mailbox'\]"):
-        run_script(script_file, {}, device=FakeDevice(), mailbox=FakeMailbox())
+        run_script(
+            script_file, {}, device=AsyncMock(spec=AsyncDevice), mailbox=FakeMailbox()
+        )
 
 
 def test_a_fake_mailbox_times_out_when_no_code_is_queued():
@@ -121,9 +154,10 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
     script_file = tmp_path / "partial.py"
     script_file.write_text(
         "from pydantic import BaseModel\n"
-        "from mobilerun_functions import Context, Mailbox, Proxy, Device, script\n"
+        "from mobilerun_core import AsyncDevice\n"
+        "from mobilerun_functions import Context, Mailbox, Proxy, script\n"
         "class Input(BaseModel):\n    pass\n"
-        "class Ctx(Context):\n    device: Device\n    mailbox: Mailbox\n"
+        "class Ctx(Context):\n    device: AsyncDevice\n    mailbox: Mailbox\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
     )
     envelope = run_script(script_file, {}, mailbox=FakeMailbox())
@@ -137,7 +171,8 @@ def test_fake_credentials_list_fields_without_values_and_record_typing():
     listed = asyncio.run(credentials.list())
     assert listed == [{"package": "com.a", "name": "main", "fields": ["user", "password"]}]
     assert "s3cret" not in repr(listed) and "ada" not in repr(listed)
-    assert asyncio.run(credentials.type_field(FakeDevice(), "password", name="main")) is None
+    device = AsyncMock(spec=AsyncDevice)
+    assert asyncio.run(credentials.type_field(device, "password", name="main")) is None
     assert credentials.typed == [("com.a", "main", "password")]
     assert "s3cret" not in repr(credentials.typed)
 
@@ -146,7 +181,7 @@ def test_fake_credentials_refuse_an_unknown_field_or_name():
     credentials = FakeCredentials({"com.a": {"main": {"user": "ada"}}})
     for field, name in (("password", None), ("user", "other")):
         with pytest.raises(NotAvailableError, match="field not found"):
-            asyncio.run(credentials.type_field(FakeDevice(), field, name=name))
+            asyncio.run(credentials.type_field(AsyncMock(spec=AsyncDevice), field, name=name))
     assert credentials.typed == []
 
 
@@ -155,7 +190,7 @@ class Confirmation(BaseModel):
 
 
 def test_fake_tasks_honour_the_output_model_and_record_calls():
-    device = FakeDevice()
+    device = AsyncMock(spec=AsyncDevice)
     tasks = FakeTasks(answer="ok", output={"confirmed": True}, steps=3)
     result = asyncio.run(tasks.run("check", device=device, output=Confirmation, max_steps=5))
     assert result.success is True and result.answer == "ok" and result.steps == 3
@@ -168,20 +203,20 @@ def test_fake_tasks_honour_the_output_model_and_record_calls():
 def test_fake_tasks_validate_output_and_accept_a_model_instance():
     bad = FakeTasks(output={"confirmed": "not a bool"})
     with pytest.raises(ValidationError):
-        asyncio.run(bad.run("x", device=FakeDevice(), output=Confirmation))
+        asyncio.run(bad.run("x", device=AsyncMock(spec=AsyncDevice), output=Confirmation))
     good = FakeTasks(output=Confirmation(confirmed=False))
-    result = asyncio.run(good.run("x", device=FakeDevice(), output=Confirmation))
+    device = AsyncMock(spec=AsyncDevice)
+    result = asyncio.run(good.run("x", device=device, output=Confirmation))
     assert result.output == Confirmation(confirmed=False)
 
 
 def test_fake_tasks_without_output_or_on_failure():
-    plain = asyncio.run(FakeTasks().run("x", device=FakeDevice()))
+    device = AsyncMock(spec=AsyncDevice)
+    plain = asyncio.run(FakeTasks().run("x", device=device))
     assert plain.success is True and plain.output is None
     with pytest.raises(ValueError, match="no `output` configured"):
-        asyncio.run(FakeTasks().run("x", device=FakeDevice(), output=Confirmation))
-    failed = asyncio.run(
-        FakeTasks(success=False).run("x", device=FakeDevice(), output=Confirmation)
-    )
+        asyncio.run(FakeTasks().run("x", device=device, output=Confirmation))
+    failed = asyncio.run(FakeTasks(success=False).run("x", device=device, output=Confirmation))
     assert failed.success is False and failed.output is None
 
 
@@ -207,30 +242,23 @@ def test_fake_ai_openai_errors_clearly_without_the_package(monkeypatch):
 
 BARE_SCRIPT_SOURCE = """
 from pydantic import BaseModel
-from mobilerun_functions import (
-    AI, Context, Credentials, Device, Mailbox, Proxy, Tasks, binding, script
-)
+from mobilerun_functions import AI, Context, Credentials, Mailbox, binding, script
 class Input(BaseModel):
     pass
 class Ctx(Context):
-    device: Device
     credentials: Credentials = binding(package="com.a")
     mailbox: Mailbox
-    proxy: Proxy
-    tasks: Tasks
     ai: AI
 @script
 async def main(input: Input, ctx: Ctx) -> None:
-    await ctx.device.input_text(await ctx.mailbox.wait_for_code())
-    await ctx.credentials.type_field(ctx.device, "f")
-    await ctx.tasks.run("t", device=ctx.device)
-    await ctx.proxy.status()
+    await ctx.mailbox.wait_for_code()
+    assert (await ctx.credentials.list())[0]["name"] == "m"
     assert ctx.ai.base_url
 """
 
 
 def test_testing_imports_and_runs_on_a_bare_install(tmp_path):
-    """With the sdk, core and openai blocked, the fakes path must still import and run."""
+    """With the sdk, core and openai blocked, the non-device fakes must still import and run."""
     BARE_SCRIPT = tmp_path / "bare.py"
     BARE_SCRIPT.write_text(BARE_SCRIPT_SOURCE)
     code = f"""
@@ -241,13 +269,50 @@ class Block(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError(name)
 sys.meta_path.insert(0, Block())
 from mobilerun_functions.testing import (
-    FakeAI, FakeCredentials, FakeDevice, FakeMailbox, FakeProxy, FakeTasks, run_script)
+    FakeAI, FakeCredentials, FakeMailbox, FakeProxy, FakeTasks, run_script)
 envelope = run_script(
-    {str(BARE_SCRIPT)!r}, {{}}, device=FakeDevice(), mailbox=FakeMailbox(codes=["1"]),
-    credentials=FakeCredentials({{"com.a": {{"m": {{"f": "v"}}}}}}), tasks=FakeTasks(),
-    proxy=FakeProxy(), ai=FakeAI())
+    {str(BARE_SCRIPT)!r}, {{}}, mailbox=FakeMailbox(codes=["1"]),
+    credentials=FakeCredentials({{"com.a": {{"m": {{"f": "v"}}}}}}), ai=FakeAI())
 assert envelope["ok"] is True, envelope
 assert not [m for m in sys.modules if m.split(".")[0] in ("mobilerun_sdk", "mobilerun_core")]
 """
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+OBSERVE_SCRIPT = """
+from mobilerun_core import AsyncDevice
+from pydantic import BaseModel
+from mobilerun_functions import Context, script
+class Input(BaseModel):
+    pass
+class Output(BaseModel):
+    tapped: str
+class Ctx(Context):
+    device: AsyncDevice
+@script
+async def main(input: Input, ctx: Ctx) -> Output:
+    observation = await ctx.device.observe(screenshot=False)
+    (button,) = observation.find_nodes(text="Continue")
+    await ctx.device.tap_element(button)
+    return Output(tapped=button.text)
+"""
+
+
+def test_a_script_reads_typed_observations_from_a_spec_mock_device(tmp_path):
+    node = {
+        "boundsInScreen": {"bottom": 10, "left": 0, "right": 10, "top": 0},
+        "className": "android.widget.Button", "text": "Continue", "isClickable": True,
+        "isEnabled": True, "packageName": "com.example",
+    }
+    phone_state = {"packageName": "com.example"}
+    observation = real_observation({"a11y_tree": node, "phone_state": phone_state})
+    device = AsyncMock(spec=AsyncDevice)
+    device.observe.return_value = observation
+    script_file = tmp_path / "observe.py"
+    script_file.write_text(OBSERVE_SCRIPT)
+    envelope = run_script(script_file, {}, device=device)
+    assert envelope["result"] == {"tapped": "Continue"}
+    device.observe.assert_awaited_once_with(screenshot=False)
+    (tapped,), _ = device.tap_element.await_args
+    assert tapped.text == "Continue"

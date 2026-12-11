@@ -1,12 +1,12 @@
 """Resources are found from their declaration: the mailbox by label, the proxy from the device."""
 
+from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
 from mobilerun_functions import (
     AI,
     Context,
     Credentials,
-    Device,
     Mailbox,
     Proxy,
     Tasks,
@@ -28,7 +28,7 @@ class Confirmation(BaseModel):
 
 
 class Ctx(Context):
-    device: Device
+    device: AsyncDevice
     credentials: Credentials = binding(package="com.example.app")
     mailbox: Mailbox = binding(label="signup")
     proxy: Proxy
@@ -47,7 +47,7 @@ async def main(input: Input, ctx: Ctx) -> Output:
     )
     ctx.log.info(reply.choices[0].message.content)
     code = await ctx.mailbox.wait_for_code()
-    await ctx.device.input_text(code)
+    await ctx.device.type(code)
     check = await ctx.tasks.run(
         "Check whether the confirmation completed successfully",
         device=ctx.device,

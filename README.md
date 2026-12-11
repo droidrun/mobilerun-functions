@@ -97,39 +97,56 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` has a fake for every port and works after a bare
-`pip install mobilerun-functions` (no extras): `FakeDevice` (records its calls in `calls`),
-`FakeMailbox` (returns the queued `codes`), `FakeProxy`, `FakeCredentials` (entries per package
+`mobilerun_functions.testing` has a fake for the non-device ports and works after a bare
+`pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
+`FakeProxy`, `FakeCredentials` (entries per package
 and name; `list()` shows field names without values and `type_field` records
 `(package, name, field)` in `typed`, never the value), `FakeTasks` (returns a configured result,
 validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
-methods works too. Give the ports to the `Context` for a direct call:
+methods works too.
+
+The device is `mobilerun_core.AsyncDevice`, so there is no Functions fake for it. Use the
+standard library's `AsyncMock(spec=AsyncDevice)`, set `device_id` (a spec'd mock does not
+supply one, and `Tasks` and `Credentials` read it), and give each method the result your script
+needs, with the real `Observation`, `Element` and `InstalledApp` values of mobilerun-core.
+Importing `AsyncDevice` needs `mobilerun-functions[device]`. Give the ports to the `Context`
+for a direct call:
 
 ```python
 import asyncio
+from unittest.mock import AsyncMock
+
+from mobilerun_core import AsyncDevice
 
 from mobilerun_functions import RunInfo
-from mobilerun_functions.testing import FakeDevice, FakeMailbox
+from mobilerun_functions.testing import FakeMailbox
 
-from signup import Ctx, Input, main  # a script with `device: Device` and `mailbox: Mailbox`
+from signup import Ctx, Input, main  # a script with `device: AsyncDevice` and `mailbox: Mailbox`
 
 
 def test_signup_types_the_code() -> None:
-    device = FakeDevice()
+    device = AsyncMock(spec=AsyncDevice)
     ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
     asyncio.run(main(Input(), ctx))
-    assert ("input_text", ("123456", False, False, 0)) in device.calls
+    device.type.assert_awaited_once_with("123456")
 ```
 
 or run the script file through the runner (input and output validation included) and read the
 result envelope:
 
 ```python
-from mobilerun_functions.testing import FakeDevice, FakeMailbox, run_script
+from unittest.mock import AsyncMock
+
+from mobilerun_core import AsyncDevice
+
+from mobilerun_functions.testing import FakeMailbox, run_script
 
 envelope = run_script(
-    "signup.py", {"name": "Ada"}, device=FakeDevice(), mailbox=FakeMailbox(codes=["123456"])
+    "signup.py",
+    {"name": "Ada"},
+    device=AsyncMock(spec=AsyncDevice),
+    mailbox=FakeMailbox(codes=["123456"]),
 )
 assert envelope["ok"] is True
 ```
@@ -137,10 +154,13 @@ assert envelope["ok"] is True
 A script that uses every port runs the same way, with only the adapters swapped:
 
 ```python
+from unittest.mock import AsyncMock
+
+from mobilerun_core import AsyncDevice
+
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredentials,
-    FakeDevice,
     FakeMailbox,
     FakeProxy,
     FakeTasks,
@@ -148,7 +168,7 @@ from mobilerun_functions.testing import (
 )
 
 device, credentials, tasks = (
-    FakeDevice(),
+    AsyncMock(spec=AsyncDevice),
     FakeCredentials({"com.example.app": {"login": {"user": "ada", "password": "s3cret"}}}),
     FakeTasks(answer="signed in", output={"confirmed": True}),
 )
@@ -299,22 +319,25 @@ partial result, and use `ctx.state` to carry data to the next run.
 
 ## Context reference
 
-### Bindings contract (0.2.0rc1)
+### Bindings contract (0.2.0)
 
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
-cloud. `Device`, `Credentials`, `Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python
-Protocols. The temporary adapters will be replaced by the framework factory.
+cloud. The device is mobilerun-core's own `AsyncDevice`, returned unchanged: import it from
+`mobilerun_core` and see that package for every method and result type. `Credentials`,
+`Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python Protocols. A script that declares a
+device needs an `async def` entry point; `inspect` and `run` refuse a synchronous one.
 
 ```python
+from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
-from mobilerun_functions import Context, Device, Credentials, AI, Mailbox, Proxy, Tasks, binding, script
+from mobilerun_functions import Context, Credentials, AI, Mailbox, Proxy, Tasks, binding, script
 
 class Input(BaseModel):
     package: str = "com.example.app"
 
 class Ctx(Context):
-    device: Device
+    device: AsyncDevice
     account: Credentials = binding(package="com.example.app")
     email: Mailbox = binding(label="signup")
     proxy: Proxy
@@ -327,28 +350,47 @@ async def main(input: Input, ctx: Ctx) -> None:
     await ctx.account.type_field(ctx.device, "password")
 ```
 
-`ctx.device.push_file(source, device_path)` writes bytes or a local file path to a full path on
-the device; `await ctx.device.pull_file(device_path)` returns the file's raw bytes. Both forward
-to mobilerun-core (cloud and local Android over adb; other backends raise its unsupported error).
+`ctx.device` is the connected `AsyncDevice` of the run's existing device, connected on the
+runner's event loop with core's defaults (no humanization) and closed when the run ends,
+including after an error or cancellation. Observe the screen with `observe()`, which returns a
+typed `Observation` whose optional values stay `None` when the device does not report them:
 
 ```python
-await ctx.device.push_file(b"hello", "/sdcard/Download/hello.txt")
-data = await ctx.device.pull_file("/sdcard/Download/hello.txt")
+observation = await ctx.device.observe(screenshot=False)
+matches = observation.find_nodes(text="Continue")
+if matches:
+    await ctx.device.tap_element(matches[0])
+image = await ctx.device.screenshot_bytes()
+await ctx.device.type("hello")
+apps = await ctx.device.list_apps()  # InstalledApp: app.identity.app_id, app.name
 ```
 
+Which operations a device supports, and every error, is decided by mobilerun-core; Functions
+only selects the run's device, connects it and closes it.
+
+#### Gated Core actions in Functions
+
+Core asks an approval gate before some device actions. Functions gives every factory it builds
+one fixed gate: `tap_element` is approved; install and uninstall, `stop_app(clear_data=True)`,
+`delete_file`, setting or clearing the proxy, location, locale and timezone changes, and Portal
+maintenance are refused with mobilerun-core's `HitlDenied` before any request reaches the
+device. There is no option to widen the gate.
+
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
-backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
+backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
 options. `Mailbox` accepts `binding(label="...")` (see below). Credentials require
 `binding(package="...")`; without it `inspect` fails. Each credentials binding is bound to its
-package, and several bindings may declare distinct packages. A `Proxy` binding requires a
-`Device` binding, as `Tasks` does. `binding(package=...)` belongs to `Credentials` and
+package, and several bindings may declare distinct packages. A `Proxy` binding requires an
+`AsyncDevice` binding, as `Tasks` does. `binding(package=...)` belongs to `Credentials` and
 `binding(label=...)` to `Mailbox`; every other combination is refused by `inspect`. The Input
 model stays pure business input: a field named `mailbox_id` in your Input is an ordinary
 business field and is not read, and `binding(input=...)` is refused. At most one of each other
-interface is allowed.
-`Tasks` requires the `Device` binding (there is one device in the context). A concrete
-implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
-“the implementation belongs in the local configuration”.
+interface is allowed. When `Mailbox` declares a label, the `inspect` document's `requires`
+also carries it as `mailboxLabel`.
+A concrete implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
+“the implementation belongs in the local configuration”. Any other `mobilerun_core` type
+(`Device`, `AsyncCloudDevice`, `AsyncDevice | None`) fails with “declare the device as
+mobilerun_core.AsyncDevice”.
 
 `inspect` always emits `requires`, including for legacy scripts and scripts without `ctx`:
 
@@ -366,9 +408,9 @@ The runner captures `MOBILERUN_FUNCTIONS_ENV=cloud` before importing the functio
 platform signal selects cloud bindings even when local device flags are present. Outside the
 platform, local device flags select the existing backends and credentials come from
 `--credentials-file PATH`. `--cloud` forces every binding to the cloud with your own API key.
-The base URL comes from `MOBILERUN_BASE_URL`, then `MOBILERUN_API_BASE_URL`; `--cloud`
-and local mailbox/proxy access default it to `https://api.mobilerun.ai/v1`. Keys come from
-`MOBILERUN_API_KEY`, then `MOBILERUN_CLOUD_API_KEY`. These connection choices cannot be changed by the function's module.
+The base URL comes from `MOBILERUN_BASE_URL`; `--cloud` and local mailbox/proxy access
+default it to `https://api.mobilerun.ai/v1`. Keys come from `MOBILERUN_API_KEY`. These
+connection choices cannot be changed by the function's module.
 A binding that cannot be resolved fails the run before `main` with `NotAvailableError` in the
 usual failure envelope.
 
@@ -404,9 +446,16 @@ another_account: example-only
 `credentials.list()` returns only package, name, and field names of the bound package.
 `credentials.type_field(device, field, *, name=None)` types directly into a focused field
 and returns no secret value; the package is the one declared with `binding(package=...)`.
-It accepts only the run's own bound device. It refreshes state and refuses to type unless the
-bound package is the foreground app (Android package or iOS bundle id; an unknown foreground
-app is refused) and a focused element is reported editable (`is_editable` in the core's phone state). The typing call
+It accepts only the run's own bound device. It observes the screen and refuses to type unless
+the bound package is the foreground app, as reported by `Observation.phone_state.package_name`;
+an unknown foreground app, the system UI, or a package that differs is refused. It then types
+through mobilerun-core's protected input (`type_secret`), which checks again, on a fresh read of
+the screen, that an editable field is focused and types without humanization. When the device or
+its backend cannot confirm a focused field (for example a legacy tree), the call is refused; there
+is no fallback to plain typing. The check of the package and core's focus check are two successive
+reads, so the foreground can still change between them. These guards stop a trusted script from
+typing into the wrong app or field when the device's screen is hostile; they do not protect a
+secret from the script itself. The typing call
 raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value. A flat `name: value` entry of a local credentials file binds to the
 declared package. In the cloud, only the declared packages are read (one request per
 package); other packages' values never enter the run. The runtime reads only the declared
@@ -425,18 +474,19 @@ exactly `signup` (case-sensitive); without a label it is your only mailbox. The 
 your mailboxes page by page and never guesses: no match, or several matches, or a missing label
 when you own several mailboxes, fails before `main` with a `NotAvailableError` that names the
 label, for example `ctx.email no mailbox labelled "signup"`. Access always uses the cloud SDK,
-also for a local device, and needs `MOBILERUN_API_KEY` (or its legacy name); the base URL
+also for a local device, and needs `MOBILERUN_API_KEY`; the base URL
 defaults as above. `address` is the resolved address;
 `await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
 when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
-conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`.
+conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`. Adapter
+I/O of a synchronous `main` (one without a device) runs on the runner's event loop, so
+`asyncio.run(ctx.email.wait_for_code())` is safe there.
 
 `Proxy` is the proxy of the run's device: `await proxy.status()` reads
-`GET /devices/{id}/proxy`. It needs a `Device` binding on a cloud device (`--cloud` or
-`--device-target cloud`) and never connects or changes a proxy. Adapter I/O of a synchronous
-`main` runs on the runner's event loop, so `asyncio.run(ctx.email.wait_for_code())` is safe
-there. No resource is bought, created, or deleted during resolution.
+`GET /devices/{id}/proxy`. It needs an `AsyncDevice` binding on a cloud device (`--cloud` or
+`--device-target cloud`) and never connects or changes a proxy. No resource is bought,
+created, or deleted during resolution.
 
 Declaring `ai: AI` (`binding()` only, at most one) gives an OpenAI-compatible client for the
 platform AI: `ctx.ai.base_url` (the API base URL plus `/ai`, for example `https://api.mobilerun.ai/v1/ai`), `ctx.ai.api_key` (a bearer for that base URL
@@ -455,15 +505,13 @@ reply = await client.chat.completions.create(
 )
 ```
 
-The async Device interface provides `screenshot` (bytes), `tap`, `swipe`, `drag`, `input_text`,
-`press_button`, `press_key_code`, `start_app`, `list_apps`, `wait`, and `state`.
-`state.refresh()` returns `UIState` and `state.current` is a property returning the latest snapshot (raises
-`NotAvailableError` before the first refresh). UIState contains elements, formatted_text, focused_text, phone_state,
-screen_width, and screen_height. **The wording of `formatted_text` may change in a later version.**
+The device is core's `AsyncDevice`; its methods, arguments and results are documented in the
+[mobilerun-core README and API docs](https://pypi.org/project/mobilerun-core/) (for example `observe`, `tap_element`, `swipe` with `ms`, `screenshot_bytes`,
+`type`, `key`, `start_app`, `list_apps`, `push_file`, `pull_file`).
 
 Declaring `tasks: Tasks` provides `await ctx.tasks.run(task, device=ctx.device, output=Model,
 max_steps=..., timeout=...)`. It runs a natural-language task on the context's device, spends
-normal task usage, and buys nothing. `device` must be the context's `Device`; any other object
+normal task usage, and buys nothing. `device` must be the context's `AsyncDevice`; any other object
 raises `NotAvailableError("tasks", "device is not the run's device")` before a call is made.
 `timeout` is in seconds (default 1800). The result is an `ExecutionResult[T]` (success, answer,
 typed output, steps, task_id, trajectory_path, device); an output that does not match `Model`
@@ -487,6 +535,66 @@ own key. Local execution without `--cloud` fails before `main` with
 
 No ctx method buys, creates, or deletes resources. Tasks consume usage like any task.
 
+### Files and artifacts
+
+`ctx.files` and `ctx.artifacts` need no declaration in your `Ctx`. A **File** is a stored
+object; creating one does not make it part of the run's result. An **artifact** is the run's
+reference to a File, and the run's result lists exactly the artifacts you
+add. (This is not the routine step `files.upload`, which stores an agent file.)
+
+```python
+from pydantic import BaseModel
+from mobilerun_functions import Context, script
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+class Input(BaseModel):
+    customers: list[str]
+
+class Output(BaseModel):
+    file_id: str
+
+def build_workbook(customers: list[str]) -> bytes:
+    ...  # your code (openpyxl, xlsxwriter, ...): returns the .xlsx bytes
+
+@script
+async def main(input: Input, ctx: Context) -> Output:
+    file = await ctx.files.upload("kunden.xlsx", XLSX_MIME, build_workbook(input.customers))
+    ref = await ctx.artifacts.add(file)  # or ctx.artifacts.add(file_id) for an existing File
+    return Output(file_id=ref.file_id)
+```
+
+- `await ctx.files.upload(name, mime_type, data, *, idempotency_key=None) -> File` creates a
+  File of the run, stores `data` (`bytes`, or a seekable binary file that is streamed in
+  1 MiB chunks) at the address the platform signs, confirms it and returns the `File`
+  (`id`, `filename`, `mime_type`, `size_bytes`, `status`, `expires_at`, ...) exactly as the
+  platform describes it. Without a key every call makes a new File. If storing the bytes
+  fails, `FileUploadError` carries its `idempotency_key`: call `upload` again with that key
+  and the same details to finish the same File; a file you passed is put back where it
+  started, so the same handle works again, and bytes the platform already holds are not sent twice.
+- `await ctx.artifacts.add(file_or_id) -> ArtifactRef` registers an existing
+  File, one this run uploaded or any other File of the run's owner that the platform allows.
+  The platform sets the kind from the File and `ArtifactRef.kind` returns it; you do not
+  name it. (Local runs have no platform and report `output`.) Adding the same File again
+  returns the same artifact. The File is not changed.
+- The SDK checks nothing about size, type, quota or eligibility: the platform decides and its
+  error code arrives as a typed exception, all subclasses of `RunOutputError` with `.code`,
+  `.message`, `.status_code` and `.retry_after_seconds`, for example `RunNotActiveError`,
+  `RunFilesLimitReachedError`, `StorageLimitReachedError`, `ArtifactFileNotFoundError`,
+  `ArtifactFileExpiredError`, `ArtifactFileNotEligibleError` and `ArtifactLimitReachedError`.
+  A code without its own class raises `RunOutputError`.
+- A key the run's version provides itself needs the `file` permissions `create` (upload) and
+  `share` (add), or the platform answers 403.
+- The run's key never goes to the storage address, and redirects from it are not followed.
+
+Outside a hosted run (`run` without the platform, also with `--cloud`) nothing reaches the
+platform. `ctx.files` and `ctx.artifacts` are local sinks that record what the script does:
+`ctx.files.uploads` holds each `RecordedUpload(file, data, path)` and `ctx.artifacts.added`
+the `ArtifactRef`s. Their File ids are `local-1`, `local-2`, ... and never look like platform
+ids; `ctx.artifacts.add` records any id you give it without checking it. `--files-dir DIR`
+also writes each upload to `DIR/<id>-<name>` (the folder must exist). A `Context(RunInfo())`
+you build in your own tests has the same sinks.
+
 ### Legacy Context
 
 
@@ -505,33 +613,15 @@ No ctx method buys, creates, or deletes resources. Tasks consume usage like any 
 | `state.save(data, schema=1)` | Copies a JSON value or model; requires `--state-file` in CLI runs. |
 | `dataset.push(item)` | Validates and emits an item for a dataset entry point; buffers without a file. |
 | `partial(reason)` | Marks a successful run incomplete; the last reason wins. |
-| `device()` | Deprecated: connects once and returns the run's `mobilerun_core.Device`; see below. |
-| `credentials` / `files` / `ai` | Legacy stubs raise `NotAvailableError`; declare `credentials` or `ai` in your `Ctx` to get the binding. |
+| `files.upload(name, mime_type, data)` / `artifacts.add(file_or_id)` | Create a File of the run and register an artifact; see Files and artifacts. |
 
 ### Control the device
 
-Existing scripts annotated `ctx: Context` keep `ctx.device()` unchanged in 0.2.0rc1.
-The first call per context emits one `DeprecationWarning` naming the new `Ctx` form.
-A run started with a device gives the script `ctx.device()`. It is synchronous and returns the
-`mobilerun-core` device of the run, connected once and reused on every call:
-
-```python
-@script
-def main(input: Input, ctx: Context) -> None:
-    device = ctx.device()
-    path = device.screenshot()  # path of a temporary image file
-    ui = device.ui()  # UI tree; `ui.nodes` lists the elements
-    device.tap(540, 1200)
-    device.type("hello")
-    device.start_app("com.android.settings")
-```
-
-The device is the unchanged `mobilerun_core.Device`; see that package for all its methods. It is
-an optional dependency: install `mobilerun-functions[device]`. A run without a device, without
-`mobilerun-core`, or without the platform's environment raises `NotAvailableError`; scripts
-never build a client or read the environment. The platform handles the credentials and sets the
-API base URL in `MOBILERUN_BASE_URL`; the older `MOBILERUN_API_BASE_URL` is still read when the
-new name is unset or empty.
+Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). The device is an
+optional dependency: install `mobilerun-functions[device]`. A run without a device, without
+`mobilerun-core`, or without the platform's environment raises `NotAvailableError` before `main`
+is called; scripts never build a client or read the environment. The platform handles the
+credentials and sets the API base URL in `MOBILERUN_BASE_URL`.
 
 ### Run against a local device
 
@@ -657,6 +747,7 @@ exception as `import_failed` and exits 3.
 | `--result-file` | Required envelope output path (written atomically). |
 | `--state-file` | Prior state file, may not exist on the first run. |
 | `--dataset-file` | Incremental JSON Lines output (truncated at start). |
+| `--files-dir` | Existing folder that receives `ctx.files` uploads of a local run. |
 | `--run-id` | Run identifier; `local`. |
 | `--attempt` | Attempt number; `1`. |
 | `--mode` | `live`, `dry_run`, `verification`; `live`. |

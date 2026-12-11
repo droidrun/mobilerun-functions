@@ -57,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     run_p.add_argument("--credentials-file", help="private local credentials YAML file")
     run_p.add_argument("--state-file")
     run_p.add_argument("--dataset-file")
+    run_p.add_argument("--files-dir", help="existing folder that receives ctx.files uploads")
     run_p.add_argument("--run-id", default="local")
     run_p.add_argument("--attempt", type=int, default=1)
     run_p.add_argument("--mode", choices=MODES, default="live")
@@ -152,6 +153,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         dataset_file=args.dataset_file,
         cloud=args.cloud,
         credentials_file=args.credentials_file,
+        files_dir=args.files_dir,
     )
     try:
         return run(opts)

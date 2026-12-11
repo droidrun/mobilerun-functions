@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
@@ -13,46 +12,9 @@ from .results import ExecutionResult
 
 if TYPE_CHECKING:
     import openai
+    from mobilerun_core import AsyncDevice
 
 T = TypeVar("T", bound=BaseModel)
-
-
-class UIState(Protocol):
-    elements: list[dict[str, Any]]
-    formatted_text: str
-    focused_text: str
-    phone_state: dict[str, Any]
-    screen_width: int
-    screen_height: int
-
-
-class DeviceState(Protocol):
-    async def refresh(self) -> UIState: ...
-    @property
-    def current(self) -> UIState: ...
-
-
-class Device(Protocol):
-    async def screenshot(self, hide_overlay: bool = True) -> bytes: ...
-    async def tap(self, x: int, y: int) -> None: ...
-    async def swipe(
-        self, x1: int, y1: int, x2: int, y2: int, duration_ms: float = 1000
-    ) -> None: ...
-    async def drag(
-        self, x1: int, y1: int, x2: int, y2: int, duration: float = 3.0
-    ) -> None: ...
-    async def input_text(
-        self, text: str, clear: bool = False, stealth: bool = False, wpm: int = 0
-    ) -> bool: ...
-    async def press_button(self, button: str) -> None: ...
-    async def start_app(self, package: str, activity: str | None = None) -> str: ...
-    async def list_apps(self, include_system: bool = False) -> list[dict[str, str]]: ...
-    async def wait(self, seconds: float) -> None: ...
-    async def push_file(self, source: bytes | str | os.PathLike[str], device_path: str) -> None: ...
-    async def pull_file(self, device_path: str) -> bytes: ...
-    @property
-    def state(self) -> DeviceState: ...
-    async def press_key_code(self, key_code: int) -> None: ...
 
 
 class Credentials(Protocol):
@@ -60,7 +22,7 @@ class Credentials(Protocol):
 
     async def list(self) -> list[dict[str, Any]]: ...
     async def type_field(
-        self, device: Device, field: str, *, name: str | None = None
+        self, device: AsyncDevice, field: str, *, name: str | None = None
     ) -> None: ...
 
 
@@ -103,7 +65,7 @@ class Tasks(Protocol):
         self,
         task: str,
         *,
-        device: Device,
+        device: AsyncDevice,
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
