@@ -379,7 +379,8 @@ def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, r
     assert result.code == 0, result.err
     assert result.out == (
         "device.delete_file\n"
-        "not allowed in Functions runs; only tap_element is approved\n"
+        "not allowed in Functions runs; only tap_element and "
+        "install_app(AppIdentity, reinstall=False) are approved\n"
     )
     assert [method for method, _, _ in cloud_phone.requests] == ["GET", "GET"]  # connect only
 

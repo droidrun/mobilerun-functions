@@ -7,12 +7,13 @@ import json
 import sys
 import types
 from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import mobilerun_core
 import pytest
-from mobilerun_core import AsyncDevice
+from mobilerun_core import AppIdentity, AsyncDevice, HitlDenied
 from test_bindings import source
 
 from mobilerun_functions import Context, EntryPointError, NotAvailableError
@@ -31,6 +32,44 @@ BASE_URL = "https://api.example.test"
 LOCAL_GESTURES = {"humanize": False}
 CLOUD_UUID = "11111111-2222-3333-4444-555555555555"
 DEVICE_SCRIPT = source("device: AsyncDevice", "await ctx.device.tap(3, 7)")
+
+
+def test_gate_approves_tap_element() -> None:
+    assert device_gate("device.tap_element", {}) is None
+
+
+def test_gate_approves_store_install() -> None:
+    assert device_gate("device.install_app", {
+        "device_id": "dev-1", "source": AppIdentity("com.example.app"),
+        "reinstall": False, "grant_permissions": True,
+    }) is None
+
+
+@pytest.mark.parametrize("reinstall", [True, 0, 1, None, "false"])
+def test_gate_denies_store_install_unless_reinstall_is_false(reinstall: Any) -> None:
+    with pytest.raises(HitlDenied):
+        device_gate("device.install_app", {
+            "source": AppIdentity("com.example.app"), "reinstall": reinstall,
+        })
+
+
+@pytest.mark.parametrize("args", [
+    {"source": "/tmp/app.apk", "reinstall": False},
+    {"source": Path("/tmp/app.apk"), "reinstall": False},
+    {"reinstall": False},
+    {"source": AppIdentity("com.example.app")},
+])
+def test_gate_denies_local_or_incomplete_install(args: dict[str, Any]) -> None:
+    with pytest.raises(HitlDenied):
+        device_gate("device.install_app", args)
+
+
+@pytest.mark.parametrize("action", [
+    "device.uninstall_app", "device.set_proxy", "device.delete_file",
+])
+def test_gate_denies_other_actions(action: str) -> None:
+    with pytest.raises(HitlDenied):
+        device_gate(action, {"source": AppIdentity("com.example.app"), "reinstall": False})
 
 
 class FakeCore:

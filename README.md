@@ -372,10 +372,11 @@ only selects the run's device, connects it and closes it.
 #### Gated Core actions in Functions
 
 Core asks an approval gate before some device actions. Functions gives every factory it builds
-one fixed gate: `tap_element` is approved; install and uninstall, `stop_app(clear_data=True)`,
-`delete_file`, setting or clearing the proxy, location, locale and timezone changes, and Portal
-maintenance are refused with mobilerun-core's `HitlDenied` before any request reaches the
-device. There is no option to widen the gate.
+one fixed gate: `tap_element` and store installs with `install_app(AppIdentity(...))` without
+`reinstall` are approved. Local APK installs, `reinstall=True`, uninstall,
+`stop_app(clear_data=True)`, `delete_file`, setting or clearing the proxy, location, locale and
+timezone changes, and Portal maintenance are refused with mobilerun-core's `HitlDenied` before
+any request reaches the device. There is no option to widen the gate.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
