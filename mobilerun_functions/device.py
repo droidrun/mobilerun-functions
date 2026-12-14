@@ -29,7 +29,8 @@ def _missing(reason: str) -> NotAvailableError:
 
 GATE_DENIAL = (
     "not allowed in Functions runs; only tap_element and "
-    "install_app(AppIdentity, reinstall=False) are approved"
+    "installs by app identifier (AppIdentity) without reinstall from the device owner's "
+    "app library or the Mobilerun store are approved"
 )
 
 
@@ -44,7 +45,7 @@ def _is_store_install(action: str, args: dict[str, Any]) -> bool:
 
 
 def device_gate(action: str, args: dict[str, Any]) -> None:
-    """Approve element taps and store installs without reinstall; refuse other gated actions."""
+    """Approve element taps and identifier installs without reinstall; refuse other actions."""
     if action == "device.tap_element":
         return
     if _is_store_install(action, args):

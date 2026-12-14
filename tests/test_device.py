@@ -11,9 +11,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import mobilerun_core
 import pytest
 from mobilerun_core import AppIdentity, AsyncDevice, HitlDenied
+from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstallsResponse
+from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
 
 from mobilerun_functions import Context, EntryPointError, NotAvailableError
@@ -56,6 +59,9 @@ def test_gate_denies_store_install_unless_reinstall_is_false(reinstall: Any) -> 
 @pytest.mark.parametrize("args", [
     {"source": "/tmp/app.apk", "reinstall": False},
     {"source": Path("/tmp/app.apk"), "reinstall": False},
+    {"source": types.SimpleNamespace(
+        app_id="com.example.app", version_code=None, version_name=None,
+    ), "reinstall": False},
     {"reinstall": False},
     {"source": AppIdentity("com.example.app")},
 ])
@@ -70,6 +76,43 @@ def test_gate_denies_local_or_incomplete_install(args: dict[str, Any]) -> None:
 def test_gate_denies_other_actions(action: str) -> None:
     with pytest.raises(HitlDenied):
         device_gate(action, {"source": AppIdentity("com.example.app"), "reinstall": False})
+
+
+def test_identifier_install_sends_package_name_without_apk_url(
+    cloud_phone, run_script, monkeypatch
+):
+    installed = AppListResponseItem.model_validate({
+        "packageName": "com.example.app", "label": "Example", "isSystemApp": False,
+        "versionCode": 7, "versionName": "1.2",
+    })
+    installs = iter([
+        AppListInstallsResponse.model_validate({"installs": []}),
+        AppListInstallsResponse.model_validate({"installs": [{
+            "appId": "com.example.app", "platform": "android", "status": "succeeded",
+            "startedAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:01Z",
+        }]}),
+    ])
+    original_handle = cloud_phone.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = original_handle(request)
+        if request.url.path.endswith("/apps/installs"):
+            return httpx.Response(200, json=next(installs).model_dump(mode="json", by_alias=True))
+        if request.method == "GET" and request.url.path.endswith("/apps"):
+            return httpx.Response(200, json=[installed.model_dump(mode="json", by_alias=True)])
+        return response
+
+    monkeypatch.setattr(cloud_phone, "handle", handle)
+    result = run_script(source("device: AsyncDevice", '''
+from mobilerun_core import AppIdentity
+app = await ctx.device.install_app(AppIdentity("com.example.app"))
+print(app.identity.app_id)
+'''.strip().replace("\n", "\n    ")), extra_args=["--device-id", "dev-1"])
+    assert result.code == 0, result.err
+    assert result.out == "com.example.app\n"
+    assert cloud_phone.actions("POST", "/apps") == [{
+        "background": True, "packageName": "com.example.app",
+    }]
 
 
 class FakeCore:
