@@ -327,3 +327,17 @@ def test_invalid_script_error_code_warns_once(run_script, code, expected):
     warnings = [line for line in r.err.splitlines() if line.startswith("warning:")]
     assert warnings == [expected]
     assert r.envelope["error"]["code"] == "script_error"
+
+
+def test_public_schema_wrappers_preserve_schema_modes():
+    from pydantic import BaseModel, Field
+
+    from mobilerun_functions.schema import input_schema, model_schema, output_schema
+
+    class Model(BaseModel):
+        value: str = Field(validation_alias="incoming", serialization_alias="outgoing")
+
+    assert input_schema(Model) == model_schema(Model, "validation")
+    assert output_schema(Model) == model_schema(Model, "serialization")
+    assert set(input_schema(Model)["properties"]) == {"incoming"}
+    assert set(output_schema(Model)["properties"]) == {"outgoing"}

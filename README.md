@@ -97,7 +97,7 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` provides these fakes and works after a bare
+`mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
 `FakeProxy`, `FakeCredential(package, name, fields)` (records
 `(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
@@ -448,10 +448,10 @@ python -m mobilerun_functions run function.py --input-file in.json --result-file
   --bindings-file bindings.yaml
 ```
 
-Mailbox and cloud credential access use `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
-(default `https://api.mobilerun.ai/v1` for CLI runs). The runner captures these before importing
-the function. Both `--cloud` and the platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud
-adapters and accept only cloud references. Select a device separately with `--device-id`.
+Every cloud call in a local run uses `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
+(default `https://api.mobilerun.ai/v1`): mailbox, credentials, a `--device-target cloud` device,
+Tasks and AI. The runner captures these before importing the function. Both `--cloud` and the
+platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud adapters and accept only cloud references. Select a device separately with `--device-id`.
 
 The local credentials file follows the cloud structure of package → credential name → fields.
 Each slot sees only the package declared in its binding. Since 0.2.1, flat entries are refused.

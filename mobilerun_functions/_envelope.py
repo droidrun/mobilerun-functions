@@ -22,19 +22,21 @@ from .errors import (
     ScriptError,
 )
 
+_UNSET = object()
+
 
 def _failure(
     code: str,
     message: str,
     retryable: bool = False,
-    details: list[dict[str, Any]] | None = None,
+    details: Any = _UNSET,
 ) -> dict[str, Any]:
     error: dict[str, Any] = {
         "code": code,
         "message": str.__str__(message)[:ERROR_MESSAGE_MAX_CHARS],
         "retryable": retryable,
     }
-    if details is not None:
+    if details is not _UNSET:
         error["details"] = details
     return {"ok": False, "error": error}
 

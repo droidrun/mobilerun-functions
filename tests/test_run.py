@@ -813,3 +813,14 @@ def test_not_available_error_keeps_normalized_reason():
     assert error.reason == "needs a binding"
     assert str(error) == "ctx.login needs a binding"
     assert NotAvailableError("login").reason == "is not available in this SDK version"
+
+
+def test_dataset_item_error_preserves_explicit_null_details(run_script):
+    result = run_script(script_source(
+        'from mobilerun_functions import DatasetItemInvalidError\n'
+        'raise DatasetItemInvalidError("invalid item", None)'
+    ))
+    assert result.code == 1
+    assert result.envelope["error"] == {
+        "code": "output_invalid", "message": "invalid item", "retryable": False, "details": None,
+    }

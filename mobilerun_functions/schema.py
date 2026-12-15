@@ -102,3 +102,11 @@ def dataset_key(schema: dict[str, Any]) -> str:
     if properties[keys[0]].get("type") not in ("string", "integer"):
         raise SchemaError(f"the key field '{keys[0]}' must serialise to a string or an integer")
     return keys[0]
+
+
+def input_schema(model: type[BaseModel]) -> dict[str, Any]:
+    return model_schema(model, "validation")
+
+
+def output_schema(model: type[BaseModel]) -> dict[str, Any]:
+    return model_schema(model, "serialization")
