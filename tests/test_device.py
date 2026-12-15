@@ -279,6 +279,12 @@ os.environ["MOBILERUN_BASE_URL"] = "https://changed.example.test"
     assert SECRET not in result.err + json.dumps(result.envelope)
 
 
+def file_args(path, **options):
+    bindings = path.with_name("bindings.json")
+    bindings.write_text(json.dumps({"vault": {"file": str(path), **options}}))
+    return ["--bindings-file", str(bindings)]
+
+
 def test_binding_local_flags_and_file_credentials(fake_core, fake_local, tmp_path, run_script):
     path = tmp_path / "credentials.yaml"
     path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
@@ -289,7 +295,7 @@ def test_binding_local_flags_and_file_credentials(fake_core, fake_local, tmp_pat
     )
     result = run_script(script, extra_args=[
         "--device-id", "emulator-5554", "--device-target", "local",
-        "--credentials-file", str(path),
+        *file_args(path),
     ])
     assert result.code == 0, result.err
     assert fake_core.connects == [
@@ -304,7 +310,7 @@ LOOP_PROBE = "import asyncio, os, signal"
 
 @pytest.mark.parametrize("outcome", ["result", "script-error", "late-binding-failure", "cancelled"])
 def test_the_factory_runs_and_closes_on_the_runner_loop_on_every_exit(
-    fake_core, run_script, outcome
+    fake_core, run_script, outcome, tmp_path
 ):
     body = {
         "result": 'print(id(asyncio.get_running_loop())); await ctx.device.tap(1, 2)',
@@ -315,12 +321,13 @@ def test_the_factory_runs_and_closes_on_the_runner_loop_on_every_exit(
             'await asyncio.sleep(5)'
         ),
     }[outcome]
+    args = ["--device-id", "dev-1"]
     declarations = "device: AsyncDevice"
     if outcome == "late-binding-failure":
+        args.extend(file_args(tmp_path / 'missing.yaml'))
         declarations += '\nvault: Credentials = binding(package="com.example")'
     result = run_script(
-        source(declarations, body, before=f"\n{LOOP_PROBE}\n"),
-        extra_args=["--device-id", "dev-1"],
+        source(declarations, body, before=f"\n{LOOP_PROBE}\n"), extra_args=args,
     )
     assert result.code == (0 if outcome == "result" else 1), result.err
     assert [name for name, _ in fake_core.events] == ["enter", "connect", "exit"]
@@ -375,7 +382,7 @@ def test_file_credentials_metadata_never_returns_values(tmp_path, run_script, co
         'vault: Credentials = binding(package="com.example")',
         'print(await ctx.vault.list())',
     )
-    result = run_script(script, extra_args=["--credentials-file", str(path)])
+    result = run_script(script, extra_args=file_args(path))
     assert result.code == 0, result.err
     assert "work" in result.out and "password" in result.out
     assert "file-secret-value" not in result.out + result.err + json.dumps(result.envelope)
@@ -388,7 +395,7 @@ def test_shared_credentials_file_fails_before_main(tmp_path, run_script, mode):
     path.chmod(mode)
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")', 'print("MAIN")',
-    ), extra_args=["--credentials-file", str(path)])
+    ), extra_args=file_args(path))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault credentials file must have mode 600"
@@ -406,9 +413,9 @@ def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
         'print(asyncio.run(ctx.vault.list()))',
         before="\nimport asyncio\n",
     ).replace("async def main", "def main")
-    result = run_script(script, extra_args=["--credentials-file", str(path)])
+    result = run_script(script, extra_args=file_args(path))
     assert result.code == 0, result.err
-    assert result.out == "[{'package': 'com.example', 'name': 'work', 'fields': ['password']}]\n"
+    assert result.out == "[{'name': 'work', 'fields': ['password']}]\n"
 
 
 def test_missing_yaml_reports_install_extra(tmp_path, monkeypatch, run_script):
@@ -417,7 +424,7 @@ def test_missing_yaml_reports_install_extra(tmp_path, monkeypatch, run_script):
     path.chmod(0o600)
     monkeypatch.setitem(sys.modules, "yaml", None)
     result = run_script(source('vault: Credentials = binding(package="com.example")'),
-                        extra_args=["--credentials-file", str(path)])
+                        extra_args=file_args(path))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault install mobilerun-functions[device]"
@@ -435,11 +442,11 @@ def test_file_credentials_bind_to_the_declared_package_only(tmp_path, run_script
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")',
         'print(await ctx.vault.list())',
-    ), extra_args=["--credentials-file", str(path)])
+    ), extra_args=file_args(path))
     assert result.code == 0, result.err
     assert result.out == (
-        "[{'package': 'com.example', 'name': 'work', 'fields': ['password']}, "
-        "{'package': 'com.example', 'name': 'flat', 'fields': ['password']}]\n"
+        "[{'name': 'work', 'fields': ['password']}, "
+        "{'name': 'flat', 'fields': ['password']}]\n"
     )
     assert "other-secret-value" not in result.out + result.err + json.dumps(result.envelope)
 
@@ -451,13 +458,13 @@ def test_file_credentials_never_type_another_packages_entry(
     path.write_text("com.other:\n  leak:\n    password: other-secret-value\n")
     path.chmod(0o600)
     result = run_script(source(
-        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")', 'print("MAIN")',
+        'device: AsyncDevice\nvault: Credential = binding(package="com.example")', 'print("MAIN")',
     ), extra_args=[
-        "--device-id", "serial", "--device-target", "local", "--credentials-file", str(path),
+        "--device-id", "serial", "--device-target", "local", *file_args(path, account="leak"),
     ])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.vault no credentials for the declared package"
+        "NotAvailableError: ctx.vault credential not found for the declared package"
     )
     fake_core.device.type_secret.assert_not_awaited()
     fake_core.device.type.assert_not_awaited()

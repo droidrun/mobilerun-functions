@@ -244,5 +244,5 @@ def test_the_readme_example_is_a_valid_script_that_needs_nothing_declared(tmp_pa
     assert document["warnings"] == []
     assert document["requires"] == {
         "device": False, "credentials": [], "mailbox": False, "proxy": False, "tasks": False,
-        "ai": False,
+        "ai": False, "slots": [],
     }

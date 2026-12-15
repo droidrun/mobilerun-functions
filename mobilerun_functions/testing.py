@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FakeAI",
+    "FakeCredential",
     "FakeCredentials",
     "FakeMailbox",
     "FakeProxy",
@@ -87,35 +88,36 @@ class FakeProxy:
         return dict(self._status)
 
 
-class FakeCredentials:
-    """A `Credentials` port over `entries`: `{package: {name: {field: value}}}`.
+class FakeCredential:
+    """One fake login, recording field names without values."""
 
-    Like the real adapter, `list()` reports names and field names, never values, and
-    `type_field` hands nothing back; what it would have typed is recorded in `typed` as
-    `(package, name, field)`, without the value.
-    """
-
-    def __init__(self, entries: Mapping[str, Mapping[str, Mapping[str, str]]]) -> None:
-        self._entries = {
-            package: {name: dict(fields) for name, fields in named.items()}
-            for package, named in entries.items()
-        }
+    def __init__(self, package: str, name: str, fields: Iterable[str]) -> None:
+        self.package = package
+        self.name = name
+        self.fields = list(fields)
         self.typed: list[tuple[str, str, str]] = []
+
+    async def type_field(self, device: AsyncDevice, field: str) -> None:
+        if field not in self.fields:
+            raise NotAvailableError("credentials", "credential field not found")
+        self.typed.append((self.package, self.name, field))
+
+
+class FakeCredentials:
+    """A collection of fake accounts for one package."""
+
+    def __init__(self, entries: Iterable[FakeCredential]) -> None:
+        self._entries = {entry.name: entry for entry in entries}
 
     async def list(self) -> list[dict[str, Any]]:
         return [
-            {"package": package, "name": name, "fields": list(fields)}
-            for package, named in self._entries.items()
-            for name, fields in named.items()
+            {"name": item.name, "fields": item.fields.copy()} for item in self._entries.values()
         ]
 
-    async def type_field(self, device: AsyncDevice, field: str, *, name: str | None = None) -> None:
-        for package, named in self._entries.items():
-            for entry_name, fields in named.items():
-                if (name is None or entry_name == name) and field in fields:
-                    self.typed.append((package, entry_name, field))
-                    return
-        raise NotAvailableError("credentials", "credential field not found")
+    async def get(self, name: str) -> FakeCredential:
+        if name not in self._entries:
+            raise NotAvailableError("credentials", "credential not found")
+        return self._entries[name]
 
 
 class FakeTasks:

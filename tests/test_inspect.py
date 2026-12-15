@@ -6,7 +6,6 @@ from pydantic import BaseModel
 from script_source import script_source
 
 from mobilerun_functions import cli, key_field
-from mobilerun_functions._version import SDK_VERSION
 
 SAMPLE = script_source(
     "return Out(greeting=input.name)",
@@ -32,7 +31,7 @@ def test_inspect_sample(inspect_source):
     assert doc["warnings"] == []
     assert doc["ok"] is True and doc["datasetKey"] is None
     assert doc["entrypoint"] == "main" and doc["async"] is False
-    assert doc["sdkVersion"] == SDK_VERSION == "0.2.0" and doc["outputKind"] == "value"
+    assert doc["sdkVersion"] == "0.3.0rc1" and doc["outputKind"] == "value"
     assert doc["inputSchema"] == {
         "type": "object",
         "properties": {

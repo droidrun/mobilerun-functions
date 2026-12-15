@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import socket
 import sys
@@ -89,166 +90,102 @@ def mailbox_page(*items, page=1, has_next=False):
     return payload
 
 
-def package_list(items):
-    return {"data": items}
-
-
-def credential(package="com.example", name="work", value="vault-secret"):
+def credential(package="com.example", name="work"):
     return {
-        "createdBy": None, "credentialName": name, "fields": [
-            {"fieldType": "password", "value": value},
-        ],
-        "ownerId": "org-1", "packageName": package, "secretPath": "vault/reference",
+        "packageName": package, "credentialName": name, "fieldTypes": ["password"],
+        "label": None, "status": "active",
     }
 
 
 def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, package_list([credential("com.example")])),
-        (200, package_list([credential("com.second", "other", "second-secret")])),
+        (200, {"data": [credential(), credential("com.other", "excluded")]}),
+        (200, {"data": [credential("com.second", "other")]}),
     ])
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")\n'
         'second: Credentials = binding(package="com.second")',
-        'print(await ctx.vault.list())\n    print(await ctx.second.list())',
+        'print(await ctx.vault.list())\n    print((await ctx.second.get("other")).name)',
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
-    assert result.out.splitlines() == [
-        "[{'package': 'com.example', 'name': 'work', 'fields': ['password']}]",
-        "[{'package': 'com.second', 'name': 'other', 'fields': ['password']}]",
-    ]
+    assert result.out.splitlines() == ["[{'name': 'work', 'fields': ['password']}]", "other"]
     assert [request.url.path for request in requests] == [
-        "/v1/credentials/packages/com.example", "/v1/credentials/packages/com.second",
+        "/v1/credentials/packages/com.example/keys", "/v1/credentials/packages/com.second/keys",
     ]
     assert requests[0].headers["authorization"] == "Bearer test-key"
-    secrets = "vault-secret second-secret"
-    assert not any(word in result.out + result.err + json.dumps(result.envelope)
-                   for word in secrets.split())
     assert not responses
 
 
-def test_cloud_credentials_never_use_the_org_wide_list(sdk, run_script):
+@pytest.mark.parametrize("status", [200, 403])
+def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, status):
     responses, requests = sdk
-    responses.append((200, package_list([credential()])))
-    result = run_script(source(
-        'vault: Credentials = binding(package="com.example")', 'print("MAIN")',
-    ), extra_args=["--cloud"])
-    assert result.code == 0, result.err
-    assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/v1/credentials/packages/com.example"),
-    ]
-
-
-def test_cloud_credentials_drop_entries_of_an_undeclared_package(sdk, run_script):
-    responses, _ = sdk
-    responses.append((200, package_list([
-        credential("com.undeclared", "leak", "undeclared-secret"), credential(),
-    ])))
-    result = run_script(source(
-        'vault: Credentials = binding(package="com.example")',
-        'print(await ctx.vault.list())',
-    ), extra_args=["--cloud"])
-    assert result.code == 0, result.err
-    assert result.out == "[{'package': 'com.example', 'name': 'work', 'fields': ['password']}]\n"
-    assert "undeclared-secret" not in result.out + result.err + json.dumps(result.envelope)
-
-
-def test_read_cloud_keeps_only_the_declared_package_in_memory():
-    from mobilerun_functions._adapters.credentials import read_cloud
-
-    async def handle(request):
-        return httpx.Response(200, json=package_list([
-            credential("com.undeclared", "leak", "undeclared-secret"), credential(),
-        ]))
-
-    client = SDKClient(
-        api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
-    )
-    items = asyncio.run(read_cloud(client, "com.example"))
-    assert [(item.package, item.name) for item in items] == [("com.example", "work")]
-
-
-def test_cloud_credential_typing_never_returns_a_secret(sdk, core, run_script):
-    responses, requests = sdk
-    responses.append((200, package_list([credential()])))
+    caplog.set_level(logging.DEBUG)
+    responses.extend([
+        (200, {"data": [credential()]}),
+        (200, {"data": {"value": "first-canary"}}),
+        (status, {"data": {"value": "second-canary"}}),
+    ])
     focus_device(core)
     result = run_script(source(
-        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")',
-        'print(await ctx.vault.type_field(ctx.device, "password"))',
-    ), extra_args=["--cloud", "--device-id", "dev-1"])
-    assert result.code == 0, result.err
-    (secret,), _ = core.device.type_secret.await_args
-    assert isinstance(secret, Secret) and secret.reveal() == "vault-secret"
+        'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
+        'for _ in range(2):\n        await ctx.vault.type_field(ctx.device, "password")',
+    ), bindings={"vault": "work"}, extra_args=["--cloud", "--device-id", "dev-1"])
+    assert result.code == (0 if status == 200 else 1)
+    assert [r.url.path for r in requests] == [
+        "/v1/credentials/packages/com.example/keys",
+        "/v1/credentials/packages/com.example/credentials/work/fields/password",
+        "/v1/credentials/packages/com.example/credentials/work/fields/password",
+    ]
+    typed = [call.args[0] for call in core.device.type_secret.await_args_list]
+    assert all(isinstance(item, Secret) for item in typed)
+    assert len(typed) == (2 if status == 200 else 1)
+    assert typed[0].reveal() == "first-canary"
+    if status == 200:
+        assert typed[1].reveal() == "second-canary"
+    else:
+        assert "could not be read" in result.err
+    assert "canary" not in caplog.text + result.out + result.err + json.dumps(result.envelope)
     core.device.type.assert_not_awaited()
-    assert result.out == "None\n"
-    assert "vault-secret" not in result.out + result.err + json.dumps(result.envelope)
-    assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/v1/credentials/packages/com.example"),
-    ]
 
 
-def test_bound_type_field_refuses_an_unknown_field_without_typing(sdk, core, run_script):
-    responses, _ = sdk
-    responses.append((200, package_list([credential()])))
+@pytest.mark.parametrize("account,field,message", [
+    ("work", "username", "credential field not found"),
+    ("absent", "password", "credential not found"),
+])
+def test_missing_account_or_field_never_fetches_values(
+    sdk, core, run_script, account, field, message
+):
+    responses, requests = sdk
+    responses.append((200, {"data": [credential()]}))
     focus_device(core)
     result = run_script(source(
-        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")',
-        'await ctx.vault.type_field(ctx.device, "username")',
-    ), extra_args=["--cloud", "--device-id", "dev-1"])
+        'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
+        f'await ctx.vault.type_field(ctx.device, "{field}")',
+    ), bindings={"vault": account}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 1
-    assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.credentials credential field not found"
-    )
+    assert message in result.err
+    assert len(requests) == 1
     core.device.type_secret.assert_not_awaited()
-    assert "vault-secret" not in result.err + json.dumps(result.envelope)
-
-
-def test_bound_type_field_refuses_an_unknown_name_without_typing(sdk, core, run_script):
-    responses, _ = sdk
-    responses.append((200, package_list([credential()])))
-    focus_device(core)
-    result = run_script(source(
-        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")',
-        'await ctx.vault.type_field(ctx.device, "password", name="absent")',
-    ), extra_args=["--cloud", "--device-id", "dev-1"])
-    assert result.code == 1
-    assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.credentials credential field not found"
-    )
-    core.device.type_secret.assert_not_awaited()
-
-
-def test_bound_type_field_has_no_package_argument(sdk, core, run_script):
-    responses, _ = sdk
-    responses.append((200, package_list([credential()])))
-    focus_device(core)
-    result = run_script(source(
-        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")',
-        'await ctx.vault.type_field(ctx.device, "com.example", "password")',
-    ), extra_args=["--cloud", "--device-id", "dev-1"])
-    assert result.code == 1
-    assert "TypeError" in result.envelope["error"]["message"]
 
 
 def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, mailbox_page(mailbox_item())),
+        (200, {"data": mailbox_item()}),
         (200, {"data": {
             "code": "001234", "confidence": "high", "messageId": "message-1",
             "receivedAt": "2026-11-24T12:00:00Z",
         }}),
     ])
     result = run_script(source(
-        'email: Mailbox = binding(label="work")',
+        'email: Mailbox',
         'print(ctx.email.address, await ctx.email.wait_for_code(sender="sender@example.test"))',
-    ))
+    ), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
     assert result.out == "example@example.test 001234\n"
     assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/v1/mailboxes"), ("GET", f"/v1/mailboxes/{MAILBOX_ID}/otp"),
+        ("GET", f"/v1/mailboxes/{MAILBOX_ID}"), ("GET", f"/v1/mailboxes/{MAILBOX_ID}/otp"),
     ]
     assert requests[1].url.params["sender"] == "sender@example.test"
     baseline = datetime.fromisoformat(requests[1].url.params["after"])
@@ -260,7 +197,7 @@ def test_local_mailbox_without_key_fails_before_main(sdk, monkeypatch, run_scrip
     _, requests = sdk
     monkeypatch.delenv("MOBILERUN_API_KEY")
     monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
-    result = run_script(source('email: Mailbox', 'print("MAIN")'))
+    result = run_script(source('email: Mailbox', 'print("MAIN")'), bindings={"email": MAILBOX_ID})
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.email set MOBILERUN_API_KEY"
@@ -289,15 +226,15 @@ def test_proxy_comes_from_the_device_alone(sdk, core, run_script):
 
 def test_sync_main_mailbox_io_stays_on_the_runner_loop(sdk, run_script):
     responses, requests = sdk
-    responses.extend([(200, mailbox_page(mailbox_item())), (200, OTP_OK)])
+    responses.extend([(200, {"data": mailbox_item()}), (200, OTP_OK)])
     result = run_script(source(
         'email: Mailbox', 'print(asyncio.run(ctx.email.wait_for_code()))',
         before="\nimport asyncio\n",
-    ).replace("async def main", "def main"))
+    ).replace("async def main", "def main"), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
     assert result.out == "0042\n"
     assert [request.url.path for request in requests] == [
-        "/v1/mailboxes", f"/v1/mailboxes/{MAILBOX_ID}/otp",
+        f"/v1/mailboxes/{MAILBOX_ID}", f"/v1/mailboxes/{MAILBOX_ID}/otp",
     ]
     assert len({request.extensions["loop"] for request in requests}) == 1
 
@@ -319,10 +256,11 @@ def test_proxy_only_reads_in_every_mode(sdk, core, run_script, mode):
 def test_cloud_flag_defaults_to_public_base_url(sdk, monkeypatch, run_script):
     responses, requests = sdk
     monkeypatch.delenv("MOBILERUN_BASE_URL")
-    responses.append((200, mailbox_page(mailbox_item())))
-    result = run_script(source('email: Mailbox'), extra_args=["--cloud"])
+    responses.append((200, {"data": mailbox_item()}))
+    result = run_script(source('email: Mailbox'),
+                        bindings={"email": MAILBOX_ID}, extra_args=["--cloud"])
     assert result.code == 0, result.err
-    assert str(requests[0].url) == "https://api.mobilerun.ai/v1/mailboxes?page=1"
+    assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
     assert requests[0].headers["authorization"] == "Bearer test-key"
 
 
@@ -417,7 +355,7 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
 
     responses, requests = sdk
     responses.extend([
-        (200, mailbox_page(mailbox_item())),
+        (200, {"data": mailbox_item()}),
         (204, None),
         (200, {"data": {
             "code": "0007", "confidence": "high", "messageId": "message-1",
@@ -430,11 +368,11 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
         'email: Mailbox',
         'print(await ctx.email.wait_for_code(after=datetime(2026, 11, 24, tzinfo=UTC)))',
         before="\nfrom datetime import UTC, datetime\n",
-    ))
+    ), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
     assert result.out == "0007\n"
     assert [request.url.path for request in requests] == [
-        "/v1/mailboxes",
+        f"/v1/mailboxes/{MAILBOX_ID}",
         f"/v1/mailboxes/{MAILBOX_ID}/otp",
         f"/v1/mailboxes/{MAILBOX_ID}/otp",
     ]
@@ -575,7 +513,7 @@ def test_task_polls_through_running_until_terminal(sdk, core, monkeypatch, run_s
 def test_binding_api_status_error_names_field_without_body(sdk, run_script, status):
     responses, requests = sdk
     responses.append((status, {"detail": "vault-secret"}))
-    result = run_script(source('inbox: Mailbox', 'print("MAIN")'))
+    result = run_script(source('inbox: Mailbox', 'print("MAIN")'), bindings={"inbox": MAILBOX_ID})
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         f"NotAvailableError: ctx.inbox API returned {status}"
@@ -588,7 +526,7 @@ def test_binding_api_status_error_names_field_without_body(sdk, run_script, stat
 def test_missing_sdk_names_binding_and_install_extra(sdk, monkeypatch, run_script):
     _, requests = sdk
     monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
-    result = run_script(source('inbox: Mailbox'))
+    result = run_script(source('inbox: Mailbox'), bindings={"inbox": MAILBOX_ID})
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.inbox install mobilerun-functions[device]"
@@ -616,10 +554,10 @@ def test_local_proxy_fails_before_building_any_client(sdk, monkeypatch, run_scri
 def test_local_mailbox_defaults_to_public_api(sdk, monkeypatch, run_script):
     responses, requests = sdk
     monkeypatch.delenv("MOBILERUN_BASE_URL")
-    responses.append((200, mailbox_page(mailbox_item())))
-    result = run_script(source('email: Mailbox'))
+    responses.append((200, {"data": mailbox_item()}))
+    result = run_script(source('email: Mailbox'), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
-    assert str(requests[0].url) == "https://api.mobilerun.ai/v1/mailboxes?page=1"
+    assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
 
 
 def test_task_deadline_starts_after_creation_returns():
@@ -653,11 +591,11 @@ def test_task_deadline_starts_after_creation_returns():
 def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_script):
     responses, _ = sdk
     payload = credential()
-    payload["fields"] = None
+    payload["fieldTypes"] = None
     payload["sensitive"] = "vault-secret"
-    responses.append((200, package_list([payload])))
-    result = run_script(source('vault: Credentials = binding(package="com.example")'),
-                        extra_args=["--cloud"])
+    responses.append((200, {"data": [payload]}))
+    result = run_script(source('vault: Credential = binding(package="com.example")'),
+                        bindings={"vault": "work"}, extra_args=["--cloud"])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault binding could not be resolved"
@@ -1106,14 +1044,14 @@ def test_old_name_is_gone(sdk, run_script):
 def test_resources_come_from_the_declaration_not_from_input(sdk, core, run_script):
     responses, requests = sdk
     decoy = "11111111-2222-4333-8444-555555555555"
-    responses.append((200, mailbox_page(mailbox_item())))
+    responses.append((200, {"data": mailbox_item()}))
     result = run_script(
         source("device: AsyncDevice\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
         {"mailbox_id": decoy, "proxy_id": decoy},
-        extra_args=["--cloud", "--device-id", "dev-1"],
+        bindings={"email": MAILBOX_ID}, extra_args=["--cloud", "--device-id", "dev-1"],
     )
     assert result.code == 0, result.err
-    assert [request.url.path for request in requests] == ["/v1/mailboxes"]
+    assert [request.url.path for request in requests] == [f"/v1/mailboxes/{MAILBOX_ID}"]
     assert decoy not in "".join(str(request.url) + request.content.decode() for request in requests)
 
 
@@ -1131,85 +1069,27 @@ def test_proxy_without_a_device_id_refuses_before_any_remote_call(sdk, monkeypat
     assert built == [] and requests == []
 
 
-# mailbox by declaration: label match, the only mailbox, none, several
-
-OTHER = mailbox_item(OTHER_MAILBOX_ID, label="personal", address="me@example.test")
-
-
-def otp_path(mailbox_id):
-    return f"/v1/mailboxes/{mailbox_id}/otp"
-
-
-def use_mailbox(run_script, declaration, extra_args=()):
-    return run_script(
-        source(f"email: Mailbox{declaration}", "await ctx.email.wait_for_code()"),
-        extra_args=list(extra_args),
-    )
-
-
-def test_label_picks_the_mailbox_with_that_exact_label(sdk, run_script):
+def test_mailbox_collection_pages_and_selected_order(sdk, run_script):
     responses, requests = sdk
+    first = mailbox_item()
+    other = mailbox_item(OTHER_MAILBOX_ID, None, "other@example.test")
     responses.extend([
-        (200, mailbox_page(OTHER, mailbox_item(label="work-2"), mailbox_item(label="work"))),
-        (200, OTP_OK),
+        (200, {"data": other}), (200, {"data": first}),
+        (200, mailbox_page(first, has_next=True)),
+        (200, mailbox_page(other, page=2)), (200, {"data": other}),
     ])
-    result = use_mailbox(run_script, ' = binding(label="work")')
+    result = run_script(source(
+        "pool: list[Mailbox]\ninboxes: Mailboxes",
+        "print([m.address for m in ctx.pool])\n    print(await ctx.inboxes.list())"
+        f'\n    print((await ctx.inboxes.get("{OTHER_MAILBOX_ID}")).address)',
+    ), bindings={"pool": [OTHER_MAILBOX_ID, MAILBOX_ID]})
     assert result.code == 0, result.err
-    assert [request.url.path for request in requests] == ["/v1/mailboxes", otp_path(MAILBOX_ID)]
-
-
-def test_label_is_found_on_a_later_page(sdk, run_script):
-    responses, requests = sdk
-    responses.extend([
-        (200, mailbox_page(OTHER, has_next=True)),
-        (200, mailbox_page(mailbox_item(), page=2)),
-        (200, OTP_OK),
-    ])
-    result = use_mailbox(run_script, ' = binding(label="work")')
-    assert result.code == 0, result.err
-    assert [str(request.url.params) for request in requests[:2]] == ["page=1", "page=2"]
-    assert requests[2].url.path == otp_path(MAILBOX_ID)
-
-
-def test_the_only_mailbox_is_used_without_a_label(sdk, run_script):
-    responses, requests = sdk
-    responses.extend([(200, mailbox_page(mailbox_item(label=None))), (200, OTP_OK)])
-    result = use_mailbox(run_script, "")
-    assert result.code == 0, result.err
-    assert requests[1].url.path == otp_path(MAILBOX_ID)
-
-
-@pytest.mark.parametrize("declaration,pages,message", [
-    (' = binding(label="work")', [mailbox_page(OTHER)], 'no mailbox labelled "work"'),
-    (' = binding(label="work")', [mailbox_page()], 'no mailbox labelled "work"'),
-    (' = binding(label="Work")', [mailbox_page(mailbox_item())], 'no mailbox labelled "Work"'),
-    ("", [mailbox_page()], "no mailbox in this account"),
-    (
-        "", [mailbox_page(mailbox_item(), OTHER)],
-        'several mailboxes; declare binding(label="...") to choose one',
-    ),
-    (
-        ' = binding(label="work")',
-        [mailbox_page(mailbox_item(), mailbox_item(OTHER_MAILBOX_ID))],
-        'several mailboxes are labelled "work"',
-    ),
-    (
-        ' = binding(label="work")',
-        [mailbox_page(mailbox_item(), has_next=True),
-         mailbox_page(mailbox_item(OTHER_MAILBOX_ID), page=2)],
-        'several mailboxes are labelled "work"',
-    ),
-])
-def test_no_or_ambiguous_mailbox_fails_before_main_and_never_picks_one(
-    sdk, run_script, declaration, pages, message
-):
-    responses, requests = sdk
-    responses.extend((200, page) for page in pages)
-    result = run_script(source(f"email: Mailbox{declaration}", 'print("MAIN")'))
-    assert result.code == 1
-    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.email {message}"
-    assert result.out == ""
-    assert all(request.url.path == "/v1/mailboxes" for request in requests)
+    assert result.out.splitlines() == [
+        "['other@example.test', 'example@example.test']",
+        str([{k: row[k] for k in ("id", "address", "label")} for row in (first, other)]),
+        "other@example.test",
+    ]
+    assert [r.url.params.get("page") for r in requests] == [None, None, "1", "2", None]
 
 
 # run files and artifacts (platform)
@@ -1678,10 +1558,13 @@ def test_local_and_cloud_resolve_the_mailbox_the_same_way(
     responses, requests = sdk
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    responses.extend([(200, mailbox_page(OTHER, mailbox_item())), (200, OTP_OK)])
-    result = use_mailbox(run_script, ' = binding(label="work")', flags)
+    responses.extend([(200, {"data": mailbox_item()}), (200, OTP_OK)])
+    result = run_script(
+        source("email: Mailbox", "await ctx.email.wait_for_code()"),
+        bindings={"email": MAILBOX_ID}, extra_args=flags,
+    )
     assert result.code == 0, result.err
     assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/v1/mailboxes"), ("GET", otp_path(MAILBOX_ID)),
+        ("GET", f"/v1/mailboxes/{MAILBOX_ID}"), ("GET", f"/v1/mailboxes/{MAILBOX_ID}/otp"),
     ]
     assert {request.headers["authorization"] for request in requests} == {"Bearer test-key"}

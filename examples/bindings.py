@@ -1,4 +1,4 @@
-"""Resources are found from their declaration: the mailbox by label, the proxy from the device."""
+"""Choose the login and signup mailbox in the bindings file for each run."""
 
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from mobilerun_functions import (
     AI,
     Context,
-    Credentials,
+    Credential,
     Mailbox,
     Proxy,
     Tasks,
@@ -29,8 +29,8 @@ class Confirmation(BaseModel):
 
 class Ctx(Context):
     device: AsyncDevice
-    credentials: Credentials = binding(package="com.example.app")
-    mailbox: Mailbox = binding(label="signup")
+    credentials: Credential = binding(package="com.example.app")
+    mailbox: Mailbox
     proxy: Proxy
     tasks: Tasks
     ai: AI

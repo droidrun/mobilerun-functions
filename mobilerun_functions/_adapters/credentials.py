@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import builtins
 import logging
 import os
 import stat
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -12,6 +15,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from ..errors import NotAvailableError
+from .owner import LoopOwner
+from .tasks import _path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
@@ -21,47 +26,94 @@ SDK_LOGGERS = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx
 
 
 @dataclass(repr=False)
-class Credential:
+class FileEntry:
     package: str | None
     name: str
     fields: dict[str, str] = field(repr=False)
 
 
+REJECTED = "device rejected credential input"
+PACKAGE_PATH = "/credentials/packages/{package}"
+
+
 class CredentialsAdapter:
-    """One declared package; entries of other packages never reach it.
+    """A package-scoped source. Keep metadata only, even for a local file."""
 
-    The guards stop a trusted script from typing into the wrong app or field when the device UI
-    is hostile; they do not protect a secret from the script itself.
-    """
+    def __init__(
+        self, package: str, client: Any, owner: LoopOwner, path: str | None = None,
+    ) -> None:
+        self.package = package
+        self._client = client
+        self._owner = owner
+        self.path = path
+        self.run_device: AsyncDevice | None = None
 
-    def __init__(self, credentials: list[Credential], package: str) -> None:
-        self._package = package
-        self.run_device: AsyncDevice | None = None  # Set once the run's device is bound.
-        self._credentials = [item for item in credentials if item.package in (None, package)]
-        if not self._credentials:
-            raise NotAvailableError("credentials", "no credentials for the declared package")
+    async def _entries(self) -> list[FileEntry]:
+        assert self.path is not None
+        entries = await asyncio.to_thread(read_file, self.path)
+        return [entry for entry in entries if entry.package in (None, self.package)]
 
     async def list(self) -> list[dict[str, Any]]:
+        if self.path is not None:
+            entries = await self._entries()
+            return [{"name": item.name, "fields": list(item.fields)} for item in entries]
+        path = _path(
+            PACKAGE_PATH + "/keys", member="credentials", what="package", package=self.package,
+        )
+        response = await self._owner.run(self._client.get(path, cast_to=object))
         return [
-            {"package": self._package, "name": item.name, "fields": list(item.fields)}
-            for item in self._credentials
+            {"name": row["credentialName"], "fields": list(row["fieldTypes"])}
+            for row in response["data"] if row["packageName"] == self.package
         ]
 
-    async def type_field(self, device: AsyncDevice, field: str, *, name: str | None = None) -> None:
-        is_run_device = self.run_device is not None and device is self.run_device
+    async def get(self, name: str) -> CredentialAdapter:
+        return self.select(name, await self.list())
+
+    def select(self, name: str, entries: builtins.list[dict[str, Any]]) -> CredentialAdapter:
+        for entry in entries:
+            if entry["name"] == name:
+                return CredentialAdapter(self, name, entry["fields"])
+        raise NotAvailableError("credentials", "credential not found for the declared package")
+
+    async def _value(self, name: str, field: str) -> str:
+        if self.path is not None:
+            entry = next(item for item in await self._entries() if item.name == name)
+            return entry.fields[field]
+        path = _path(
+            PACKAGE_PATH + "/credentials/{name}/fields/{field}",
+            member="credentials", what="credential", package=self.package, name=name, field=field,
+        )
+        response = await self._owner.run(self._client.get(path, cast_to=object))
+        value: str = response["data"]["value"]
+        return value
+
+
+class CredentialAdapter:
+    def __init__(self, store: CredentialsAdapter, name: str, fields: list[str]) -> None:
+        self._store = store
+        self._name = name
+        self._fields = fields
+
+    @property
+    def package(self) -> str:
+        return self._store.package
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def fields(self) -> list[str]:
+        return self._fields.copy()
+
+    async def type_field(self, device: AsyncDevice, field: str) -> None:
+        from mobilerun_core import FocusUnknown, NoFocusedInput, Secret
+
+        is_run_device = device is not None and device is self._store.run_device
         if not is_run_device:
             raise NotAvailableError("credentials", "device is not the run's device")
-        for item in self._credentials:
-            matches = (name is None or item.name == name) and field in item.fields
-            if not matches:
-                continue
-            await self._type(device, item.fields[field])
-            return
-        raise NotAvailableError("credentials", "credential field not found")
-
-    async def _type(self, device: AsyncDevice, value: str) -> None:
-        """Authorize the bound package, then type through Core's protected input."""
-        from mobilerun_core import FocusUnknown, NoFocusedInput, Secret
+        if field not in self._fields:
+            raise NotAvailableError("credentials", "credential field not found for this account")
 
         try:
             with _sdk_logs_at_least_info():
@@ -69,22 +121,28 @@ class CredentialsAdapter:
                 phone_state = observation.phone_state
                 package = phone_state.package_name if phone_state is not None else None
                 self._require_foreground_package(package)
-                # Core checks fresh editable focus and types without humanization.
-                await device.type_secret(Secret(value))
+                try:
+                    value = await self._store._value(self.name, field)
+                except Exception:
+                    _raise_safe("credential field could not be read")
+                try:
+                    secret = Secret(value)
+                    await device.type_secret(secret)
+                except NotAvailableError:
+                    _raise_safe(REJECTED)
         except NotAvailableError:
             raise
         except (NoFocusedInput, FocusUnknown):
             _raise_safe("no text field is focused; tap the field before typing a credential")
         except Exception:
-            # Driver exceptions can include the typed text. Do not propagate them.
-            _raise_safe("device rejected credential input")
+            _raise_safe(REJECTED)
 
     def _require_foreground_package(self, foreground: str | None) -> None:
         if foreground is None:
             raise NotAvailableError(
                 "credentials", "the foreground app is unknown; credentials are not typed"
             )
-        if foreground != self._package:
+        if foreground != self.package:
             raise NotAvailableError(
                 "credentials", "the bound package is not in the foreground; open it first"
             )
@@ -99,19 +157,34 @@ def _raise_safe(message: str) -> NoReturn:
         failure.__context__ = None
 
 
+# Logger levels are process-wide. Only the last overlapping call restores them.
+_log_lock = threading.Lock()
+_active_guards = 0
+_saved_levels: dict[logging.Logger, int] = {}
+
+
 @contextmanager
 def _sdk_logs_at_least_info() -> Iterator[None]:
-    saved = [(logging.getLogger(name), logging.getLogger(name).level) for name in SDK_LOGGERS]
+    global _active_guards
+    with _log_lock:
+        if not _active_guards:
+            for name in SDK_LOGGERS:
+                logger = logging.getLogger(name)
+                _saved_levels[logger] = logger.level
+                logger.setLevel(max(logging.INFO, logger.getEffectiveLevel()))
+        _active_guards += 1
     try:
-        for logger, _ in saved:
-            logger.setLevel(max(logger.getEffectiveLevel(), logging.INFO))
         yield
     finally:
-        for logger, level in saved:
-            logger.setLevel(level)
+        with _log_lock:
+            _active_guards -= 1
+            if not _active_guards:
+                for logger, original in _saved_levels.items():
+                    logger.setLevel(original)
+                _saved_levels.clear()
 
 
-def read_file(path: str) -> list[Credential]:
+def read_file(path: str) -> list[FileEntry]:
     import yaml
 
     try:
@@ -127,13 +200,13 @@ def read_file(path: str) -> list[Credential]:
         raise NotAvailableError("credentials", "cannot read credentials file") from None
 
 
-def _normalize(data: Any) -> list[Credential]:
+def _normalize(data: Any) -> list[FileEntry]:
     if not isinstance(data, dict):
         raise NotAvailableError("credentials", "credentials file must contain a mapping")
-    result: list[Credential] = []
+    result: list[FileEntry] = []
     for package, names in data.items():
         if isinstance(names, str):
-            result.append(Credential(None, package, {"password": names}))
+            result.append(FileEntry(None, package, {"password": names}))
             continue
         if not isinstance(names, dict):
             raise NotAvailableError("credentials", "invalid credentials file format")
@@ -141,18 +214,5 @@ def _normalize(data: Any) -> list[Credential]:
             valid = isinstance(fields, dict) and all(isinstance(v, str) for v in fields.values())
             if not valid:
                 raise NotAvailableError("credentials", "invalid credentials file format")
-            result.append(Credential(package, name, fields))
+            result.append(FileEntry(package, name, fields))
     return result
-
-
-async def read_cloud(client: Any, package: str) -> list[Credential]:
-    """Read one declared package; an org-wide list would put other packages' values in the run."""
-    response = await client.credentials.packages.list(package)
-    return [
-        Credential(
-            item.package_name, item.credential_name,
-            {f.field_type: f.value for f in item.fields},
-        )
-        for item in response.data
-        if item.package_name == package
-    ]

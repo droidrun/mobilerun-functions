@@ -9,13 +9,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
-from .bindings import AI, Binding, Credentials, Mailbox, Proxy, Tasks
+from .bindings import AI, Binding, Credential, Credentials, Mailbox, Mailboxes, Proxy, Tasks
 from .context import Context, RunInfo
 from .errors import EntryPointError
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
-INTERFACES = (Credentials, Mailbox, Proxy, Tasks, AI)
+SINGULAR = (Credential, Mailbox)
+SLOTS = (*SINGULAR, Credentials, Mailboxes)
+INTERFACES = (*SLOTS, Proxy, Tasks, AI)
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
     "declare the interface type with binding(...)"
@@ -49,6 +51,15 @@ class Declaration:
     name: str
     interface: type
     options: Binding
+    many: bool
+
+    @property
+    def slot(self) -> bool:
+        return self.interface in SLOTS
+
+    @property
+    def account_key(self) -> str:
+        return "accounts" if self.many else "account"
 
 
 def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
@@ -60,11 +71,17 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         raise EntryPointError("ctx: cannot resolve binding annotations") from None
     result = []
     seen: set[type] = set()
-    packages: set[str] = set()
     for name, interface in hints.items():
         reserved = name.startswith("_") or name in _RESERVED_CONTEXT_MEMBERS
         if reserved:
             raise EntryPointError(f"{name}: reserved Context member; choose another name")
+        many = typing.get_origin(interface) is list
+        if many:
+            args = typing.get_args(interface)
+            valid_list = len(args) == 1 and args[0] in SINGULAR
+            if not valid_list:
+                raise EntryPointError(f"{name}: {_IMPLEMENTATION_HINT}")
+            interface = args[0]
         default = getattr(ctx, name, Binding())
         if _is_other_core_device_type(interface):
             raise EntryPointError(f"{name}: declare the device as mobilerun_core.AsyncDevice")
@@ -72,17 +89,12 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         valid = known and isinstance(default, Binding)
         if not valid:
             raise EntryPointError(f"{name}: {_IMPLEMENTATION_HINT}")
-        duplicate_resource = interface in seen and interface is not Credentials
+        duplicate_resource = interface in seen and interface not in SLOTS
         if duplicate_resource:
             raise EntryPointError(f"{name}: at most one {interface.__name__} binding is allowed")
         _validate_options(name, interface, default)
-        if interface is Credentials:
-            assert default.package is not None
-            if default.package in packages:
-                raise EntryPointError(f"{name}: credential packages must be distinct")
-            packages.add(default.package)
         seen.add(interface)
-        result.append(Declaration(name, interface, default))
+        result.append(Declaration(name, interface, default, many))
     has_device = declares_device(seen)
     if Tasks in seen and not has_device:
         raise EntryPointError("tasks: requires an AsyncDevice binding")
@@ -92,37 +104,33 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
 
 
 def _validate_options(name: str, interface: type, options: Binding) -> None:
-    if interface is Credentials:
-        if not (isinstance(options.package, str) and options.package):
-            raise EntryPointError(f'{name}: Credentials requires binding(package="...")')
-        if options.label is not None:
-            raise EntryPointError(f'{name}: Credentials accepts only binding(package="...")')
+    if interface in (Credential, Credentials):
+        valid_package = isinstance(options.package, str) and options.package.strip()
+        if not valid_package:
+            raise EntryPointError(f'{name}: {interface.__name__} requires binding(package="...")')
         return
-    if interface is Mailbox:
-        if options.package is not None:
-            raise EntryPointError(
-                f'{name}: Mailbox accepts only binding() or binding(label="...")'
-            )
-        if options.label is not None and not (isinstance(options.label, str) and options.label):
-            raise EntryPointError(f"{name}: Mailbox label must be a non-empty string")
-        return
-    if options.package is not None or options.label is not None:
+    if options != Binding():
         raise EntryPointError(f"{name}: {interface.__name__} accepts only binding()")
 
 
 def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     interfaces = {item.interface for item in items}
-    result: dict[str, Any] = {
+    slots = []
+    packages = set()
+    for item in items:
+        if not item.slot:
+            continue
+        slot = {"name": item.name, "kind": item.interface.__name__.lower(), "many": item.many}
+        if item.options.package is not None:
+            slot["package"] = item.options.package
+            packages.add(item.options.package)
+        slots.append(slot)
+    return {
         "device": declares_device(interfaces),
-        "credentials": sorted({
-            item.options.package for item in items if item.interface is Credentials
-        }),
-        "mailbox": Mailbox in interfaces,
+        "credentials": sorted(packages),
+        "mailbox": bool(interfaces.intersection((Mailbox, Mailboxes))),
+        "slots": slots,
         "proxy": Proxy in interfaces,
         "tasks": Tasks in interfaces,
         "ai": AI in interfaces,
     }
-    for item in items:
-        if item.interface is Mailbox and item.options.label is not None:
-            result["mailboxLabel"] = item.options.label
-    return result

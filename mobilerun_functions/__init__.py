@@ -1,6 +1,6 @@
 """Script interface for Mobilerun routine scripts."""
 
-from .bindings import AI, Credentials, Mailbox, Proxy, Tasks, binding
+from .bindings import AI, Credential, Credentials, Mailbox, Mailboxes, Proxy, Tasks, binding
 from .context import RESULT_MAX_BYTES, STATE_MAX_BYTES, Context, Log, RunInfo, State
 from .dataset import DATASET_MAX_BYTES, Dataset, key_field
 from .entry import script
@@ -52,9 +52,11 @@ __all__ = [
     "RESULT_MAX_BYTES",
     "STATE_MAX_BYTES",
     "Context",
+    "Credential",
     "Credentials",
     "AI",
     "Mailbox",
+    "Mailboxes",
     "Proxy",
     "Tasks",
     "ExecutionResult",

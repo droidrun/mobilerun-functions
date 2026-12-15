@@ -17,17 +17,34 @@ if TYPE_CHECKING:
 T = TypeVar("T", bound=BaseModel)
 
 
+class Credential(Protocol):
+    """One selected account. Only field names are visible."""
+
+    @property
+    def package(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def fields(self) -> list[str]: ...
+    async def type_field(self, device: AsyncDevice, field: str) -> None: ...
+
+
 class Credentials(Protocol):
     """Credentials of the package declared with `binding(package=...)`."""
 
     async def list(self) -> list[dict[str, Any]]: ...
-    async def type_field(
-        self, device: AsyncDevice, field: str, *, name: str | None = None
-    ) -> None: ...
+    async def get(self, name: str) -> Credential: ...
+
+
+class Mailboxes(Protocol):
+    """All mailboxes available to the run."""
+
+    async def list(self) -> list[dict[str, Any]]: ...
+    async def get(self, id: str) -> Mailbox: ...
 
 
 class Mailbox(Protocol):
-    """The owner's mailbox: the one labelled `binding(label=...)`, or their only mailbox."""
+    """One mailbox selected by id."""
 
     @property
     def address(self) -> str | None: ...
@@ -75,13 +92,8 @@ class Tasks(Protocol):
 @dataclass(frozen=True)
 class Binding:
     package: str | None = None
-    label: str | None = None
 
 
-def binding(*, package: str | None = None, label: str | None = None) -> Any:
-    """A declaration, replaced by the runner before the entry point is called.
-
-    `package` selects the credentials of an app; `label` selects the mailbox with that exact
-    label. The two are mutually exclusive and each applies to one interface only.
-    """
-    return Binding(package=package, label=label)
+def binding(*, package: str | None = None) -> Any:
+    """Declare the app package for a credential slot."""
+    return Binding(package=package)

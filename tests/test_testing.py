@@ -21,6 +21,7 @@ from mobilerun_functions.errors import NotAvailableError
 from mobilerun_functions.runner import RunnerFault
 from mobilerun_functions.testing import (
     FakeAI,
+    FakeCredential,
     FakeCredentials,
     FakeMailbox,
     FakeProxy,
@@ -60,7 +61,7 @@ class ChatFakeAI(FakeAI):
 
 def test_the_example_script_runs_entirely_on_fakes():
     device, mailbox = AsyncMock(spec=AsyncDevice), FakeMailbox(codes=["424242"])
-    credentials = FakeCredentials({"com.example.app": {"login": {"password": "s3cret"}}})
+    credentials = FakeCredential("com.example.app", "login", ["password"])
     tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
         EXAMPLE, {"package": "com.example.app"},
@@ -87,7 +88,7 @@ def load_example() -> Any:
 def test_the_example_main_awaits_every_fake_when_called_directly():
     example = load_example()
     device = AsyncMock(spec=AsyncDevice)
-    credentials = FakeCredentials({"com.example.app": {"login": {"password": "s3cret"}}})
+    credentials = FakeCredential("com.example.app", "login", ["password"])
     tasks = FakeTasks(output={"confirmed": True})
     mailbox = FakeMailbox(codes=["424242"])
     ctx = example.Ctx(
@@ -167,22 +168,21 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
 
 
 def test_fake_credentials_list_fields_without_values_and_record_typing():
-    credentials = FakeCredentials({"com.a": {"main": {"user": "ada", "password": "s3cret"}}})
-    listed = asyncio.run(credentials.list())
-    assert listed == [{"package": "com.a", "name": "main", "fields": ["user", "password"]}]
-    assert "s3cret" not in repr(listed) and "ada" not in repr(listed)
-    device = AsyncMock(spec=AsyncDevice)
-    assert asyncio.run(credentials.type_field(device, "password", name="main")) is None
-    assert credentials.typed == [("com.a", "main", "password")]
-    assert "s3cret" not in repr(credentials.typed)
+    login = FakeCredential("com.a", "main", ["user", "password"])
+    credentials = FakeCredentials([login])
+    assert asyncio.run(credentials.list()) == [{"name": "main", "fields": ["user", "password"]}]
+    selected = asyncio.run(credentials.get("main"))
+    assert asyncio.run(selected.type_field(AsyncMock(spec=AsyncDevice), "password")) is None
+    assert login.typed == [("com.a", "main", "password")]
 
 
 def test_fake_credentials_refuse_an_unknown_field_or_name():
-    credentials = FakeCredentials({"com.a": {"main": {"user": "ada"}}})
-    for field, name in (("password", None), ("user", "other")):
-        with pytest.raises(NotAvailableError, match="field not found"):
-            asyncio.run(credentials.type_field(AsyncMock(spec=AsyncDevice), field, name=name))
-    assert credentials.typed == []
+    login = FakeCredential("com.a", "main", ["user"])
+    with pytest.raises(NotAvailableError, match="credential field not found"):
+        asyncio.run(login.type_field(AsyncMock(spec=AsyncDevice), "password"))
+    with pytest.raises(NotAvailableError, match="credential not found"):
+        asyncio.run(FakeCredentials([login]).get("other"))
+    assert login.typed == []
 
 
 class Confirmation(BaseModel):
@@ -269,10 +269,10 @@ class Block(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError(name)
 sys.meta_path.insert(0, Block())
 from mobilerun_functions.testing import (
-    FakeAI, FakeCredentials, FakeMailbox, FakeProxy, FakeTasks, run_script)
+    FakeAI, FakeCredential, FakeCredentials, FakeMailbox, FakeProxy, FakeTasks, run_script)
 envelope = run_script(
     {str(BARE_SCRIPT)!r}, {{}}, mailbox=FakeMailbox(codes=["1"]),
-    credentials=FakeCredentials({{"com.a": {{"m": {{"f": "v"}}}}}}), ai=FakeAI())
+    credentials=FakeCredentials([FakeCredential("com.a", "m", ["f"])]), ai=FakeAI())
 assert envelope["ok"] is True, envelope
 assert not [m for m in sys.modules if m.split(".")[0] in ("mobilerun_sdk", "mobilerun_core")]
 """
@@ -316,3 +316,18 @@ def test_a_script_reads_typed_observations_from_a_spec_mock_device(tmp_path):
     device.observe.assert_awaited_once_with(screenshot=False)
     (tapped,), _ = device.tap_element.await_args
     assert tapped.text == "Continue"
+
+
+def test_run_script_injects_lists_by_slot_name(write_script):
+    from test_bindings import source
+
+    script = write_script(source(
+        'accounts: list[Credential] = binding(package="app")\npool: list[Mailbox]',
+        'assert ctx.accounts[0].name == "work"\n'
+        '    assert await ctx.pool[0].wait_for_code() == "01"',
+    ))
+    result = run_script(
+        script, accounts=[FakeCredential("app", "work", ["password"])],
+        pool=[FakeMailbox(codes=["01"])],
+    )
+    assert result["ok"] is True

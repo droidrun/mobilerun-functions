@@ -49,6 +49,7 @@ def run_script(tmp_path: Path, write_script, capsys) -> Callable[..., RunResult]
         raw_input: str | None = None,
         state: Any = ...,
         extra_args: list[str] | None = None,
+        bindings: dict[str, Any] | None = None,
     ) -> RunResult:
         script_path = write_script(source)
         input_file = tmp_path / "in.json"
@@ -67,6 +68,10 @@ def run_script(tmp_path: Path, write_script, capsys) -> Callable[..., RunResult]
             state_file = tmp_path / "state.json"
             state_file.write_text(json.dumps(state))
             argv += ["--state-file", str(state_file)]
+        if bindings is not None:
+            bindings_path = tmp_path / "bindings.json"
+            bindings_path.write_text(json.dumps(bindings))
+            argv += ["--bindings-file", str(bindings_path)]
         argv += extra_args or []
         code = cli.main(argv)
         captured = capsys.readouterr()
