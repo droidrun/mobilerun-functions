@@ -99,16 +99,16 @@ Every member a script declares in its `Ctx` is a port that the runner fills with
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
 `mobilerun_functions.testing` has a fake for the non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
-`FakeProxy`, `FakeCredentials` (entries per package
-and name; `list()` shows field names without values and `type_field` records
-`(package, name, field)` in `typed`, never the value), `FakeTasks` (returns a configured result,
+`FakeProxy`, `FakeCredential(package, name, fields)` (records
+`(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
+`FakeTasks` (returns a configured result,
 validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
 methods works too.
 
 The device is `mobilerun_core.AsyncDevice`, so there is no Functions fake for it. Use the
 standard library's `AsyncMock(spec=AsyncDevice)`, set `device_id` (a spec'd mock does not
-supply one, and `Tasks` and `Credentials` read it), and give each method the result your script
+supply one, and `Tasks` reads it), and give each method the result your script
 needs, with the real `Observation`, `Element` and `InstalledApp` values of mobilerun-core.
 Importing `AsyncDevice` needs `mobilerun-functions[device]`. Give the ports to the `Context`
 for a direct call:
@@ -160,7 +160,7 @@ from mobilerun_core import AsyncDevice
 
 from mobilerun_functions.testing import (
     FakeAI,
-    FakeCredentials,
+    FakeCredential,
     FakeMailbox,
     FakeProxy,
     FakeTasks,
@@ -169,7 +169,7 @@ from mobilerun_functions.testing import (
 
 device, credentials, tasks = (
     AsyncMock(spec=AsyncDevice),
-    FakeCredentials({"com.example.app": {"login": {"user": "ada", "password": "s3cret"}}}),
+    FakeCredential("com.example.app", "login", ["user", "password"]),
     FakeTasks(answer="signed in", output={"confirmed": True}),
 )
 envelope = run_script(
@@ -319,27 +319,28 @@ partial result, and use `ctx.state` to carry data to the next run.
 
 ## Context reference
 
-### Bindings contract (0.2.0)
+### Bindings contract (0.2.1rc1)
 
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
 cloud. The device is mobilerun-core's own `AsyncDevice`, returned unchanged: import it from
-`mobilerun_core` and see that package for every method and result type. `Credentials`,
+`mobilerun_core` and see that package for every method and result type.
+`Credential`, `Credentials`, `Mailboxes`,
 `Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python Protocols. A script that declares a
 device needs an `async def` entry point; `inspect` and `run` refuse a synchronous one.
 
 ```python
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
-from mobilerun_functions import Context, Credentials, AI, Mailbox, Proxy, Tasks, binding, script
+from mobilerun_functions import Context, Credential, AI, Mailbox, Proxy, Tasks, binding, script
 
 class Input(BaseModel):
     package: str = "com.example.app"
 
 class Ctx(Context):
     device: AsyncDevice
-    account: Credentials = binding(package="com.example.app")
-    email: Mailbox = binding(label="signup")
+    account: Credential = binding(package="com.example.app")
+    email: Mailbox
     proxy: Proxy
     tasks: Tasks
     ai: AI
@@ -378,77 +379,99 @@ device. There is no option to widen the gate.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
-options. `Mailbox` accepts `binding(label="...")` (see below). Credentials require
-`binding(package="...")`; without it `inspect` fails. Each credentials binding is bound to its
-package, and several bindings may declare distinct packages. A `Proxy` binding requires an
-`AsyncDevice` binding, as `Tasks` does. `binding(package=...)` belongs to `Credentials` and
-`binding(label=...)` to `Mailbox`; every other combination is refused by `inspect`. The Input
-model stays pure business input: a field named `mailbox_id` in your Input is an ordinary
-business field and is not read, and `binding(input=...)` is refused. At most one of each other
-interface is allowed. When `Mailbox` declares a label, the `inspect` document's `requires`
-also carries it as `mailboxLabel`.
-A concrete implementation, other field type, or concrete instance in `Ctx` fails `inspect` with
-“the implementation belongs in the local configuration”. Any other `mobilerun_core` type
-(`Device`, `AsyncCloudDevice`, `AsyncDevice | None`) fails with “declare the device as
-mobilerun_core.AsyncDevice”.
+options. Declare at most one device, proxy, task client and AI client. Both `Proxy` and
+`Tasks` need a device. Resource choices are separate from the business input.
 
-`inspect` always emits `requires`, including for legacy scripts and scripts without `ctx`:
+#### Selecting accounts and mailboxes
 
-```json
-{"device": true, "credentials": ["com.example.app"], "mailbox": true, "proxy": true, "tasks": true, "ai": true}
+Use a field name for each role. Every credential field requires a package. Several roles can
+share one package. Mailbox fields take no package or label.
+
+```python
+from mobilerun_functions import Context, Credential, Credentials, Mailbox, Mailboxes, binding
+
+class Ctx(Context):
+    signup: Mailbox
+    inbox_pool: list[Mailbox]
+    inboxes: Mailboxes
+    sender: Credential = binding(package="com.example.app")
+    accounts: list[Credential] = binding(package="com.example.app")
+    store: Credentials = binding(package="com.example.app")
 ```
 
-A `Mailbox` binding reports `"mailbox": true` whether or not it declares a label; the label is
-not part of `requires`.
+`inspect` reports each field in `requires.slots`, for example
+`{"name":"accounts","kind":"credential","package":"com.example.app","many":true}`.
+It also reports sorted unique packages in `requires.credentials` and sets `requires.mailbox`
+for any mailbox field. Scripts without slots get an empty slot list.
 
-Packages are sorted and unique. Legacy scripts and scripts without `ctx` get all false and
-an empty credentials list. The platform can use this declaration for admission.
+Supply a YAML or JSON mapping with `--bindings-file`. For the example above, a cloud mapping
+could look like this.
 
-The runner captures `MOBILERUN_FUNCTIONS_ENV=cloud` before importing the function. This
-platform signal selects cloud bindings even when local device flags are present. Outside the
-platform, local device flags select the existing backends and credentials come from
-`--credentials-file PATH`. `--cloud` forces every binding to the cloud with your own API key.
-The base URL comes from `MOBILERUN_BASE_URL`; `--cloud` and local mailbox/proxy access
-default it to `https://api.mobilerun.ai/v1`. Keys come from `MOBILERUN_API_KEY`. These
-connection choices cannot be changed by the function's module.
-A binding that cannot be resolved fails the run before `main` with `NotAvailableError` in the
-usual failure envelope.
+```yaml
+signup: 93cc0861-3359-440c-8807-581a0d31cd95
+inbox_pool: []
+sender: work
+accounts: [work, shop]
+```
+
+Use a mailbox ID or account name for one role and an ordered list for several. An empty list
+is valid. Locally, a missing role or list fails before `main` with the missing line.
+Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
+against its package’s metadata using the run key. If any selection is missing or inaccessible,
+the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
+Collections load on demand and need no selection.
+Use `await ctx.inboxes.list()` for frozen `MailboxInfo` records with `box.id`, `box.address`
+and `box.label`, then `await ctx.inboxes.get(box.id)` for a mailbox. Use `await ctx.store.list()`
+for frozen `CredentialInfo` records with `info.name` and `info.fields`, then
+`await ctx.store.get(info.name)` for a credential.
+Tests can pass lists directly by slot name, such as `accounts=[login]`.
+
+To use a private local file, replace the credential entries with these references.
+
+```yaml
+sender: {file: credentials.yaml, account: work}
+accounts: {file: credentials.yaml, accounts: [work, shop]}
+store: {file: credentials.yaml}
+```
+
+Relative `file` paths start in the directory containing the bindings file.
+Keep values out of the bindings file. Unknown slots and inline credential objects are refused.
+For a local script using only these three credential fields, run
 
 ```sh
-# Local device and file credentials
 python -m mobilerun_functions run function.py --input-file in.json --result-file out.json \
-  --device-target local --device-id emulator-5554 --credentials-file credentials.yaml
-
-# Mailbox-only function, with MOBILERUN_API_KEY already set in the environment
-python -m mobilerun_functions run mailbox_only.py --input-file in.json --result-file out.json
-
-# Same file, cloud resources with your own key already set in the environment
-python -m mobilerun_functions run function.py --input-file in.json --result-file out.json \
-  --cloud --device-id YOUR_EXISTING_DEVICE_ID
-
-# Your mailbox and the proxy of an existing cloud device
-python -m mobilerun_functions run function.py --input-file in.json --result-file out.json \
-  --cloud --device-id DEVICE_UUID
+  --bindings-file bindings.yaml
 ```
 
-The credentials file uses the framework's YAML format, package → name → fields. A flat
-`name: value` entry has the field `password` and binds to the declared package. Use `chmod 600`:
-files readable or writable by group or others are refused.
+Mailbox and cloud credential access use `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
+(default `https://api.mobilerun.ai/v1` for CLI runs). The runner captures these before importing
+the function. Both `--cloud` and the platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud
+adapters and accept only cloud references. Select a device separately with `--device-id`.
+
+The local credentials file follows the cloud structure of package → credential name → fields.
+Each slot sees only the package declared in its binding. Since 0.2.1, flat entries are refused.
+Move each account under its package and name each field explicitly. Use `chmod 600` to keep
+the file private.
 
 ```yaml
 com.example.app:
   work:
     username: example
     password: example-only
-another_account: example-only
+  shop:
+    password: example-only
 ```
 
-`credentials.list()` returns only package, name, and field names of the bound package.
-`credentials.type_field(device, field, *, name=None)` types directly into a focused field
-and returns no secret value; the package is the one declared with `binding(package=...)`.
+`Credential` exposes the app package, account name and field names through `package`, `name`
+and `fields`. Each `await credential.type_field(device, field)` fetches just that field in the
+cloud and types it without returning or caching the value. Cloud reads use
+`GET /v1/credentials/packages/{packageName}`. Metadata requests set `values=false` and include
+`credentialName` when checking a selected account. Each typing request sets both
+`credentialName` and `fieldType`. Linked 1Password and wallet accounts have empty field lists.
 It accepts only the run's own bound device. It observes the screen and refuses to type unless
 the bound package is the foreground app, as reported by `Observation.phone_state.package_name`;
-an unknown foreground app, the system UI, or a package that differs is refused. It then types
+an unknown foreground app, the system UI, or a package that differs is refused. The runtime
+checks the foreground app before fetching the field and again immediately before typing
 through mobilerun-core's protected input (`type_secret`), which checks again, on a fresh read of
 the screen, that an editable field is focused and types without humanization. When the device or
 its backend cannot confirm a focused field (for example a legacy tree), the call is refused; there
@@ -456,26 +479,14 @@ is no fallback to plain typing. The check of the package and core's focus check 
 reads, so the foreground can still change between them. These guards stop a trusted script from
 typing into the wrong app or field when the device's screen is hostile; they do not protect a
 secret from the script itself. The typing call
-raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value. A flat `name: value` entry of a local credentials file binds to the
-declared package. In the cloud, only the declared packages are read (one request per
-package); other packages' values never enter the run. The runtime reads only the declared
-credential packages; your function's own code can use whatever its run key allows. Function
-code holding a full run key can call any API that key allows, including the device proxy
-endpoint; the runtime itself never changes a device's proxy. Driver failures while typing
-credentials are reported without the value. Never put credential values in input JSON or log
-them.
+raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value.
+Fetch and driver failures are reported without the value.
 
-The context carries capabilities, never run data: only the device comes from the run
-(`--device-id`); every other binding finds its resource from its declaration through the same
-SDK, locally with your API key and in the cloud with the run's key.
+To migrate from 0.2, replace `binding(label=...)` with a bare `Mailbox` field and select its ID
+in the mapping. Change a bound `Credentials` to `Credential` and put its account name there.
+Replace `--credentials-file` with `--bindings-file` pointing at the mapping.
 
-`Mailbox` is the mailbox you own. With `binding(label="signup")` it is the one whose label is
-exactly `signup` (case-sensitive); without a label it is your only mailbox. The runtime lists
-your mailboxes page by page and never guesses: no match, or several matches, or a missing label
-when you own several mailboxes, fails before `main` with a `NotAvailableError` that names the
-label, for example `ctx.email no mailbox labelled "signup"`. Access always uses the cloud SDK,
-also for a local device, and needs `MOBILERUN_API_KEY`; the base URL
-defaults as above. `address` is the resolved address;
+`Mailbox.address` is the resolved address.
 `await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
 when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
@@ -752,7 +763,7 @@ exception as `import_failed` and exits 3.
 | `--attempt` | Attempt number; `1`. |
 | `--mode` | `live`, `dry_run`, `verification`; `live`. |
 | `--deadline` | ISO datetime, informational; absent by default. |
-| `--credentials-file` | Private local credentials YAML file. |
+| `--bindings-file` | YAML or JSON mapping from slot names to resource references. |
 | `--cloud` | Resolve bindings in the cloud with your API key. |
 | `--device-id` | Cloud UUID or local ADB serial. |
 | `--device-target` | `cloud` (default) or `local`. |

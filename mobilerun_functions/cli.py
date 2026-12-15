@@ -34,6 +34,8 @@ DEVICE_PLATFORMS = get_args(DevicePlatform)
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         # argparse exits 2 by default, which `run` uses for invalid input.
+        if "--credentials-file" in message:
+            message = "replace --credentials-file with --bindings-file PATH (a slot mapping)"
         self.print_usage(sys.stderr)
         sys.stderr.write(f"{self.prog}: error: {message}\n")
         raise SystemExit(EXIT_RUNNER_FAULT)
@@ -54,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     run_p.add_argument("--input-file", required=True)
     run_p.add_argument("--result-file", required=True)
     run_p.add_argument("--cloud", action="store_true", help="resolve bindings with your cloud key")
-    run_p.add_argument("--credentials-file", help="private local credentials YAML file")
+    run_p.add_argument("--bindings-file", help="slot references in YAML or JSON")
     run_p.add_argument("--state-file")
     run_p.add_argument("--dataset-file")
     run_p.add_argument("--files-dir", help="existing folder that receives ctx.files uploads")
@@ -152,7 +154,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         state_file=args.state_file,
         dataset_file=args.dataset_file,
         cloud=args.cloud,
-        credentials_file=args.credentials_file,
+        bindings_file=args.bindings_file,
         files_dir=args.files_dir,
     )
     try:

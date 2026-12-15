@@ -105,6 +105,8 @@ def issues_for(
     if isinstance(exc, NoEntryPointError):
         return explain(Issue(NO_ENTRY_POINT, str(exc), hint=SCRIPT_HINT), source, path)
     if isinstance(exc, EntryPointError):
+        if exc.hint:
+            return [Issue(ENTRY_POINT_INVALID, str(exc), hint=exc.hint)]
         issue = runtime_issue(ENTRY_POINT_INVALID, str(exc), exc, path)
         return explain(issue, source, path)
     if isinstance(exc, ScriptSyntaxError):

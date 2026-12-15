@@ -38,6 +38,8 @@ class ScriptError(Exception):
 class EntryPointError(Exception):
     """The script has no usable entry point (missing, duplicate or wrong signature)."""
 
+    hint: str | None = None
+
 
 class NoEntryPointError(EntryPointError):
     """The script defines no function marked with `@script`."""

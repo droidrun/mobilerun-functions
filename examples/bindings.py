@@ -1,4 +1,18 @@
-"""Resources are found from their declaration: the mailbox by label, the proxy from the device."""
+"""Choose the login and signup mailbox in the bindings file for each run.
+
+For a local login, use this structure in the private credentials file (mode 600):
+
+com.example.app:
+  work:
+    password: example-only
+
+Since 0.2.1, flat entries are refused.
+
+With collection slots named store and inboxes, read metadata by attribute:
+
+    accounts = [(info.name, info.fields) for info in await ctx.store.list()]
+    mailbox_ids = [box.id for box in await ctx.inboxes.list()]
+"""
 
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
@@ -6,7 +20,7 @@ from pydantic import BaseModel
 from mobilerun_functions import (
     AI,
     Context,
-    Credentials,
+    Credential,
     Mailbox,
     Proxy,
     Tasks,
@@ -29,8 +43,8 @@ class Confirmation(BaseModel):
 
 class Ctx(Context):
     device: AsyncDevice
-    credentials: Credentials = binding(package="com.example.app")
-    mailbox: Mailbox = binding(label="signup")
+    credentials: Credential = binding(package="com.example.app")
+    mailbox: Mailbox
     proxy: Proxy
     tasks: Tasks
     ai: AI

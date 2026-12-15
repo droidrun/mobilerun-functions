@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from ..errors import NotAvailableError
+from ..bindings import MailboxInfo
 from .owner import LoopOwner
 from .tasks import POLL_INTERVAL
 
@@ -16,35 +16,31 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-async def find_mailbox(client: Any, label: str | None) -> tuple[str, str | None]:
-    """The id and address of the owner's mailbox labelled `label`.
-
-    Without a label the owner's only mailbox. Zero or several matches are an error: the
-    function never guesses between mailboxes.
-    """
-    matches: list[Any] = []
+async def _list_mailboxes(client: Any) -> list[MailboxInfo]:
+    result: list[MailboxInfo] = []
     page = 1
     while True:
         response = await client.mailboxes.list(page=page)
-        matches += [item for item in response.items if label is None or item.label == label]
-        if len(matches) > 1 or not response.pagination.has_next:
-            break
+        result.extend(
+            MailboxInfo(str(item.id), item.address, item.label) for item in response.items
+        )
+        if not response.pagination.has_next:
+            return result
         page += 1
-    if len(matches) == 1:
-        return str(matches[0].id), matches[0].address
-    if label is None:
-        reason = (
-            "no mailbox in this account"
-            if not matches
-            else 'several mailboxes; declare binding(label="...") to choose one'
-        )
-    else:
-        reason = (
-            f'no mailbox labelled "{label}"'
-            if not matches
-            else f'several mailboxes are labelled "{label}"'
-        )
-    raise NotAvailableError("mailbox", reason)
+
+
+class MailboxesAdapter:
+    def __init__(self, client: Any, owner: LoopOwner) -> None:
+        self._client = client
+        self._owner = owner
+
+    async def list(self) -> list[MailboxInfo]:
+        return await self._owner.run(_list_mailboxes(self._client))
+
+    async def get(self, id: str) -> MailboxAdapter:
+        response = await self._owner.run(self._client.mailboxes.retrieve(id))
+        item = response.data
+        return MailboxAdapter(self._client, str(item.id), item.address, owner=self._owner)
 
 
 class MailboxAdapter:
