@@ -16,6 +16,9 @@ pip install mobilerun-functions
 
 For device control add the extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[ai]` (`openai>=3,<4`).
 
+Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
+`mobilerun_functions._internal` is private and may change without notice.
+
 ## Hello
 
 Create a working script and inspect its contract:
@@ -266,7 +269,7 @@ this run wrote. Without it, `result` holds `{"items": [...]}` with pushed items 
 then returned items. Returning `None` for `Dataset[Item]` publishes the pushed items,
 including an empty dataset when nothing was pushed. This also applies to `Dataset[Item] | None`.
 Static checking accepts models and dictionaries for `push`; the precise `Item` shape is checked
-at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions.dataset`
+at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions`
 to `Context(..., dataset=...)`.
 
 Instead of pushing, return the items together:

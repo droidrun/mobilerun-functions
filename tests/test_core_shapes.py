@@ -30,8 +30,8 @@ from native_core import (
 from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._adapters.common import LoopOwner
-from mobilerun_functions._adapters.credentials import (
+from mobilerun_functions._internal.common import LoopOwner
+from mobilerun_functions._internal.credentials.adapter import (
     CloudSource,
     CredentialAdapter,
     CredentialsAdapter,

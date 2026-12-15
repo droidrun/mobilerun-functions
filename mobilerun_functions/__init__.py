@@ -1,23 +1,9 @@
 """Script interface for Mobilerun routine scripts."""
 
-from ._constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
-from ._version import SDK_VERSION as __version__
-from .bindings import (
-    AI,
-    Credential,
-    CredentialInfo,
-    Credentials,
-    Mailbox,
-    Mailboxes,
-    MailboxInfo,
-    Proxy,
-    Tasks,
-    binding,
-)
-from .context import Context, Log, RunInfo, State
-from .dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
-from .entry import script
-from .errors import (
+from ._internal.ai import AI
+from ._internal.api.binding import binding
+from ._internal.api.context import Context, Log, RunInfo, State
+from ._internal.api.errors import (
     RESERVED_ERROR_CODES,
     ArtifactFileExpiredError,
     ArtifactFileNotEligibleError,
@@ -43,19 +29,18 @@ from .errors import (
     UploadMismatchError,
     UploadUnavailableError,
 )
-from .files import (
-    ArtifactRef,
-    File,
-    LocalArtifacts,
-    LocalFiles,
-    RecordedUpload,
-    RunArtifacts,
-    RunFiles,
-)
-from .results import (
-    ExecutionResult,
-)
-from .schema import ALLOWED_FORMATS
+from ._internal.api.results import ExecutionResult
+from ._internal.api.schema import ALLOWED_FORMATS
+from ._internal.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
+from ._internal.credentials.port import Credential, CredentialInfo, Credentials
+from ._internal.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
+from ._internal.files.local import LocalArtifacts, LocalFiles, RecordedUpload
+from ._internal.files.port import ArtifactRef, File, RunArtifacts, RunFiles
+from ._internal.mailboxes.port import Mailbox, Mailboxes, MailboxInfo
+from ._internal.proxy import Proxy
+from ._internal.script.entry import script
+from ._internal.tasks.port import Tasks
+from ._version import SDK_VERSION as __version__
 
 __all__ = [
     "AI",

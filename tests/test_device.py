@@ -19,13 +19,12 @@ from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstal
 from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
 
-from mobilerun_functions import Context, EntryPointError, NotAvailableError
-from mobilerun_functions._connection import API_BASE_URL_ENV, API_KEY_ENV, Connection
-from mobilerun_functions.context import RunInfo
-from mobilerun_functions.device import (
+from mobilerun_functions import Context, EntryPointError, NotAvailableError, RunInfo
+from mobilerun_functions._internal.device import (
     connect_device,
     device_gate,
 )
+from mobilerun_functions._internal.run.connection import API_BASE_URL_ENV, API_KEY_ENV, Connection
 from mobilerun_functions.testing import run_script as run_with_ports
 
 SECRET = "sk-placeholder-secret-value"
@@ -586,7 +585,7 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
 
 
 def test_credential_file_and_completed_future_repr_hide_values(tmp_path):
-    from mobilerun_functions._adapters.credentials_file import read_file
+    from mobilerun_functions._internal.credentials.file import read_file
 
     path = tmp_path / "credentials.yaml"
     value = "synthetic-credential-for-repr-check"

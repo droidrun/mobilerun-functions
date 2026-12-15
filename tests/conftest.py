@@ -11,8 +11,8 @@ import httpx
 import pytest
 from native_core import FOCUSED_FIELD, CloudPhone, phone_state, ui_payload
 
-from mobilerun_functions import cli
-from mobilerun_functions.entry import _ENTRY_POINTS
+from mobilerun_functions._internal import cli
+from mobilerun_functions._internal.script.entry import _ENTRY_POINTS
 
 
 @pytest.fixture(autouse=True)
