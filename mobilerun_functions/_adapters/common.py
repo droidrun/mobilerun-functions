@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine
 from typing import Any, TypeVar
+from urllib.parse import quote
 
 from ..errors import NotAvailableError
 
 T = TypeVar("T")
+POLL_INTERVAL = 2.0
 
 
 class LoopOwner:
@@ -27,9 +29,7 @@ class LoopOwner:
 
 
 def api_path(template: str, *, member: str, what: str, **ids: Any) -> str:
-    from mobilerun_sdk._utils import path_template  # lazy: needs the [device] extra
-
-    try:
-        return path_template(template, **{key: str(value) for key, value in ids.items()})
-    except ValueError:
-        raise NotAvailableError(member, f"{what} is not a valid path segment") from None
+    segments = {key: str(value) for key, value in ids.items()}
+    if any(value in ("", ".", "..") for value in segments.values()):
+        raise NotAvailableError(member, f"{what} is not a valid path segment")
+    return template.format(**{key: quote(value, safe="") for key, value in segments.items()})

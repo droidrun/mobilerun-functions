@@ -210,7 +210,8 @@ def run_script(
     Each name in `ports` must be a binding the script declares; it is given to the script as is
     and nothing is resolved for it. Bindings left out are resolved as in a normal local run, so
     pass every binding the script declares to stay offline. A name the script does not declare
-    raises `RunnerFault`.
+    raises `RunnerFault`. Invalid scripts propagate `EntryPointError` or `SchemaError`;
+    runner misuse propagates `RunnerFault`.
     """
     with tempfile.TemporaryDirectory(prefix="mobilerun-functions-test-") as tmp:
         input_file = Path(tmp) / "input.json"
@@ -225,7 +226,5 @@ def run_script(
                 ports=ports,
             )
         )
-        if not result_file.exists():  # no entry point or invalid declarations: nothing written
-            raise ValueError(f"{path} is not a valid script; run `inspect` for the reason")
         envelope: dict[str, Any] = json.loads(result_file.read_text())
         return envelope

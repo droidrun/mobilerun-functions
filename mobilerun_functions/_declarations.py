@@ -59,6 +59,10 @@ class Declaration:
     many: bool
 
     @property
+    def singular(self) -> bool:
+        return self.interface in SINGULAR
+
+    @property
     def slot(self) -> bool:
         return self.interface in SLOTS
 

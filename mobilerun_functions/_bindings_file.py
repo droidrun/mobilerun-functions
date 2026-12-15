@@ -6,10 +6,9 @@ import json
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ._declarations import SINGULAR
 from .bindings import Mailbox
 from .entry import EntryPoint
-from .errors import NotAvailableError
+from .errors import NotAvailableError, RunnerFault
 
 
 class Selection(NamedTuple):
@@ -22,8 +21,6 @@ def _reference(value: Any) -> bool:
 
 
 def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str, Selection]:
-    from .runner import RunnerFault
-
     if path is None:
         return {}
     try:
@@ -37,6 +34,8 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
             data = yaml.safe_load(raw)
     except ImportError:
         raise RunnerFault("YAML bindings need mobilerun-functions[device]") from None
+    except OSError as exc:
+        raise RunnerFault(f"cannot read bindings file: {exc}") from None
     except Exception:
         raise RunnerFault("cannot read bindings file") from None
     slots = {item.name: item for item in entry.bindings if item.slot}
@@ -48,7 +47,7 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
     for name, value in data.items():
         file = None
         item = slots[name]
-        singular = item.interface in SINGULAR
+        singular = item.singular
         key = "accounts" if item.many else "account"
         invalid = f"invalid binding for {name}; use references only"
         if isinstance(value, dict):
@@ -77,7 +76,7 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
 
 def check_bound(entry: EntryPoint, ports: frozenset[str], bindings: dict[str, Selection]) -> None:
     for item in entry.bindings:
-        skip = item.name in ports or item.interface not in SINGULAR or item.name in bindings
+        skip = item.name in ports or not item.singular or item.name in bindings
         if skip:
             continue
         ref = "MAILBOX_ID" if item.interface is Mailbox else "ACCOUNT_NAME"

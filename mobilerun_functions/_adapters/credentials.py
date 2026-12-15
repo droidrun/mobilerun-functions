@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from ..bindings import CredentialInfo
 from ..errors import NotAvailableError
+from .common import LoopOwner, api_path
 from .credentials_file import read_file
-from .owner import LoopOwner, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
@@ -77,7 +77,7 @@ class CredentialsAdapter:
 
     package: str
     _source: FileSource | CloudSource
-    run_device: AsyncDevice | None = None
+    run_device: AsyncDevice | None
 
     async def list(self) -> list[CredentialInfo]:
         return await self._source.metadata()

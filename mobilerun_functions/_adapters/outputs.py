@@ -19,7 +19,7 @@ from ..files import (
     RunFiles,
     file_id_of,
 )
-from .owner import api_path
+from .common import api_path
 
 RUN_FILES_PATH = "/compute/runs/{run_id}/files"
 RUN_FILE_CONFIRM_PATH = RUN_FILES_PATH + "/{file_id}/confirm"

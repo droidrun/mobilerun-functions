@@ -1,7 +1,4 @@
-"""Task result model matching the framework.
-
-These become re-exports of the framework classes when the adapters switch to its factory.
-"""
+"""Task execution results."""
 
 from typing import Generic, TypeVar
 

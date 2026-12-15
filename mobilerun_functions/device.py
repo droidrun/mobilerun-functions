@@ -6,7 +6,7 @@ import importlib
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
-from ._connection import API_BASE_URL_ENV, API_KEY_ENV
+from ._connection import Connection
 from .errors import NotAvailableError
 
 if TYPE_CHECKING:
@@ -62,7 +62,7 @@ async def connect_device(
     target: DeviceTarget,
     platform: DevicePlatform | None,
     url: str | None,
-    connection: tuple[str | None, str | None],
+    connection: Connection,
 ) -> AsyncDevice:
     """Connect to the run's existing device and return the `mobilerun_core` device unchanged.
 
@@ -101,7 +101,7 @@ async def _connect_local(
 
 
 async def _connect_cloud(
-    stack: AsyncExitStack, device_id: str | None, connection: tuple[str | None, str | None]
+    stack: AsyncExitStack, device_id: str | None, connection: Connection
 ) -> AsyncDevice:
     if not device_id:
         raise _missing("is not available: this run has no device")
@@ -109,12 +109,7 @@ async def _connect_cloud(
         core = importlib.import_module("mobilerun_core")
     except ImportError:
         raise _missing(_CORE_HINT) from None
-    base_url, api_key = connection
-    absent = [
-        name for name, value in ((API_BASE_URL_ENV, base_url), (API_KEY_ENV, api_key)) if not value
-    ]
-    if absent:
-        raise _missing(f"is not available: {' and '.join(absent)} not set")
+    base_url, api_key = connection.require_cloud("device")
     client = await stack.enter_async_context(
         core.AsyncMobilerun(bearer=api_key, base_url=base_url, hitl_gate=device_gate)
     )

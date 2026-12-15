@@ -20,11 +20,9 @@ from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
 
 from mobilerun_functions import Context, EntryPointError, NotAvailableError
-from mobilerun_functions._connection import _cloud_connection
+from mobilerun_functions._connection import API_BASE_URL_ENV, API_KEY_ENV, Connection
 from mobilerun_functions.context import RunInfo
 from mobilerun_functions.device import (
-    API_BASE_URL_ENV,
-    API_KEY_ENV,
     connect_device,
     device_gate,
 )
@@ -170,7 +168,7 @@ def connect(
     platform: str | None = None,
     url: str | None = None,
 ) -> AsyncDevice:
-    connection = _cloud_connection()  # what `Connection.capture` reads from the environment
+    connection = Connection.capture(False)
 
     async def go() -> AsyncDevice:
         async with AsyncExitStack() as stack:
@@ -193,6 +191,7 @@ def test_no_device_id_raises(fake_core: FakeCore) -> None:
 def test_missing_env_names_the_variable(
     fake_core: FakeCore, monkeypatch: pytest.MonkeyPatch, missing: str, empty: bool
 ) -> None:
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
     if empty:
         monkeypatch.setenv(missing, "")
     else:

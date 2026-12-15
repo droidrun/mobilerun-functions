@@ -11,13 +11,13 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from ._adapters.ai import AIAdapter, ai_base_url
+from ._adapters.common import LoopOwner
 from ._adapters.credentials import CloudSource, CredentialsAdapter, FileSource
-from ._adapters.owner import LoopOwner
 from ._adapters.resources import MailboxesAdapter, ProxyAdapter
 from ._adapters.tasks import CloudTasks, RunTasks
 from ._bindings_file import Selection, check_bound
 from ._connection import Connection
-from ._declarations import MAILBOX_KINDS, SINGULAR, is_device
+from ._declarations import MAILBOX_KINDS, is_device
 from .bindings import AI, Proxy, Tasks
 from .context import Context, DeviceTarget, RunInfo
 from .device import connect_device
@@ -55,10 +55,11 @@ async def _resolve(
     owner = LoopOwner(asyncio.get_running_loop())
     client: Any = None
     device = None
-    stores: list[CredentialsAdapter] = []
     provided = ctx._provided
     check_bound(entry, provided, bindings)
-    for item in entry.bindings:
+    devices = [item for item in entry.bindings if is_device(item.interface)]
+    others = [item for item in entry.bindings if not is_device(item.interface)]
+    for item in (*devices, *others):
         member = item.name
         if member in provided:  # given explicitly: no adapter is resolved for it
             if is_device(item.interface):
@@ -86,10 +87,10 @@ async def _resolve(
                     FileSource(package, selection.file) if selection.file
                     else CloudSource(package, client, owner)
                 )
-                store = CredentialsAdapter(package, source)
-                stores.append(store)
+                store = CredentialsAdapter(package, source, device)
                 value: Any = store
                 if item.many and not selection.refs:
+                    # Even an empty local list validates its credentials file.
                     await store.list()
             elif item.interface in MAILBOX_KINDS:
                 value = MailboxesAdapter(client, owner)
@@ -98,31 +99,23 @@ async def _resolve(
                 assert device_id is not None
                 value = ProxyAdapter(client, device_id)
             elif item.interface is Tasks:
-                continue  # Built below: it needs the device binding.
+                assert device is not None
+                value = _tasks(client, device, ctx.run, connection)
             elif item.interface is AI:
                 base_url, api_key = connection.require_cloud(member)
                 value = AIAdapter(ai_base_url(base_url), api_key)
             else:
                 device = await _device(stack, ctx, connection)
                 value = device
-            if item.interface in SINGULAR:
+            if item.singular:
                 value = await _pick(value.get, selection, item.many)
             setattr(ctx, item.name, value)
         except NotAvailableError as exc:
-            reason = str(exc).removeprefix(f"ctx.{exc.member} ")
-            raise NotAvailableError(member, reason) from None
+            raise NotAvailableError(member, exc.reason) from None
         except ImportError:
             raise NotAvailableError(member, "install mobilerun-functions[device]") from None
         except Exception as exc:
             raise NotAvailableError(member, _resolution_reason(exc, package is not None)) from None
-    for item in entry.bindings:
-        if item.name in provided:
-            continue
-        if item.interface is Tasks:
-            assert device is not None
-            setattr(ctx, item.name, _tasks(client, device, ctx.run, connection))
-    for store in stores:
-        store.run_device = device
 
 
 def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> None:
@@ -160,7 +153,7 @@ async def _device(
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
     return await connect_device(
         stack, run.device_id, target=target, platform=run.device_platform,
-        url=run.device_url, connection=(connection.base_url, connection.api_key),
+        url=run.device_url, connection=connection,
     )
 
 

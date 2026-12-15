@@ -33,7 +33,7 @@ class Connection:
         cloud = force_cloud or on_platform
         platform = on_platform and not force_cloud
         base_url, api_key = _cloud_connection()
-        use_default_base = force_cloud and not base_url
+        use_default_base = not base_url and (force_cloud or not on_platform)
         if use_default_base:
             base_url = CLOUD_BASE_URL
         return cls(cloud=cloud, base_url=base_url, api_key=api_key, platform=platform)
@@ -42,9 +42,6 @@ class Connection:
         if not self.api_key:
             raise NotAvailableError(member, f"set {API_KEY_ENV}")
         base_url = self.base_url
-        local_resource = not self.cloud and not base_url
-        if local_resource:
-            base_url = CLOUD_BASE_URL
         if not base_url:
             raise NotAvailableError(member, f"set {API_BASE_URL_ENV}")
         return base_url, self.api_key

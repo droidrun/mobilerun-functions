@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..errors import NotAvailableError
 from ..results import ExecutionResult
-from .owner import api_path
+from .common import POLL_INTERVAL, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
@@ -22,7 +22,6 @@ T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
 TASK_START_TIMEOUT = 30.0
 TASK_TIMEOUT = 1800.0
-POLL_INTERVAL = 2.0
 RUN_TASK_TIMEOUT_MAX_S = 2700
 RUN_TASKS_PATH = "/compute/runs/{run_id}/tasks"
 RUN_TASK_PATH = RUN_TASKS_PATH + "/{task_id}"

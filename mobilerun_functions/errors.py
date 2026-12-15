@@ -52,8 +52,8 @@ class NotAvailableError(Exception):
     """A `Context` member the platform does not provide in this run."""
 
     def __init__(self, member: str, reason: str | None = None) -> None:
-        detail = reason or "is not available in this SDK version"
-        super().__init__(f"ctx.{member} {detail}")
+        self.reason = reason or "is not available in this SDK version"
+        super().__init__(f"ctx.{member} {self.reason}")
         self.member = member
 
 
@@ -213,3 +213,7 @@ class FileUploadError(RunOutputError):
     ) -> None:
         super().__init__("file_upload_failed", message, status_code)
         self.idempotency_key = idempotency_key
+
+
+class RunnerFault(Exception):
+    """The runner itself was misused (unreadable state file, ...)."""

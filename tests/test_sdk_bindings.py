@@ -436,7 +436,10 @@ def mailbox_with(statuses, clock=lambda: WAIT_BEGAN):
         api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
     )
-    return MailboxAdapter(client, "mailbox-1", None, clock=clock), requests, script
+    from mobilerun_functions._adapters.common import LoopOwner
+
+    adapter = MailboxAdapter(client, "mailbox-1", None, clock=clock, owner=LoopOwner())
+    return adapter, requests, script
 
 
 @pytest.fixture
@@ -1668,3 +1671,67 @@ def test_collections_are_lazy_for_local_files_and_cloud(sdk, tmp_path, run_scrip
     assert result.code == 0, result.err
     assert result.out == "MAIN\n"
     assert requests == []
+
+
+def test_local_device_and_mailbox_share_default_url(sdk, core, monkeypatch, run_script):
+    responses, requests = sdk
+    monkeypatch.delenv("MOBILERUN_BASE_URL")
+    responses.append((200, {"data": mailbox_item()}))
+    result = run_script(
+        source("device: AsyncDevice\nmailbox: Mailbox", "print(ctx.mailbox.address)"),
+        bindings={"mailbox": MAILBOX_ID}, extra_args=["--device-id", "dev-1"],
+    )
+    assert result.code == 0, result.err
+    assert core.clients == [{"bearer": "test-key", "base_url": "https://api.mobilerun.ai/v1"}]
+    assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
+
+
+def test_device_error_precedes_earlier_mailbox(sdk, core, run_script):
+    _, requests = sdk
+    result = run_script(
+        source("mailbox: Mailbox\ndevice: AsyncDevice", 'print("MAIN")'),
+        bindings={"mailbox": MAILBOX_ID}, extra_args=["--cloud"],
+    )
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.device is not available: this run has no device"
+    )
+    assert requests == []
+    assert result.out == ""
+
+
+def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
+    from mobilerun_functions import NotAvailableError
+
+    class DisplayError(NotAvailableError):
+        def __str__(self):
+            return "different display text"
+
+    async def unavailable(self, id):
+        raise DisplayError("mailbox", "resource is unavailable")
+
+    monkeypatch.setattr("mobilerun_functions._adapters.resources.MailboxesAdapter.get", unavailable)
+    result = run_script(
+        source("signup: Mailbox", 'print("MAIN")'), bindings={"signup": MAILBOX_ID},
+    )
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.signup resource is unavailable"
+    )
+    assert result.out == ""
+
+
+@pytest.mark.parametrize("segment", ["", ".", ".."])
+def test_api_path_refuses_non_resource_segments(segment):
+    from mobilerun_functions import NotAvailableError
+    from mobilerun_functions._adapters.common import api_path
+
+    with pytest.raises(
+        NotAvailableError, match="ctx.tasks run or task id is not a valid path segment"
+    ):
+        api_path("/tasks/{id}", member="tasks", what="run or task id", id=segment)
+
+
+def test_api_path_escapes_slashes():
+    from mobilerun_functions._adapters.common import api_path
+
+    path = api_path("/tasks/{id}", member="tasks", what="run or task id", id="a/b")
+    assert path == "/tasks/a%2Fb"

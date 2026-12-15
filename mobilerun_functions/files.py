@@ -73,7 +73,8 @@ class RunFiles(Protocol):
         """Store `data` as a new File of the run.
 
         `data` is bytes or a seekable binary file. A call with the same `idempotency_key` and
-        the same details returns the same File; without a key every call makes a new File.
+        the same details returns the same File in hosted runs; without a key every call makes
+        a new File. Local sinks record every call, including repeated idempotency keys.
         Raises `RunOutputError` subclasses for refusals and `FileUploadError` when the bytes
         could not be stored.
         """

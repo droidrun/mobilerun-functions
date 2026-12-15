@@ -793,3 +793,23 @@ def test_run_info_has_no_resource_fields():
     from mobilerun_functions import RunInfo
 
     assert not {"mailbox_id", "proxy"} & set(RunInfo.__dataclass_fields__)
+
+
+def test_runner_fault_public_imports_are_identical():
+    from mobilerun_functions import DatasetSink, RunnerFault, __version__
+    from mobilerun_functions.dataset import DatasetSink as Sink
+    from mobilerun_functions.errors import RunnerFault as ErrorFault
+    from mobilerun_functions.runner import RunnerFault as RunnerFaultCompat
+
+    assert RunnerFault is ErrorFault is RunnerFaultCompat
+    assert DatasetSink is Sink
+    assert __version__ == "0.2.1rc1"
+
+
+def test_not_available_error_keeps_normalized_reason():
+    from mobilerun_functions import NotAvailableError
+
+    error = NotAvailableError("login", "needs a binding")
+    assert error.reason == "needs a binding"
+    assert str(error) == "ctx.login needs a binding"
+    assert NotAvailableError("login").reason == "is not available in this SDK version"

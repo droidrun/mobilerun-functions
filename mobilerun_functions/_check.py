@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .errors import EntryPointError, NoEntryPointError
@@ -96,36 +97,35 @@ def runtime_issue(code: str, message: str, exc: BaseException, path: str) -> Iss
 
 def issues_for(
     exc: OSError | EntryPointError | ScriptImportError | SchemaError,
-    source: bytes,
     path: str,
 ) -> list[Issue]:
     """Map load and contract failures to the same diagnostics for inspect and run."""
     if isinstance(exc, OSError):
         return [Issue(IMPORT_FAILED, f"cannot read script: {exc}")]
     if isinstance(exc, NoEntryPointError):
-        return explain(Issue(NO_ENTRY_POINT, str(exc), hint=SCRIPT_HINT), source, path)
+        return explain(Issue(NO_ENTRY_POINT, str(exc), hint=SCRIPT_HINT), path)
     if isinstance(exc, EntryPointError):
         if exc.hint:
             return [Issue(ENTRY_POINT_INVALID, str(exc), hint=exc.hint)]
         issue = runtime_issue(ENTRY_POINT_INVALID, str(exc), exc, path)
-        return explain(issue, source, path)
+        return explain(issue, path)
     if isinstance(exc, ScriptSyntaxError):
         return [syntax_issue(exc.original)]
     if isinstance(exc, ScriptImportError):
         message = f"{type(exc.original).__name__}: {exc.original}"
         issue = runtime_issue(IMPORT_FAILED, message, exc.original, path)
-        return explain(issue, source, path) if issue.hint else [issue]
+        return explain(issue, path) if issue.hint else [issue]
     return [Issue(SCHEMA_UNSUPPORTED, str(exc))]
 
 
-def explain(failure: Issue, source: bytes | str, filename: str) -> list[Issue]:
+def explain(failure: Issue, filename: str) -> list[Issue]:
     """`failure` (what the loader reported) together with what the source shows.
 
     A finding on the same line as `failure` explains it, so it takes its place.
     """
     try:
-        tree = ast.parse(source, filename)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        tree = ast.parse(Path(filename).read_bytes(), filename)
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return [failure]
     found = sorted(_Scan(tree).run(), key=lambda issue: issue.line or 0)
     if failure.line is not None and any(issue.line == failure.line for issue in found):

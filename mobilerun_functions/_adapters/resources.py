@@ -8,8 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..bindings import MailboxInfo
-from .owner import LoopOwner
-from .tasks import POLL_INTERVAL
+from .common import POLL_INTERVAL, LoopOwner
 
 
 def _utc_now() -> datetime:
@@ -51,9 +50,9 @@ class MailboxAdapter:
         address: str | None,
         *,
         clock: Callable[[], datetime] = _utc_now,
-        owner: LoopOwner | None = None,
+        owner: LoopOwner,
     ) -> None:
-        self._owner = owner or LoopOwner()
+        self._owner = owner
         self._client = client
         self._id = mailbox_id
         self._address = address

@@ -1,1 +1,1 @@
-"""Temporary bindings implementations, replaced by the framework factory later."""
+"""Runtime implementations of declared resource bindings."""

@@ -263,3 +263,12 @@ def test_other_import_failures_have_a_line_and_no_hint(inspect_source):
     doc, _ = _failure(inspect_source, source)
     assert "repair" not in doc["error"]
     assert doc["error"]["line"] == source.splitlines().index("import nonexistent_module_xyz") + 1
+
+
+def test_unreadable_diagnostic_source_keeps_generic_failure(tmp_path):
+    from mobilerun_functions._check import issues_for
+    from mobilerun_functions.errors import NoEntryPointError
+
+    issues = issues_for(NoEntryPointError(), str(tmp_path / "missing.py"))
+    assert [issue.code for issue in issues] == ["no_entry_point"]
+    assert issues[0].message == "no entry point: mark one function with @script"

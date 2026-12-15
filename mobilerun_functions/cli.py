@@ -7,7 +7,6 @@ import contextlib
 import json
 import sys
 from datetime import datetime
-from pathlib import Path
 from typing import NoReturn, get_args
 
 from ._check import Issue, issues_for
@@ -95,16 +94,12 @@ def _new(path: str) -> int:
 
 def _inspect(path: str) -> int:
     try:
-        source = Path(path).read_bytes()
-    except OSError as exc:
-        return _reject(issues_for(exc, b"", path))
-    try:
         # The script runs at import: what it prints must not end up in the JSON on stdout.
         with contextlib.redirect_stdout(sys.stderr):
             entry = load_script(path)
             document = inspect_entry(entry)
     except (OSError, EntryPointError, ScriptImportError, SchemaError) as exc:
-        return _reject(issues_for(exc, source, path))
+        return _reject(issues_for(exc, path))
     sys.stdout.write(json.dumps(document) + "\n")
     return EXIT_OK
 
@@ -114,13 +109,9 @@ def _reject(errors: list[Issue], *, json_output: bool = True) -> int:
 
     `error` is the first of `errors`, the shape callers read before `errors` existed.
     """
-    document = {
-        "ok": False,
-        "error": errors[0].as_json(),
-        "errors": [issue.as_json() for issue in errors],
-        "warnings": [],
-    }
     if json_output:
+        serialized = [issue.as_json() for issue in errors]
+        document = {"ok": False, "error": serialized[0], "errors": serialized, "warnings": []}
         sys.stdout.write(json.dumps(document) + "\n")
     for issue in errors:
         sys.stderr.write(issue.describe() + "\n")
@@ -158,7 +149,7 @@ def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     try:
         return run(opts)
     except (EntryPointError, SchemaError) as exc:
-        return _reject(issues_for(exc, Path(args.path).read_bytes(), args.path), json_output=False)
+        return _reject(issues_for(exc, args.path), json_output=False)
     except RunnerFault as exc:
         sys.stderr.write(f"{exc}\n")
         return EXIT_RUNNER_FAULT

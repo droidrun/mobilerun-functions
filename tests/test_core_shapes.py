@@ -30,12 +30,12 @@ from native_core import (
 from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
+from mobilerun_functions._adapters.common import LoopOwner
 from mobilerun_functions._adapters.credentials import (
     CloudSource,
     CredentialAdapter,
     CredentialsAdapter,
 )
-from mobilerun_functions._adapters.owner import LoopOwner
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
 NOT_FOREGROUND = "the bound package is not in the foreground; open it first"
@@ -191,8 +191,7 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 def adapter(device: Any = None, value: str = PASSWORD) -> CredentialAdapter:
     client = AsyncMock()
     client.get.return_value = {"data": [credential(value=value)]}
-    store = CredentialsAdapter(PACKAGE, CloudSource(PACKAGE, client, LoopOwner()))
-    store.run_device = device
+    store = CredentialsAdapter(PACKAGE, CloudSource(PACKAGE, client, LoopOwner()), device)
     return CredentialAdapter(store, "work", ["password"])
 
 
