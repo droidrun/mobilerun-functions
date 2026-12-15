@@ -23,20 +23,32 @@ _CORE_HINT = (
 )
 
 
-# The one gated Core action a function may run; every other gated action is refused.
-ALLOWED_GATED_ACTION = "device.tap_element"
-
-
 def _missing(reason: str) -> NotAvailableError:
     return NotAvailableError("device", reason)
 
 
-GATE_DENIAL = "not allowed in Functions runs; only tap_element is approved"
+GATE_DENIAL = (
+    "not allowed in Functions runs; only tap_element and "
+    "installs by app identifier (AppIdentity) without reinstall from the device owner's "
+    "app library or the Mobilerun store are approved"
+)
+
+
+def _is_store_install(action: str, args: dict[str, Any]) -> bool:
+    from mobilerun_core import AppIdentity
+
+    return (
+        action == "device.install_app"
+        and isinstance(args.get("source"), AppIdentity)
+        and args.get("reinstall") is False
+    )
 
 
 def device_gate(action: str, args: dict[str, Any]) -> None:
-    """Core's approval gate for a function: approve `tap_element`, refuse the rest."""
-    if action == ALLOWED_GATED_ACTION:
+    """Approve element taps and identifier installs without reinstall; refuse other actions."""
+    if action == "device.tap_element":
+        return
+    if _is_store_install(action, args):
         return
     from mobilerun_core.hitl import HitlDenied
 
