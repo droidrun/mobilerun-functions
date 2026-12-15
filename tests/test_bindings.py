@@ -366,5 +366,6 @@ def test_binding_rejects_removed_and_unknown_keywords():
 
     with pytest.raises(EntryPointError, match=r"binding\(label=\.\.\.\) was removed"):
         binding(label="work")
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError) as refused:
         binding(unknown="value")
+    assert str(refused.value) == "binding() got an unexpected keyword argument 'unknown'"

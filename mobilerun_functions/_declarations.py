@@ -16,7 +16,6 @@ from .errors import EntryPointError
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
 SINGULAR = (Credential, Mailbox)
-CREDENTIAL_KINDS = (Credential, Credentials)
 MAILBOX_KINDS = (Mailbox, Mailboxes)
 KIND: dict[type, str] = {
     Mailbox: "mailbox", Credential: "credential",
@@ -106,7 +105,7 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
 
 
 def _validate_options(name: str, interface: type, options: Binding) -> None:
-    if interface in CREDENTIAL_KINDS:
+    if interface in (Credential, Credentials):
         valid_package = isinstance(options.package, str) and options.package.strip()
         if not valid_package:
             raise EntryPointError(f'{name}: {interface.__name__} requires binding(package="...")')

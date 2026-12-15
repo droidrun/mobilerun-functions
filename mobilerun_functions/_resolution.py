@@ -6,7 +6,7 @@ import asyncio
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
@@ -26,8 +26,6 @@ from .errors import NotAvailableError
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
-
-T = TypeVar("T")
 
 LOCAL_TASKS_REASON = "needs --cloud"
 
@@ -68,8 +66,7 @@ async def _resolve(
             continue
         package = item.options.package
         selection = bindings.get(member, Selection([]))
-        empty_list = item.many and not selection.refs
-        empty_remote_list = empty_list and selection.file is None
+        empty_remote_list = item.many and not selection.refs and selection.file is None
         if empty_remote_list:
             setattr(ctx, member, [])
             continue
@@ -92,7 +89,7 @@ async def _resolve(
                 store = CredentialsAdapter(package, source)
                 stores.append(store)
                 value: Any = store
-                if empty_list:
+                if item.many and not selection.refs:
                     await store.list()
             elif item.interface in MAILBOX_KINDS:
                 value = MailboxesAdapter(client, owner)
@@ -176,9 +173,5 @@ def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
     return type(exc).__name__
 
 
-async def _pick(
-    get: Callable[[str], Awaitable[T]], selection: Selection, many: bool
-) -> T | list[T]:
-    if many:
-        return [await get(ref) for ref in selection.refs]
-    return await get(selection.refs[0])
+async def _pick(get: Callable[[str], Awaitable[Any]], selection: Selection, many: bool) -> Any:
+    return [await get(ref) for ref in selection.refs] if many else await get(selection.refs[0])

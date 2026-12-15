@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
@@ -81,8 +82,8 @@ class RunTasks(_Tasks):
 
     def __init__(self, client: Any, device: AsyncDevice, run_id: str) -> None:
         super().__init__(client, device)
-        self._run_id = run_id
-        self._path = api_path(RUN_TASKS_PATH, member="tasks", what="run or task id", run_id=run_id)
+        self._api_path = partial(api_path, member="tasks", what="run or task id", run_id=run_id)
+        self._path = self._api_path(RUN_TASKS_PATH)
 
     async def run(
         self,
@@ -105,10 +106,7 @@ class RunTasks(_Tasks):
             self._client.post(self._path, cast_to=object, body=body, options=options)
         )
         task_id = started["id"]
-        task_path = api_path(
-            RUN_TASK_PATH, member="tasks", what="run or task id",
-            run_id=self._run_id, task_id=task_id
-        )
+        task_path = self._api_path(RUN_TASK_PATH, task_id=task_id)
 
         async def fetch() -> Any:
             state = await self._call(self._client.get(task_path, cast_to=object))

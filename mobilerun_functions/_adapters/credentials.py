@@ -25,7 +25,7 @@ REJECTED = "device rejected credential input"
 PACKAGE_PATH = "/credentials/packages/{package}"
 
 
-@dataclass
+@dataclass(repr=False, eq=False)
 class FileSource:
     package: str
     path: Path
@@ -39,7 +39,7 @@ class FileSource:
         return entries[name][field]
 
 
-@dataclass
+@dataclass(repr=False, eq=False)
 class CloudSource:
     package: str
     _client: Any
