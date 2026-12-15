@@ -19,6 +19,24 @@ PACKAGE = "com.example"
 DEVICE_ID = "dev-1"
 PNG = b"\x89PNG-placeholder"
 
+
+def credential(package=PACKAGE, name="work", *, value=None):
+    """Validate the package row, then apply the metadata projection absent from the SDK."""
+    from mobilerun_sdk.types.credentials.package_list_response import Data
+
+    stored = value if value is not None else "placeholder"
+    row = {
+        "id": "94805d07-f463-4a2d-b84d-bc4563049fe4", "ownerId": "org-1",
+        "createdBy": None, "userId": None, "secretPath": "vault/reference",
+        "packageName": package, "credentialName": name,
+        "fields": [{"fieldType": "password", "value": stored}],
+    }
+    Data.model_validate(row)
+    if value is None:
+        del row["fields"][0]["value"]
+    return row
+
+
 _BOUNDS = {"bottom": 10, "left": 0, "right": 10, "top": 0}
 _NODE = {
     "boundsInScreen": _BOUNDS, "className": "android.widget.FrameLayout",

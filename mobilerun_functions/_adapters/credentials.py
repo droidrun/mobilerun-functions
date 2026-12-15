@@ -53,21 +53,32 @@ class CredentialsAdapter:
         entries = await asyncio.to_thread(read_file, self.path)
         return [entry for entry in entries if entry.package in (None, self.package)]
 
-    async def list(self) -> list[dict[str, Any]]:
+    async def _package(self, **params: str) -> list[dict[str, Any]]:
+        path = _path(PACKAGE_PATH, member="credentials", what="package", package=self.package)
+        response = await self._owner.run(
+            self._client.get(path, cast_to=object, options={"params": params})
+        )
+        rows: list[dict[str, Any]] = response["data"]
+        return rows
+
+    async def _metadata(self, name: str | None = None) -> list[dict[str, Any]]:
         if self.path is not None:
             entries = await self._entries()
             return [{"name": item.name, "fields": list(item.fields)} for item in entries]
-        path = _path(
-            PACKAGE_PATH + "/keys", member="credentials", what="package", package=self.package,
-        )
-        response = await self._owner.run(self._client.get(path, cast_to=object))
+        params = {"values": "false"}
+        if name is not None:
+            params["credentialName"] = name
+        rows = await self._package(**params)
         return [
-            {"name": row["credentialName"], "fields": list(row["fieldTypes"])}
-            for row in response["data"]
+            {"name": row["credentialName"], "fields": [f["fieldType"] for f in row["fields"]]}
+            for row in rows
         ]
 
+    async def list(self) -> list[dict[str, Any]]:
+        return await self._metadata()
+
     async def get(self, name: str) -> CredentialAdapter:
-        return self.select(name, await self.list())
+        return self.select(name, await self._metadata(name))
 
     def select(self, name: str, entries: builtins.list[dict[str, Any]]) -> CredentialAdapter:
         for entry in entries:
@@ -79,12 +90,12 @@ class CredentialsAdapter:
         if self.path is not None:
             entry = next(item for item in await self._entries() if item.name == name)
             return entry.fields[field]
-        path = _path(
-            PACKAGE_PATH + "/credentials/{name}/fields/{field}",
-            member="credentials", what="credential", package=self.package, name=name, field=field,
-        )
-        response = await self._owner.run(self._client.get(path, cast_to=object))
-        value: str = response["data"]["value"]
+        (row,) = await self._package(credentialName=name, fieldType=field)
+        (item,) = row["fields"]
+        matches = row["credentialName"] == name and item["fieldType"] == field
+        if not matches:
+            raise ValueError("unexpected credential field")
+        value: str = item["value"]
         return value
 
 

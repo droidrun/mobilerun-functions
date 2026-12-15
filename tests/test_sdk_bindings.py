@@ -21,7 +21,7 @@ import mobilerun_core
 import pytest
 from mobilerun_core import AsyncDevice, Secret
 from mobilerun_sdk import AsyncMobilerun as SDKClient
-from native_core import FOCUSED_FIELD, local_payload, phone_state, real_observation
+from native_core import FOCUSED_FIELD, credential, local_payload, phone_state, real_observation
 from script_source import script_source
 from test_bindings import source
 from test_device import FakeCore
@@ -90,11 +90,8 @@ def mailbox_page(*items, page=1, has_next=False):
     return payload
 
 
-def credential(package="com.example", name="work"):
-    return {
-        "packageName": package, "credentialName": name, "fieldTypes": ["password"],
-        "label": None, "status": "active",
-    }
+def package_reads(requests):
+    return [(r.method, r.url.path, dict(r.url.params)) for r in requests]
 
 
 def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
@@ -110,8 +107,10 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
     assert result.out.splitlines() == ["[{'name': 'work', 'fields': ['password']}]", "other"]
-    assert [request.url.path for request in requests] == [
-        "/v1/credentials/packages/com.example/keys", "/v1/credentials/packages/com.second/keys",
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+        ("GET", "/v1/credentials/packages/com.second",
+         {"values": "false", "credentialName": "other"}),
     ]
     assert requests[0].headers["authorization"] == "Bearer test-key"
     assert not responses
@@ -123,8 +122,8 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     caplog.set_level(logging.DEBUG)
     responses.extend([
         (200, {"data": [credential()]}),
-        (200, {"data": {"value": "first-canary"}}),
-        (status, {"data": {"value": "second-canary"}}),
+        (200, {"data": [credential(value="first-canary")]}),
+        (status, {"data": [credential(value="second-canary")]}),
     ])
     focus_device(core)
     result = run_script(source(
@@ -132,10 +131,11 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
         'for _ in range(2):\n        await ctx.vault.type_field(ctx.device, "password")',
     ), bindings={"vault": "work"}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == (0 if status == 200 else 1)
-    assert [r.url.path for r in requests] == [
-        "/v1/credentials/packages/com.example/keys",
-        "/v1/credentials/packages/com.example/credentials/work/fields/password",
-        "/v1/credentials/packages/com.example/credentials/work/fields/password",
+    path = "/v1/credentials/packages/com.example"
+    assert package_reads(requests) == [
+        ("GET", path, {"values": "false", "credentialName": "work"}),
+        ("GET", path, {"credentialName": "work", "fieldType": "password"}),
+        ("GET", path, {"credentialName": "work", "fieldType": "password"}),
     ]
     typed = [call.args[0] for call in core.device.type_secret.await_args_list]
     assert all(isinstance(item, Secret) for item in typed)
@@ -157,7 +157,7 @@ def test_missing_account_or_field_never_fetches_values(
     sdk, core, run_script, account, field, message
 ):
     responses, requests = sdk
-    responses.append((200, {"data": [credential()]}))
+    responses.append((200, {"data": [credential()] if account == "work" else []}))
     focus_device(core)
     result = run_script(source(
         'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
@@ -165,7 +165,39 @@ def test_missing_account_or_field_never_fetches_values(
     ), bindings={"vault": account}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 1
     assert message in result.err
-    assert len(requests) == 1
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example",
+         {"values": "false", "credentialName": account}),
+    ]
+    core.device.type_secret.assert_not_awaited()
+
+
+@pytest.mark.parametrize("missing", ["account", "field", "mismatch"])
+def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, missing):
+    responses, requests = sdk
+    row = credential(value="unused-canary")
+    if missing == "field":
+        row["fields"] = []
+    if missing == "mismatch":
+        row["fields"][0]["fieldType"] = "username"
+    responses.extend([
+        (200, {"data": [credential()]}),
+        (200, {"data": [] if missing == "account" else [row]}),
+    ])
+    focus_device(core)
+    result = run_script(source(
+        'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
+        'await ctx.vault.type_field(ctx.device, "password")',
+    ), bindings={"vault": "work"}, extra_args=["--cloud", "--device-id", "dev-1"])
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.credentials credential field could not be read"
+    )
+    path = "/v1/credentials/packages/com.example"
+    assert package_reads(requests) == [
+        ("GET", path, {"values": "false", "credentialName": "work"}),
+        ("GET", path, {"credentialName": "work", "fieldType": "password"}),
+    ]
     core.device.type_secret.assert_not_awaited()
 
 
@@ -589,9 +621,9 @@ def test_task_deadline_starts_after_creation_returns():
 
 
 def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_script):
-    responses, _ = sdk
+    responses, requests = sdk
     payload = credential()
-    payload["fieldTypes"] = None
+    payload["fields"] = None
     payload["sensitive"] = "vault-secret"
     responses.append((200, {"data": [payload]}))
     result = run_script(source('vault: Credential = binding(package="com.example")'),
@@ -601,6 +633,10 @@ def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_scrip
         "NotAvailableError: ctx.vault binding could not be resolved"
     )
     assert "vault-secret" not in result.err + json.dumps(result.envelope)
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example",
+         {"values": "false", "credentialName": "work"}),
+    ]
 
 
 # run-scoped tasks (platform)
@@ -1599,8 +1635,9 @@ def test_platform_mailbox_denied_before_main(sdk, monkeypatch, run_script, many,
 def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, many, status):
     responses, requests = sdk
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
-    metadata = [credential()]
-    responses.append((status, {"data": metadata} if status == 200 else {"detail": "unavailable"}))
+    if many:
+        responses.append((200, {"data": [credential()]}))
+    responses.append((status, {"data": []} if status == 200 else {"detail": "unavailable"}))
     selected = ["work", "absent"] if many else "absent"
     kind = "list[Credential]" if many else "Credential"
     field = f'accounts: {kind} = binding(package="com.example")'
@@ -1610,7 +1647,10 @@ def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, ma
     missing = "credential not found for the declared package"
     reason = missing if status == 200 else f"API returned {status}"
     assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.accounts {reason}"
-    assert [r.url.path for r in requests] == ["/v1/credentials/packages/com.example/keys"]
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false", "credentialName": name})
+        for name in (selected if many else [selected])
+    ]
     assert requests[0].headers["authorization"] == "Bearer test-key"
 
 

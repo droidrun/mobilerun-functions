@@ -461,7 +461,10 @@ another_account: example-only
 
 `Credential` exposes the app package, account name and field names through `package`, `name`
 and `fields`. Each `await credential.type_field(device, field)` fetches just that field in the
-cloud and types it without returning or caching the value.
+cloud and types it without returning or caching the value. Cloud reads use
+`GET /v1/credentials/packages/{packageName}`. Metadata requests set `values=false` and include
+`credentialName` when checking a selected account. Each typing request sets both
+`credentialName` and `fieldType`. Linked 1Password and wallet accounts have empty field lists.
 It accepts only the run's own bound device. It observes the screen and refuses to type unless
 the bound package is the foreground app, as reported by `Observation.phone_state.package_name`;
 an unknown foreground app, the system UI, or a package that differs is refused. The runtime

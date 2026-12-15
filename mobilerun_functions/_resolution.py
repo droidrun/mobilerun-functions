@@ -96,11 +96,13 @@ async def _resolve(
                     continue
                 if local:
                     selection = selection[item.account_key]
-                if item.many:
+                if not item.many:
+                    value: Any = await store.get(selection)
+                elif local:
                     entries = await store.list()
-                    value: Any = [store.select(name, entries) for name in selection]
+                    value = [store.select(name, entries) for name in selection]
                 else:
-                    value = await store.get(selection)
+                    value = [await store.get(name) for name in selection]
             elif item.interface in (Mailbox, Mailboxes):
                 mailboxes = MailboxesAdapter(client, owner)
                 if item.interface is Mailboxes:
