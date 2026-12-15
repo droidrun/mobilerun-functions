@@ -170,7 +170,9 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
 def test_fake_credentials_list_fields_without_values_and_record_typing():
     login = FakeCredential("com.a", "main", ["user", "password"])
     credentials = FakeCredentials([login])
-    assert asyncio.run(credentials.list()) == [{"name": "main", "fields": ["user", "password"]}]
+    from mobilerun_functions import CredentialInfo
+
+    assert asyncio.run(credentials.list()) == [CredentialInfo("main", ["user", "password"])]
     selected = asyncio.run(credentials.get("main"))
     assert asyncio.run(selected.type_field(AsyncMock(spec=AsyncDevice), "password")) is None
     assert login.typed == [("com.a", "main", "password")]
@@ -252,7 +254,7 @@ class Ctx(Context):
 @script
 async def main(input: Input, ctx: Ctx) -> None:
     await ctx.mailbox.wait_for_code()
-    assert (await ctx.credentials.list())[0]["name"] == "m"
+    assert (await ctx.credentials.list())[0].name == "m"
     assert ctx.ai.base_url
 """
 

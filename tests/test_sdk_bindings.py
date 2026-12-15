@@ -103,10 +103,11 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")\n'
         'second: Credentials = binding(package="com.second")',
-        'print(await ctx.vault.list())\n    print((await ctx.second.get("other")).name)',
+        'print([(info.name, info.fields) for info in await ctx.vault.list()])'
+        '\n    print((await ctx.second.get("other")).name)',
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
-    assert result.out.splitlines() == ["[{'name': 'work', 'fields': ['password']}]", "other"]
+    assert result.out.splitlines() == ["[('work', ['password'])]", "other"]
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         ("GET", "/v1/credentials/packages/com.second",
@@ -1116,13 +1117,16 @@ def test_mailbox_collection_pages_and_selected_order(sdk, run_script):
     ])
     result = run_script(source(
         "pool: list[Mailbox]\ninboxes: Mailboxes",
-        "print([m.address for m in ctx.pool])\n    print(await ctx.inboxes.list())"
-        f'\n    print((await ctx.inboxes.get("{OTHER_MAILBOX_ID}")).address)',
+        "from mobilerun_functions import MailboxInfo\n    print([m.address for m in ctx.pool])"
+        "\n    boxes = await ctx.inboxes.list()"
+        "\n    assert all(isinstance(box, MailboxInfo) for box in boxes)"
+        "\n    print([(box.id, box.address, box.label) for box in boxes])"
+        "\n    print((await ctx.inboxes.get(boxes[1].id)).address)",
     ), bindings={"pool": [OTHER_MAILBOX_ID, MAILBOX_ID]})
     assert result.code == 0, result.err
     assert result.out.splitlines() == [
         "['other@example.test', 'example@example.test']",
-        str([{k: row[k] for k in ("id", "address", "label")} for row in (first, other)]),
+        str([(row["id"], row["address"], row["label"]) for row in (first, other)]),
         "other@example.test",
     ]
     assert [r.url.params.get("page") for r in requests] == [None, None, "1", "2", None]

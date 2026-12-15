@@ -6,7 +6,12 @@ com.example.app:
   work:
     password: example-only
 
-Since 0.3.0, flat entries are refused.
+Since 0.2.1, flat entries are refused.
+
+With collection slots named store and inboxes, read metadata by attribute:
+
+    accounts = [(info.name, info.fields) for info in await ctx.store.list()]
+    mailbox_ids = [box.id for box in await ctx.inboxes.list()]
 """
 
 from mobilerun_core import AsyncDevice

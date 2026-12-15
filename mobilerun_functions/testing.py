@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel
 
 from ._adapters.ai import AIAdapter
+from .bindings import CredentialInfo
 from .context import RunInfo
 from .errors import NotAvailableError
 from .results import ExecutionResult
@@ -109,10 +110,8 @@ class FakeCredentials:
     def __init__(self, entries: Iterable[FakeCredential]) -> None:
         self._entries = {entry.name: entry for entry in entries}
 
-    async def list(self) -> list[dict[str, Any]]:
-        return [
-            {"name": item.name, "fields": item.fields.copy()} for item in self._entries.values()
-        ]
+    async def list(self) -> list[CredentialInfo]:
+        return [CredentialInfo(item.name, item.fields.copy()) for item in self._entries.values()]
 
     async def get(self, name: str) -> FakeCredential:
         if name not in self._entries:

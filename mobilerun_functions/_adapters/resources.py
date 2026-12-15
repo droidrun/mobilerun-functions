@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from ..bindings import MailboxInfo
 from .owner import LoopOwner
 from .tasks import POLL_INTERVAL
 
@@ -15,14 +16,13 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-async def _list_mailboxes(client: Any) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
+async def _list_mailboxes(client: Any) -> list[MailboxInfo]:
+    result: list[MailboxInfo] = []
     page = 1
     while True:
         response = await client.mailboxes.list(page=page)
         result.extend(
-            {"id": str(item.id), "address": item.address, "label": item.label}
-            for item in response.items
+            MailboxInfo(str(item.id), item.address, item.label) for item in response.items
         )
         if not response.pagination.has_next:
             return result
@@ -34,7 +34,7 @@ class MailboxesAdapter:
         self._client = client
         self._owner = owner
 
-    async def list(self) -> list[dict[str, Any]]:
+    async def list(self) -> list[MailboxInfo]:
         return await self._owner.run(_list_mailboxes(self._client))
 
     async def get(self, id: str) -> MailboxAdapter:

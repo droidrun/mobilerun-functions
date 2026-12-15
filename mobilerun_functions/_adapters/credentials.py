@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from ..bindings import CredentialInfo
 from ..errors import NotAvailableError
 from .owner import LoopOwner
 from .tasks import _path
@@ -61,29 +62,29 @@ class CredentialsAdapter:
         rows: list[dict[str, Any]] = response["data"]
         return rows
 
-    async def _metadata(self, name: str | None = None) -> list[dict[str, Any]]:
+    async def _metadata(self, name: str | None = None) -> list[CredentialInfo]:
         if self.path is not None:
             entries = await self._entries()
-            return [{"name": item.name, "fields": list(item.fields)} for item in entries]
+            return [CredentialInfo(item.name, list(item.fields)) for item in entries]
         params = {"values": "false"}
         if name is not None:
             params["credentialName"] = name
         rows = await self._package(**params)
         return [
-            {"name": row["credentialName"], "fields": [f["fieldType"] for f in row["fields"]]}
+            CredentialInfo(row["credentialName"], [f["fieldType"] for f in row["fields"]])
             for row in rows
         ]
 
-    async def list(self) -> list[dict[str, Any]]:
+    async def list(self) -> list[CredentialInfo]:
         return await self._metadata()
 
     async def get(self, name: str) -> CredentialAdapter:
         return self.select(name, await self._metadata(name))
 
-    def select(self, name: str, entries: builtins.list[dict[str, Any]]) -> CredentialAdapter:
+    def select(self, name: str, entries: builtins.list[CredentialInfo]) -> CredentialAdapter:
         for entry in entries:
-            if entry["name"] == name:
-                return CredentialAdapter(self, name, entry["fields"])
+            if entry.name == name:
+                return CredentialAdapter(self, name, entry.fields)
         raise NotAvailableError("credentials", "credential not found for the declared package")
 
     async def _value(self, name: str, field: str) -> str:

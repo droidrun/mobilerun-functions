@@ -391,7 +391,10 @@ def test_file_credentials_metadata_never_returns_values(tmp_path, run_script):
     path.chmod(0o600)
     script = source(
         'vault: Credentials = binding(package="com.example")',
-        'print(await ctx.vault.list())',
+        'from mobilerun_functions import CredentialInfo\n'
+        '    info, = await ctx.vault.list()\n'
+        '    assert isinstance(info, CredentialInfo) and not hasattr(info, "value")\n'
+        '    print(info.name, info.fields, repr(info))',
     )
     result = run_script(script, extra_args=file_args(path))
     assert result.code == 0, result.err
@@ -421,12 +424,12 @@ def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
     path.chmod(0o600)
     script = source(
         'vault: Credentials = binding(package="com.example")',
-        'print(asyncio.run(ctx.vault.list()))',
+        'print(asyncio.run(ctx.vault.list())[0].name)',
         before="\nimport asyncio\n",
     ).replace("async def main", "def main")
     result = run_script(script, extra_args=file_args(path))
     assert result.code == 0, result.err
-    assert result.out == "[{'name': 'work', 'fields': ['password']}]\n"
+    assert result.out == "work\n"
 
 
 def test_missing_yaml_reports_install_extra(tmp_path, monkeypatch, run_script):
@@ -451,10 +454,10 @@ def test_file_credentials_bind_to_the_declared_package_only(tmp_path, run_script
     path.chmod(0o600)
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")',
-        'print(await ctx.vault.list())',
+        'print([(info.name, info.fields) for info in await ctx.vault.list()])',
     ), extra_args=file_args(path))
     assert result.code == 0, result.err
-    assert result.out == "[{'name': 'work', 'fields': ['password']}]\n"
+    assert result.out == "[('work', ['password'])]\n"
     assert "other-secret-value" not in result.out + result.err + json.dumps(result.envelope)
 
 

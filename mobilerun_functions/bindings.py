@@ -17,6 +17,21 @@ if TYPE_CHECKING:
 T = TypeVar("T", bound=BaseModel)
 
 
+@dataclass(frozen=True)
+class CredentialInfo:
+    """An account name and its field names, without values."""
+
+    name: str
+    fields: list[str]
+
+
+@dataclass(frozen=True)
+class MailboxInfo:
+    id: str
+    address: str | None
+    label: str | None
+
+
 class Credential(Protocol):
     """One selected account. Only field names are visible."""
 
@@ -32,14 +47,14 @@ class Credential(Protocol):
 class Credentials(Protocol):
     """Credentials of the package declared with `binding(package=...)`."""
 
-    async def list(self) -> list[dict[str, Any]]: ...
+    async def list(self) -> list[CredentialInfo]: ...
     async def get(self, name: str) -> Credential: ...
 
 
 class Mailboxes(Protocol):
     """All mailboxes available to the run."""
 
-    async def list(self) -> list[dict[str, Any]]: ...
+    async def list(self) -> list[MailboxInfo]: ...
     async def get(self, id: str) -> Mailbox: ...
 
 

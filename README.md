@@ -319,7 +319,7 @@ partial result, and use `ctx.state` to carry data to the next run.
 
 ## Context reference
 
-### Bindings contract (0.3.0rc1)
+### Bindings contract (0.2.1rc1)
 
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
@@ -420,9 +420,10 @@ Before calling `main`, the runtime retrieves each selected mailbox by ID and che
 against its package’s metadata using the run key. If any selection is missing or inaccessible,
 the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
 Collections load on demand and need no selection.
-Use `await ctx.inboxes.list()` for records with `id`, `address`
-and `label`, then `await ctx.inboxes.get(id)` for a mailbox. Use `await ctx.store.list()` for
-records with `name` and `fields`, then `await ctx.store.get(name)` for a credential.
+Use `await ctx.inboxes.list()` for frozen `MailboxInfo` records with `box.id`, `box.address`
+and `box.label`, then `await ctx.inboxes.get(box.id)` for a mailbox. Use `await ctx.store.list()`
+for frozen `CredentialInfo` records with `info.name` and `info.fields`, then
+`await ctx.store.get(info.name)` for a credential.
 Tests can pass lists directly by slot name, such as `accounts=[login]`.
 
 To use a private local file, replace the credential entries with these references.
@@ -448,7 +449,7 @@ the function. Both `--cloud` and the platform's `MOBILERUN_FUNCTIONS_ENV=cloud` 
 adapters and accept only cloud references. Select a device separately with `--device-id`.
 
 The local credentials file follows the cloud structure of package → credential name → fields.
-Each slot sees only the package declared in its binding. Since 0.3.0, flat entries are refused.
+Each slot sees only the package declared in its binding. Since 0.2.1, flat entries are refused.
 Move each account under its package and name each field explicitly. Use `chmod 600` to keep
 the file private.
 
