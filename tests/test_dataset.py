@@ -127,7 +127,9 @@ def test_buffer_rejects_invalid_items_without_leaking_values(run_script):
 
 
 def test_buffer_limit_counts_multibyte_utf8(run_script, monkeypatch):
-    monkeypatch.setattr("mobilerun_functions.dataset.DATASET_MAX_BYTES", _line_bytes(1))
+    monkeypatch.setattr(
+        "mobilerun_functions._internal.files.dataset.DATASET_MAX_BYTES", _line_bytes(1)
+    )
     r = run_script(ds_script('ctx.dataset.push(Item(id="é"))'))
     assert r.code == 1 and r.envelope["error"]["code"] == "dataset_too_large"
 
@@ -428,7 +430,7 @@ class _Interrupting:
 
 
 def test_an_interrupted_append_leaves_only_complete_lines(tmp_path):
-    from mobilerun_functions.dataset import DatasetFile
+    from mobilerun_functions._internal.files.dataset import DatasetFile
 
     df = DatasetFile(tmp_path / "d.jsonl")
     df.append('{"id":"a"}')
@@ -449,7 +451,7 @@ def test_concurrent_appends_cannot_exceed_the_limit(tmp_path):
     import threading
 
     from mobilerun_functions import DatasetTooLargeError
-    from mobilerun_functions.dataset import DatasetFile
+    from mobilerun_functions._internal.files.dataset import DatasetFile
 
     df = DatasetFile(tmp_path / "d.jsonl")
     df._fh = _Interrupting(df._fh, delay=0.2)

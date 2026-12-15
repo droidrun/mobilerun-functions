@@ -16,6 +16,9 @@ pip install mobilerun-functions
 
 For device control add the extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[ai]` (`openai>=3,<4`).
 
+Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
+`mobilerun_functions._internal` is private and may change without notice.
+
 ## Hello
 
 Create a working script and inspect its contract:
@@ -97,7 +100,7 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` has a fake for the non-device ports and works after a bare
+`mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
 `FakeProxy`, `FakeCredential(package, name, fields)` (records
 `(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
@@ -151,7 +154,9 @@ envelope = run_script(
 assert envelope["ok"] is True
 ```
 
-A script that uses every port runs the same way, with only the adapters swapped:
+For a separate `signup.py` sample that uses these ports, swap the adapters as below.
+This sample asks Tasks to "Check the confirmation" and does not call the AI client;
+`examples/bindings.py` demonstrates a different task sequence and an AI call:
 
 ```python
 from unittest.mock import AsyncMock
@@ -264,7 +269,7 @@ this run wrote. Without it, `result` holds `{"items": [...]}` with pushed items 
 then returned items. Returning `None` for `Dataset[Item]` publishes the pushed items,
 including an empty dataset when nothing was pushed. This also applies to `Dataset[Item] | None`.
 Static checking accepts models and dictionaries for `push`; the precise `Item` shape is checked
-at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions.dataset`
+at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions`
 to `Context(..., dataset=...)`.
 
 Instead of pushing, return the items together:
@@ -319,7 +324,7 @@ partial result, and use `ctx.state` to carry data to the next run.
 
 ## Context reference
 
-### Bindings contract (0.2.1rc1)
+### Bindings contract
 
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
@@ -446,10 +451,10 @@ python -m mobilerun_functions run function.py --input-file in.json --result-file
   --bindings-file bindings.yaml
 ```
 
-Mailbox and cloud credential access use `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
-(default `https://api.mobilerun.ai/v1` for CLI runs). The runner captures these before importing
-the function. Both `--cloud` and the platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud
-adapters and accept only cloud references. Select a device separately with `--device-id`.
+Every cloud call in a local run uses `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
+(default `https://api.mobilerun.ai/v1`): mailbox, credentials, a `--device-target cloud` device,
+Tasks and AI. The runner captures these before importing the function. Both `--cloud` and the
+platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud adapters and accept only cloud references. Select a device separately with `--device-id`.
 
 The local credentials file follows the cloud structure of package → credential name → fields.
 Each slot sees only the package declared in its binding. Since 0.2.1, flat entries are refused.
@@ -602,14 +607,15 @@ async def main(input: Input, ctx: Context) -> Output:
 - The run's key never goes to the storage address, and redirects from it are not followed.
 
 Outside a hosted run (`run` without the platform, also with `--cloud`) nothing reaches the
-platform. `ctx.files` and `ctx.artifacts` are local sinks that record what the script does:
+platform. Uploads record every call, even when an idempotency key is repeated. `ctx.files`
+and `ctx.artifacts` are local sinks that record what the script does:
 `ctx.files.uploads` holds each `RecordedUpload(file, data, path)` and `ctx.artifacts.added`
 the `ArtifactRef`s. Their File ids are `local-1`, `local-2`, ... and never look like platform
 ids; `ctx.artifacts.add` records any id you give it without checking it. `--files-dir DIR`
 also writes each upload to `DIR/<id>-<name>` (the folder must exist). A `Context(RunInfo())`
 you build in your own tests has the same sinks.
 
-### Legacy Context
+### Context members
 
 
 | Member | Behaviour |
@@ -790,7 +796,8 @@ only (`{"path": "items.0.name", "message": "string_type"}`), never input values.
 
 Both envelopes also carry `"input"`: the input the entry point received, after validation and
 defaults (`model_dump(mode="json", by_alias=True)` of the `Input` model, so a field left out of
-the input file shows its default, and keys are the names `inputSchema` lists). It is there
+the input file shows its default). Echoed keys use serialization aliases; `inputSchema`
+uses validation aliases, which may differ. It is there
 whenever the input validated: also for a failed or cancelled run, never for `input_invalid` and
 never when there is no result file. It can contain the values the platform passed in.
 `input` is omitted when it is larger than 64 KiB or not representable as JSON; the run itself is

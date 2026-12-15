@@ -11,9 +11,9 @@ from mobilerun_functions import (
     ERROR_MESSAGE_MAX_CHARS,
     RESULT_MAX_BYTES,
     STATE_MAX_BYTES,
-    cli,
 )
-from mobilerun_functions._io import atomic_write_text
+from mobilerun_functions._internal import cli
+from mobilerun_functions._internal.run.io import atomic_write_text
 
 
 def test_success(run_script):
@@ -266,7 +266,7 @@ RUN_INFO = (
 def test_cli_help_without_httpx():
     code = (
         "import sys; sys.modules['httpx'] = None\n"
-        "from mobilerun_functions.cli import main; main(['--help'])"
+        "from mobilerun_functions._internal.cli import main; main(['--help'])"
     )
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -276,7 +276,7 @@ BASE_INSTALL_DRIVER = """
 import sys
 for name in sys.argv[1].split(","):
     sys.modules[name] = None
-from mobilerun_functions.cli import main
+from mobilerun_functions._internal.cli import main
 try:
     main(["--help"])
 except SystemExit as help_exit:
@@ -793,3 +793,34 @@ def test_run_info_has_no_resource_fields():
     from mobilerun_functions import RunInfo
 
     assert not {"mailbox_id", "proxy"} & set(RunInfo.__dataclass_fields__)
+
+
+def test_runner_fault_public_imports_are_identical():
+    from mobilerun_functions import DatasetSink, RunnerFault, __version__
+    from mobilerun_functions._internal.api.errors import RunnerFault as ErrorFault
+    from mobilerun_functions._internal.files.dataset import DatasetSink as Sink
+    from mobilerun_functions._internal.run.runner import RunnerFault as RunnerFaultCompat
+
+    assert RunnerFault is ErrorFault is RunnerFaultCompat
+    assert DatasetSink is Sink
+    assert __version__ == "0.2.1rc1"
+
+
+def test_not_available_error_keeps_normalized_reason():
+    from mobilerun_functions import NotAvailableError
+
+    error = NotAvailableError("login", "needs a binding")
+    assert error.reason == "needs a binding"
+    assert str(error) == "ctx.login needs a binding"
+    assert NotAvailableError("login").reason == "is not available in this SDK version"
+
+
+def test_dataset_item_error_preserves_explicit_null_details(run_script):
+    result = run_script(script_source(
+        'from mobilerun_functions import DatasetItemInvalidError\n'
+        'raise DatasetItemInvalidError("invalid item", None)'
+    ))
+    assert result.code == 1
+    assert result.envelope["error"] == {
+        "code": "output_invalid", "message": "invalid item", "retryable": False, "details": None,
+    }

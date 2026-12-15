@@ -1,5 +1,6 @@
 """The README agrees with the code."""
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 from mobilerun_functions import (
     RESERVED_ERROR_CODES,
 )
-from mobilerun_functions._check import INSPECT_ERROR_CODES
+from mobilerun_functions._internal.script.check import INSPECT_ERROR_CODES
 
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text()
@@ -29,7 +30,7 @@ def test_readme_lists_exactly_the_inspect_codes():
 
 
 def test_the_script_format_example_is_a_valid_script(tmp_path, capsys):
-    from mobilerun_functions import cli
+    from mobilerun_functions._internal import cli
 
     section = README.split("## Hello")[1].split("## Test a script")[0]
     example = re.search(r"```python\n(.*?)```", section, re.S)
@@ -42,7 +43,7 @@ def test_the_script_format_example_is_a_valid_script(tmp_path, capsys):
 
 
 def test_the_readme_sample_is_a_valid_script(tmp_path, capsys):
-    from mobilerun_functions import cli
+    from mobilerun_functions._internal import cli
 
     section = README.split("### Dataset example")[1].split("## Context reference")[0]
     sample = re.search(r"```python\n(.*?)```", section, re.S)
@@ -82,3 +83,20 @@ def test_readme_state_example_runs_twice(run_script):
     second = run_script(source, state=first.envelope["state"])
     assert first.envelope["result"] == {"count": 1}
     assert second.envelope["result"] == {"count": 2}
+
+
+
+def test_readme_and_examples_use_only_public_import_paths():
+    samples = re.findall(r"```python\n(.*?)```", README, re.S)
+    samples.extend(path.read_text() for path in (ROOT / "examples").rglob("*.py"))
+    for sample in samples:
+        for node in ast.walk(ast.parse(sample)):
+            if isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            else:
+                continue
+            for module in modules:
+                if module.startswith("mobilerun_functions"):
+                    assert module in {"mobilerun_functions", "mobilerun_functions.testing"}
