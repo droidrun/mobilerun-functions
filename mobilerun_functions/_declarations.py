@@ -16,7 +16,13 @@ from .errors import EntryPointError
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
 SINGULAR = (Credential, Mailbox)
-SLOTS = (*SINGULAR, Credentials, Mailboxes)
+CREDENTIAL_KINDS = (Credential, Credentials)
+MAILBOX_KINDS = (Mailbox, Mailboxes)
+KIND: dict[type, str] = {
+    Mailbox: "mailbox", Credential: "credential",
+    Mailboxes: "mailboxes", Credentials: "credentials",
+}
+SLOTS = tuple(KIND)
 INTERFACES = (*SLOTS, Proxy, Tasks, AI)
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
@@ -56,10 +62,6 @@ class Declaration:
     @property
     def slot(self) -> bool:
         return self.interface in SLOTS
-
-    @property
-    def account_key(self) -> str:
-        return "accounts" if self.many else "account"
 
 
 def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
@@ -104,7 +106,7 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
 
 
 def _validate_options(name: str, interface: type, options: Binding) -> None:
-    if interface in (Credential, Credentials):
+    if interface in CREDENTIAL_KINDS:
         valid_package = isinstance(options.package, str) and options.package.strip()
         if not valid_package:
             raise EntryPointError(f'{name}: {interface.__name__} requires binding(package="...")')
@@ -120,7 +122,7 @@ def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     for item in items:
         if not item.slot:
             continue
-        slot = {"name": item.name, "kind": item.interface.__name__.lower(), "many": item.many}
+        slot = {"name": item.name, "kind": KIND[item.interface], "many": item.many}
         if item.options.package is not None:
             slot["package"] = item.options.package
             packages.add(item.options.package)
@@ -128,7 +130,7 @@ def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     return {
         "device": declares_device(interfaces),
         "credentials": sorted(packages),
-        "mailbox": bool(interfaces.intersection((Mailbox, Mailboxes))),
+        "mailbox": bool(interfaces.intersection(MAILBOX_KINDS)),
         "slots": slots,
         "proxy": Proxy in interfaces,
         "tasks": Tasks in interfaces,

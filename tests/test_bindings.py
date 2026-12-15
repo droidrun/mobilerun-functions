@@ -91,8 +91,6 @@ store: Credentials = binding(package="com.x")
 
 @pytest.mark.parametrize("fields,body,hint", [
     ('email: Mailbox = binding(label="work")', "pass", "--bindings-file"),
-    ('store: Credentials = binding(package="app")', 'await ctx.store.type_field(d, "p")',
-     "Credential"),
 ])
 def test_old_forms_have_repairs(inspect_source, fields, body, hint):
     code, out, _ = inspect_source(source(fields, body))
@@ -336,13 +334,6 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
     assert result.out == "app one ['two', 'one'] []\n['user']\n"
 
 
-def test_removed_file_flag_names_replacement(run_script, capsys):
-    with pytest.raises(SystemExit) as exc:
-        run_script(source("pass"), extra_args=["--credentials-file", "old.yaml"])
-    assert exc.value.code == 64
-    assert "--bindings-file" in capsys.readouterr().err.splitlines()[-1]
-
-
 @pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
 def test_subclass_can_override_a_mailbox_slot(inspect_source, annotation, many):
     parent = "\nclass Parent(Context):\n    signup: Mailbox\n"
@@ -368,3 +359,12 @@ def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, ru
     )
     assert result.code == 0, result.err
     assert result.out == "work\n"
+
+
+def test_binding_rejects_removed_and_unknown_keywords():
+    from mobilerun_functions import EntryPointError, binding
+
+    with pytest.raises(EntryPointError, match=r"binding\(label=\.\.\.\) was removed"):
+        binding(label="work")
+    with pytest.raises(TypeError):
+        binding(unknown="value")

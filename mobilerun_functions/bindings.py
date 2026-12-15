@@ -109,6 +109,12 @@ class Binding:
     package: str | None = None
 
 
-def binding(*, package: str | None = None) -> Any:
+def binding(*, package: str | None = None, **kwargs: Any) -> Any:
     """Declare the app package for a credential slot."""
-    return Binding(package=package)
+    if "label" in kwargs:
+        from .errors import EntryPointError
+
+        error = EntryPointError("binding(label=...) was removed")
+        error.hint = "Declare a Mailbox and supply its id in --bindings-file."
+        raise error
+    return Binding(package=package, **kwargs)

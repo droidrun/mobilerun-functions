@@ -34,8 +34,6 @@ DEVICE_PLATFORMS = get_args(DevicePlatform)
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         # argparse exits 2 by default, which `run` uses for invalid input.
-        if "--credentials-file" in message:
-            message = "replace --credentials-file with --bindings-file PATH (a slot mapping)"
         self.print_usage(sys.stderr)
         sys.stderr.write(f"{self.prog}: error: {message}\n")
         raise SystemExit(EXIT_RUNNER_FAULT)
