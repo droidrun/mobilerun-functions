@@ -11,7 +11,7 @@ import asyncio
 import json
 import warnings
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 from mobilerun_core import AsyncDevice, Secret
@@ -208,11 +208,42 @@ def refusal(guard: CredentialAdapter, device: Any) -> str:
 def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
     device = mock_device()
     asyncio.run(adapter(device).type_field(device, "password"))
-    device.observe.assert_awaited_once_with(screenshot=False)
+    assert device.observe.await_args_list == [call(screenshot=False)] * 2
     (secret,), kwargs = device.type_secret.await_args
     assert isinstance(secret, Secret) and secret.reveal() == PASSWORD and kwargs == {}
     device.type.assert_not_awaited()
     assert PASSWORD not in repr(device.mock_calls)
+
+
+def test_foreground_change_during_fetch_prevents_typing():
+    device = mock_device()
+    changed = mock_device(package="com.other").observe.return_value
+    login = adapter(device)
+
+    async def fetch(*args, **kwargs):
+        device.observe.return_value = changed
+        return {"data": {"value": PASSWORD}}
+
+    login._store._client.get.side_effect = fetch
+    assert refusal(login, device) == f"ctx.credentials {NOT_FOREGROUND}"
+    login._store._client.get.assert_awaited_once()
+    device.type_secret.assert_not_awaited()
+
+
+def test_failed_typing_traceback_has_no_plaintext():
+    device = mock_device()
+    device.type_secret.side_effect = RuntimeError("typing failed")
+    with pytest.raises(NotAvailableError, match=REJECTED) as refused:
+        asyncio.run(adapter(device).type_field(device, "password"))
+    device.type_secret.assert_awaited_once()
+    traceback = refused.value.__traceback__
+    while traceback is not None:
+        leaked = any(
+            isinstance(value, str) and value == PASSWORD
+            for value in traceback.tb_frame.f_locals.values()
+        )
+        assert not leaked
+        traceback = traceback.tb_next
 
 
 def test_the_adapter_refuses_another_device_even_with_valid_focus():

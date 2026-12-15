@@ -78,9 +78,9 @@ def _check_slots(tree: ast.Module, entry: EntryPoint) -> None:
     slots = {item.name for item in entry.bindings if item.slot}
     stores = {item.name for item in entry.bindings if item.interface is Credentials}
     classes = {cls.__name__ for cls in entry.context_model.__mro__}
-    seen = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name in classes:
+            seen = set()
             for field in node.body:
                 if not isinstance(field, ast.AnnAssign) or not isinstance(field.target, ast.Name):
                     continue

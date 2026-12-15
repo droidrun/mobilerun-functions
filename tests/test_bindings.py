@@ -341,3 +341,30 @@ def test_removed_file_flag_names_replacement(run_script, capsys):
         run_script(source("pass"), extra_args=["--credentials-file", "old.yaml"])
     assert exc.value.code == 64
     assert "--bindings-file" in capsys.readouterr().err.splitlines()[-1]
+
+
+@pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
+def test_subclass_can_override_a_mailbox_slot(inspect_source, annotation, many):
+    parent = "\nclass Parent(Context):\n    signup: Mailbox\n"
+    script = source(f"signup: {annotation}", before=parent)
+    code, out, err = inspect_source(script.replace("class Ctx(Context)", "class Ctx(Parent)"))
+    assert code == 0, err
+    assert json.loads(out)["requires"]["slots"] == [
+        {"name": "signup", "kind": "mailbox", "many": many}
+    ]
+
+
+def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, run_script):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "conf"
+    config.mkdir()
+    credentials = config / "credentials.yaml"
+    credentials.write_text("app: {work: {user: example}}")
+    credentials.chmod(0o600)
+    (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: work}")
+    result = run_script(
+        source('sender: Credential = binding(package="app")', "print(ctx.sender.name)"),
+        extra_args=["--bindings-file", "conf/bindings.yaml"],
+    )
+    assert result.code == 0, result.err
+    assert result.out == "work\n"

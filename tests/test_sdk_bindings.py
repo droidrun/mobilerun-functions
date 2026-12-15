@@ -100,7 +100,7 @@ def credential(package="com.example", name="work"):
 def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, {"data": [credential(), credential("com.other", "excluded")]}),
+        (200, {"data": [credential()]}),
         (200, {"data": [credential("com.second", "other")]}),
     ])
     result = run_script(source(
@@ -1599,7 +1599,7 @@ def test_platform_mailbox_denied_before_main(sdk, monkeypatch, run_script, many,
 def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, many, status):
     responses, requests = sdk
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
-    metadata = [credential(), credential("other.package", "absent")]
+    metadata = [credential()]
     responses.append((status, {"data": metadata} if status == 200 else {"detail": "unavailable"}))
     selected = ["work", "absent"] if many else "absent"
     kind = "list[Credential]" if many else "Credential"

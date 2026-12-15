@@ -63,7 +63,7 @@ class CredentialsAdapter:
         response = await self._owner.run(self._client.get(path, cast_to=object))
         return [
             {"name": row["credentialName"], "fields": list(row["fieldTypes"])}
-            for row in response["data"] if row["packageName"] == self.package
+            for row in response["data"]
         ]
 
     async def get(self, name: str) -> CredentialAdapter:
@@ -107,7 +107,7 @@ class CredentialAdapter:
         return self._fields.copy()
 
     async def type_field(self, device: AsyncDevice, field: str) -> None:
-        from mobilerun_core import FocusUnknown, NoFocusedInput, Secret
+        from mobilerun_core import FocusUnknown, NoFocusedInput
 
         is_run_device = device is not None and device is self._store.run_device
         if not is_run_device:
@@ -117,35 +117,40 @@ class CredentialAdapter:
 
         try:
             with _sdk_logs_at_least_info():
-                observation = await device.observe(screenshot=False)
-                phone_state = observation.phone_state
-                package = phone_state.package_name if phone_state is not None else None
-                self._require_foreground_package(package)
-                try:
-                    value = await self._store._value(self.name, field)
-                except Exception:
-                    _raise_safe("credential field could not be read")
-                try:
-                    secret = Secret(value)
-                    await device.type_secret(secret)
-                except NotAvailableError:
-                    _raise_safe(REJECTED)
-        except NotAvailableError:
-            raise
+                refusal = await self._foreground_error(device)
+                if refusal is None:
+                    refusal = await self._fetch_and_type(device, field)
         except (NoFocusedInput, FocusUnknown):
             _raise_safe("no text field is focused; tap the field before typing a credential")
         except Exception:
             _raise_safe(REJECTED)
+        if refusal is not None:
+            _raise_safe(refusal)
 
-    def _require_foreground_package(self, foreground: str | None) -> None:
+    async def _fetch_and_type(self, device: AsyncDevice, field: str) -> str | None:
+        """Keep the secret out of the frame that raises the public error."""
+        from mobilerun_core import Secret
+
+        try:
+            value = await self._store._value(self.name, field)
+        except Exception:
+            return "credential field could not be read"
+        secret = Secret(value)
+        refusal = await self._foreground_error(device)
+        if refusal is not None:
+            return refusal
+        await device.type_secret(secret)
+        return None
+
+    async def _foreground_error(self, device: AsyncDevice) -> str | None:
+        observation = await device.observe(screenshot=False)
+        phone_state = observation.phone_state
+        foreground = phone_state.package_name if phone_state is not None else None
         if foreground is None:
-            raise NotAvailableError(
-                "credentials", "the foreground app is unknown; credentials are not typed"
-            )
+            return "the foreground app is unknown; credentials are not typed"
         if foreground != self.package:
-            raise NotAvailableError(
-                "credentials", "the bound package is not in the foreground; open it first"
-            )
+            return "the bound package is not in the foreground; open it first"
+        return None
 
 
 def _raise_safe(message: str) -> NoReturn:

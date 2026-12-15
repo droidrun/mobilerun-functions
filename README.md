@@ -433,6 +433,7 @@ accounts: {file: credentials.yaml, accounts: [work, shop]}
 store: {file: credentials.yaml}
 ```
 
+Relative `file` paths start in the directory containing the bindings file.
 Keep values out of the bindings file. Unknown slots and inline credential objects are refused.
 For a local script using only these three credential fields, run
 
@@ -463,7 +464,8 @@ and `fields`. Each `await credential.type_field(device, field)` fetches just tha
 cloud and types it without returning or caching the value.
 It accepts only the run's own bound device. It observes the screen and refuses to type unless
 the bound package is the foreground app, as reported by `Observation.phone_state.package_name`;
-an unknown foreground app, the system UI, or a package that differs is refused. It then types
+an unknown foreground app, the system UI, or a package that differs is refused. The runtime
+checks the foreground app before fetching the field and again immediately before typing
 through mobilerun-core's protected input (`type_secret`), which checks again, on a fresh read of
 the screen, that an editable field is focused and types without humanization. When the device or
 its backend cannot confirm a focused field (for example a legacy tree), the call is refused; there

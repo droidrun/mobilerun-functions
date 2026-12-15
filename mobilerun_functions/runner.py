@@ -251,7 +251,8 @@ def _read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str
     if path is None:
         return {}
     try:
-        raw = Path(path).read_text(encoding="utf-8")
+        config = Path(path).expanduser().absolute()
+        raw = config.read_text(encoding="utf-8")
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
@@ -275,6 +276,10 @@ def _read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str
             local_source = not cloud and item.options.package and _reference(value.get("file"))
             if not local_source:
                 raise RunnerFault(invalid)
+            try:
+                value["file"] = str(config.parent / Path(value["file"]).expanduser())
+            except RuntimeError:
+                raise RunnerFault(invalid) from None
             if not singular:
                 if value.keys() != {"file"}:
                     raise RunnerFault(invalid)
