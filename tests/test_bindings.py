@@ -8,7 +8,7 @@ PRELUDE = '''
 from pydantic import BaseModel
 from mobilerun_core import AsyncDevice
 from mobilerun_functions import (
-    Context, Credentials, AI, Mailbox, Proxy, Tasks, binding, script,
+    Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxy, Tasks, binding, script,
 )
 
 class Input(BaseModel):
@@ -41,6 +41,13 @@ def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
         "proxy": True,
         "tasks": True,
         "ai": True,
+        "slots": [
+            {"name": "netflix", "kind": "credentials", "many": False,
+             "package": "com.netflix.mediaclient"},
+            {"name": "gmail", "kind": "credentials", "many": False,
+             "package": "com.google.android.gm"},
+            {"name": "email", "kind": "mailbox", "many": False},
+        ],
     }
     assert set(document["inputSchema"]["properties"]) == {"mailbox_id", "proxy_id"}
     assert "format" not in document["inputSchema"]["properties"]["mailbox_id"]
@@ -57,20 +64,40 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
 
 
-def test_requires_emits_the_mailbox_label_only_when_declared(inspect_source):
-    base = {
-        "device": False, "credentials": [], "mailbox": True, "proxy": False, "tasks": False,
-        "ai": False,
+def test_all_slot_shapes_share_a_package(inspect_source):
+    fields = """
+signup: Mailbox
+pool: list[Mailbox]
+inboxes: Mailboxes
+sender: Credential = binding(package="com.x")
+accounts: list[Credential] = binding(package="com.x")
+store: Credentials = binding(package="com.x")
+"""
+    code, out, err = inspect_source(source(fields.strip()))
+    assert code == 0, err
+    assert json.loads(out)["requires"] == {
+        "device": False, "credentials": ["com.x"], "mailbox": True,
+        "proxy": False, "tasks": False, "ai": False,
+        "slots": [
+            {"name": "signup", "kind": "mailbox", "many": False},
+            {"name": "pool", "kind": "mailbox", "many": True},
+            {"name": "inboxes", "kind": "mailboxes", "many": False},
+            {"name": "sender", "kind": "credential", "many": False, "package": "com.x"},
+            {"name": "accounts", "kind": "credential", "many": True, "package": "com.x"},
+            {"name": "store", "kind": "credentials", "many": False, "package": "com.x"},
+        ],
     }
-    cases = {
-        "email: Mailbox": base,
-        "email: Mailbox = binding()": base,
-        'email: Mailbox = binding(label="signup")': {**base, "mailboxLabel": "signup"},
-    }
-    for declaration, expected in cases.items():
-        code, out, err = inspect_source(source(declaration))
-        assert code == 0, err
-        assert json.loads(out)["requires"] == expected
+
+
+@pytest.mark.parametrize("fields,body,hint", [
+    ('email: Mailbox = binding(label="work")', "pass", "--bindings-file"),
+    ('store: Credentials = binding(package="app")', 'await ctx.store.type_field(d, "p")',
+     "Credential"),
+])
+def test_old_forms_have_repairs(inspect_source, fields, body, hint):
+    code, out, _ = inspect_source(source(fields, body))
+    assert code == 3
+    assert hint in json.loads(out)["error"]["repair"]["hint"]
 
 
 @pytest.mark.parametrize("signature", ["input: Input", "input: Input, ctx: Context"])
@@ -81,7 +108,7 @@ def test_legacy_and_no_context_require_nothing(inspect_source, signature):
     assert code == 0
     assert json.loads(out)["requires"] == {
         "device": False, "credentials": [], "mailbox": False, "proxy": False, "tasks": False,
-        "ai": False,
+        "ai": False, "slots": [],
     }
 
 
@@ -102,25 +129,19 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
 @pytest.mark.parametrize("fields,message", [
     ("phone: AsyncDevice\nsecond: AsyncDevice", "at most one AsyncDevice"),
     ("phone: AsyncDevice\na: Tasks\nb: Tasks", "at most one Tasks"),
-    ("a: Mailbox\nb: Mailbox", "at most one Mailbox"),
+    ("a: Mailbox\na: Mailbox", "duplicate slot"),
     ("phone: AsyncDevice\na: Proxy\nb: Proxy", "at most one Proxy"),
     ("a: AI\nb: AI", "at most one AI"),
     ("ai: AI = binding(package='pkg')", "accepts only binding()"),
-    ("email: Mailbox = binding(package='pkg')", 'accepts only binding() or binding(label="...")'),
-    ("email: Mailbox = binding(package='pkg', label='x')", "email: Mailbox accepts only"),
-    ("email: Mailbox = binding(label='')", "email: Mailbox label must be a non-empty string"),
-    ("email: Mailbox = binding(label=5)", "email: Mailbox label must be a non-empty string"),
-    ("vault: Credentials = binding(package='pkg', label='x')",
-     'vault: Credentials accepts only binding(package="...")'),
-    ("phone: AsyncDevice = binding(label='x')", "phone: AsyncDevice accepts only binding()"),
-    ("phone: AsyncDevice\nproxy: Proxy = binding(label='x')",
-     "proxy: Proxy accepts only binding()"),
+    ("email: Mailbox = binding(package='pkg')", "accepts only binding()"),
+    ("pool: list[Mailboxes]", "declare the interface"),
+    ("store: list[Credentials]", "declare the interface"),
+    ("login: Credential", "requires binding"),
+    ("pool: list[Credential]", "requires binding"),
     ("phone: AsyncDevice\nproxy: Proxy = binding(package='pkg')",
      "proxy: Proxy accepts only binding()"),
     ("tasks: Tasks", "tasks: requires an AsyncDevice binding"),
     ("vault: Credentials", 'Credentials requires binding(package="...")'),
-    ('a: Credentials = binding(package="pkg")\nb: Credentials = binding(package="pkg")',
-     "credential packages must be distinct"),
     ('phone: AsyncDevice = binding(package="pkg")', "accepts only binding()"),
     ('phone: AsyncDevice\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
     ("proxy: Proxy", "proxy: requires an AsyncDevice binding"),
@@ -219,7 +240,7 @@ def test_postponed_annotations_declare_the_same_device(inspect_source):
     assert code == 0, err
     assert json.loads(out)["requires"] == {
         "device": True, "credentials": [], "mailbox": False, "proxy": False, "tasks": False,
-        "ai": False,
+        "ai": False, "slots": [],
     }
 
 
@@ -258,3 +279,92 @@ def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, a
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
+
+
+@pytest.mark.parametrize("field,line", [
+    ("signup: Mailbox", "signup: MAILBOX_ID"),
+    ('accounts: list[Credential] = binding(package="app")', "accounts: [ACCOUNT_NAME]"),
+])
+def test_unbound_slots_name_the_missing_line(run_script, field, line):
+    result = run_script(source(field, 'print("MAIN")'))
+    assert result.code == 1
+    assert line in result.envelope["error"]["message"]
+    assert "--bindings-file" in result.err
+    assert result.out == ""
+
+
+@pytest.mark.parametrize("mapping", [
+    {"extra": "unknown"},
+    {"account": {"file": "x", "account": "work", "password": "inline-canary"}},
+    {"account": ["work"]},
+    {"pool": "work"},
+    {"store": "work"},
+    {"email": {"file": "x"}},
+])
+def test_invalid_bindings_are_usage_errors(run_script, mapping):
+    fields = (
+        'account: Credential = binding(package="app")\n'
+        'store: Credentials = binding(package="app")\n'
+        'pool: list[Mailbox]\nemail: Mailbox'
+    )
+    result = run_script(source(fields, 'print("MAIN")'), bindings=mapping)
+    assert result.code == 64
+    assert result.envelope is None
+    assert "inline-canary" not in result.err
+    assert result.out == ""
+
+
+def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script):
+    path = tmp_path / "entries.yaml"
+    path.write_text("app: {one: {user: a}, two: {user: b}}")
+    path.chmod(0o600)
+    config = tmp_path / "slots.yaml"
+    config.write_text(
+        f"sender: {{file: {path}, account: one}}\n"
+        f"accounts: {{file: {path}, accounts: [two, one]}}\n"
+        f"store: {{file: {path}}}\npool: []\n"
+    )
+    script = source(
+        'sender: Credential = binding(package="app")\n'
+        'accounts: list[Credential] = binding(package="app")\n'
+        'store: Credentials = binding(package="app")\npool: list[Mailbox]',
+        'print(ctx.sender.package, ctx.sender.name, [a.name for a in ctx.accounts], ctx.pool)'
+        '\n    print((await ctx.store.get("two")).fields)',
+    )
+    result = run_script(script, extra_args=["--bindings-file", str(config)])
+    assert result.code == 0, result.err
+    assert result.out == "app one ['two', 'one'] []\n['user']\n"
+
+
+def test_removed_file_flag_names_replacement(run_script, capsys):
+    with pytest.raises(SystemExit) as exc:
+        run_script(source("pass"), extra_args=["--credentials-file", "old.yaml"])
+    assert exc.value.code == 64
+    assert "--bindings-file" in capsys.readouterr().err.splitlines()[-1]
+
+
+@pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
+def test_subclass_can_override_a_mailbox_slot(inspect_source, annotation, many):
+    parent = "\nclass Parent(Context):\n    signup: Mailbox\n"
+    script = source(f"signup: {annotation}", before=parent)
+    code, out, err = inspect_source(script.replace("class Ctx(Context)", "class Ctx(Parent)"))
+    assert code == 0, err
+    assert json.loads(out)["requires"]["slots"] == [
+        {"name": "signup", "kind": "mailbox", "many": many}
+    ]
+
+
+def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, run_script):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "conf"
+    config.mkdir()
+    credentials = config / "credentials.yaml"
+    credentials.write_text("app: {work: {user: example}}")
+    credentials.chmod(0o600)
+    (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: work}")
+    result = run_script(
+        source('sender: Credential = binding(package="app")', "print(ctx.sender.name)"),
+        extra_args=["--bindings-file", "conf/bindings.yaml"],
+    )
+    assert result.code == 0, result.err
+    assert result.out == "work\n"

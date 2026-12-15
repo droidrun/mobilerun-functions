@@ -37,6 +37,7 @@ from ._constants import (
     STATE_MAX_BYTES,
 )
 from ._contract import inspect_entry
+from ._declarations import SINGULAR
 from ._io import atomic_write_text, dumps_json, one_line
 from ._resolution import call_bound
 from ._validate import revalidate, validation_details
@@ -110,7 +111,7 @@ class RunOptions:
     state_file: str | None = None
     dataset_file: str | None = None
     cloud: bool = False
-    credentials_file: str | None = None
+    bindings_file: str | None = None
     files_dir: str | None = None
     # Explicit values for declared bindings (see `Context`); these are not resolved.
     ports: Mapping[str, Any] = field(default_factory=dict)
@@ -242,12 +243,68 @@ def _serialise_result(entry: EntryPoint, value: Any) -> tuple[Any, dict[str, Any
     return json.loads(validated.model_dump_json(by_alias=True)), None
 
 
+def _reference(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str, Any]:
+    if path is None:
+        return {}
+    try:
+        config = Path(path).expanduser().absolute()
+        raw = config.read_text(encoding="utf-8")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            import yaml
+
+            data = yaml.safe_load(raw)
+    except ImportError:
+        raise RunnerFault("YAML bindings need mobilerun-functions[device]") from None
+    except Exception:
+        raise RunnerFault("cannot read bindings file") from None
+    slots = {item.name: item for item in entry.bindings if item.slot}
+    if not isinstance(data, dict):
+        raise RunnerFault("bindings file must contain a slot mapping")
+    if data.keys() - slots.keys():
+        raise RunnerFault("bindings file contains an undeclared slot")
+    for name, value in data.items():
+        item = slots[name]
+        singular = item.interface in SINGULAR
+        invalid = f"invalid binding for {name}; use references only"
+        if isinstance(value, dict):
+            local_source = not cloud and item.options.package and _reference(value.get("file"))
+            if not local_source:
+                raise RunnerFault(invalid)
+            try:
+                value["file"] = str(config.parent / Path(value["file"]).expanduser())
+            except RuntimeError:
+                raise RunnerFault(invalid) from None
+            if not singular:
+                if value.keys() != {"file"}:
+                    raise RunnerFault(invalid)
+                continue
+            key = item.account_key
+            if value.keys() != {"file", key}:
+                raise RunnerFault(invalid)
+            value = value[key]
+        if not singular:
+            raise RunnerFault(invalid)
+        if item.many:
+            valid = isinstance(value, list) and all(_reference(ref) for ref in value)
+        else:
+            valid = _reference(value)
+        if not valid:
+            raise RunnerFault(invalid)
+    return data
+
+
 def _call(
     entry: EntryPoint, model_input: BaseModel, ctx: Context,
-    connection: Connection, credentials_file: str | None,
+    connection: Connection, bindings: dict[str, Any],
 ) -> Any:
     if entry.bindings:
-        return asyncio.run(call_bound(entry, model_input, ctx, connection, credentials_file))
+        return asyncio.run(call_bound(entry, model_input, ctx, connection, bindings))
     args = (model_input, ctx) if entry.takes_ctx else (model_input,)
     result = entry.func(*args)
     if entry.is_async:
@@ -259,6 +316,7 @@ def _execute(
     entry: EntryPoint, opts: RunOptions, dataset: DatasetFile | None,
     input_echo: dict[str, Any], connection: Connection,
 ) -> tuple[dict[str, Any], int]:
+    bindings = _read_bindings(entry, opts.bindings_file, connection.cloud)
     state = _read_state(opts.state_file)
     raw_input = _read_input(opts.input_file)
     files, artifacts = run_outputs(connection, opts.run_info.run_id, opts.files_dir)
@@ -285,7 +343,7 @@ def _execute(
         echoed_input = _echo_input(model_input)
         if echoed_input is not None:
             input_echo["input"] = echoed_input
-        value = _call(entry, model_input, ctx, connection, opts.credentials_file)
+        value = _call(entry, model_input, ctx, connection, bindings)
         result, failure = _serialise_result(entry, value)
         if failure is not None:
             return failure, EXIT_FAILED

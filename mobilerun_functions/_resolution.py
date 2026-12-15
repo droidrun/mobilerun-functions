@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from ._adapters.ai import AIAdapter, ai_base_url
-from ._adapters.credentials import Credential, CredentialsAdapter, read_cloud, read_file
+from ._adapters.credentials import CredentialsAdapter
 from ._adapters.owner import LoopOwner
-from ._adapters.resources import MailboxAdapter, ProxyAdapter, find_mailbox
+from ._adapters.resources import MailboxesAdapter, ProxyAdapter
 from ._adapters.tasks import CloudTasks, RunTasks
 from ._connection import Connection
-from ._declarations import is_device
-from .bindings import AI, Credentials, Mailbox, Proxy, Tasks
+from ._declarations import SINGULAR, is_device
+from .bindings import AI, Credentials, Mailbox, Mailboxes, Proxy, Tasks
 from .context import Context, DeviceTarget, RunInfo
 from .device import connect_device
 from .entry import EntryPoint
@@ -33,10 +33,10 @@ async def call_bound(
     model_input: BaseModel,
     ctx: Context,
     connection: Connection,
-    credentials_file: str | None,
+    bindings: dict[str, Any],
 ) -> Any:
     async with AsyncExitStack() as stack:
-        await _resolve(entry, ctx, connection, credentials_file, stack)
+        await _resolve(entry, ctx, connection, bindings, stack)
         if entry.is_async:
             return await entry.func(model_input, ctx)
         return await asyncio.to_thread(entry.func, model_input, ctx)
@@ -46,25 +46,38 @@ async def _resolve(
     entry: EntryPoint,
     ctx: Context,
     connection: Connection,
-    credentials_file: str | None,
+    bindings: dict[str, Any],
     stack: AsyncExitStack,
 ) -> None:
     _check_local(entry, ctx, connection)
     owner = LoopOwner(asyncio.get_running_loop())
     client: Any = None
     device = None
-    credential_file: list[Credential] | None = None
+    stores: list[CredentialsAdapter] = []
     provided = ctx._provided
+    for item in entry.bindings:
+        if item.name in provided or item.interface not in SINGULAR:
+            continue
+        if item.name not in bindings:
+            ref = "MAILBOX_ID" if item.interface is Mailbox else "ACCOUNT_NAME"
+            if item.many:
+                ref = f"[{ref}]"
+            raise NotAvailableError(item.name, f"add '{item.name}: {ref}' to --bindings-file")
     for item in entry.bindings:
         member = item.name
         if member in provided:  # given explicitly: no adapter is resolved for it
             if is_device(item.interface):
                 device = getattr(ctx, member)
             continue
-        reading_credentials = item.interface is Credentials
+        package = item.options.package
+        selection: Any = bindings.get(member)
+        local = isinstance(selection, dict)
+        if item.many and selection == []:
+            setattr(ctx, member, [])
+            continue
         try:
-            remote_resource = item.interface in (Mailbox, Proxy, Tasks)
-            remote_credentials = item.interface is Credentials and connection.cloud
+            remote_resource = item.interface in (Mailbox, Mailboxes, Proxy, Tasks)
+            remote_credentials = package is not None and not local
             needs_client = client is None and (remote_resource or remote_credentials)
             if needs_client:
                 base_url, api_key = connection.require_cloud(member)
@@ -73,20 +86,31 @@ async def _resolve(
                 client = await stack.enter_async_context(
                     AsyncMobilerun(api_key=api_key, base_url=base_url)
                 )
-            if item.interface is Credentials:
-                assert item.options.package is not None
-                if connection.cloud:
-                    credentials = await read_cloud(client, item.options.package)
+            if package is not None:
+                path = selection["file"] if local else None
+                store = CredentialsAdapter(package, client, owner, path)
+                stores.append(store)
+                collection = item.interface is Credentials
+                if collection:
+                    setattr(ctx, member, store)
+                    continue
+                if local:
+                    selection = selection[item.account_key]
+                if not item.many:
+                    value: Any = await store.get(selection)
+                elif local:
+                    entries = await store.list()
+                    value = [store.select(name, entries) for name in selection]
                 else:
-                    if not credentials_file:
-                        raise NotAvailableError("credentials", "pass --credentials-file PATH")
-                    if credential_file is None:
-                        credential_file = await asyncio.to_thread(read_file, credentials_file)
-                    credentials = credential_file
-                value: Any = CredentialsAdapter(credentials, item.options.package)
-            elif item.interface is Mailbox:
-                mailbox_id, address = await find_mailbox(client, item.options.label)
-                value = MailboxAdapter(client, mailbox_id, address, owner=owner)
+                    value = [await store.get(name) for name in selection]
+            elif item.interface in (Mailbox, Mailboxes):
+                mailboxes = MailboxesAdapter(client, owner)
+                if item.interface is Mailboxes:
+                    value = mailboxes
+                elif item.many:
+                    value = [await mailboxes.get(id) for id in selection]
+                else:
+                    value = await mailboxes.get(selection)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
@@ -106,15 +130,15 @@ async def _resolve(
         except ImportError:
             raise NotAvailableError(member, "install mobilerun-functions[device]") from None
         except Exception as exc:
-            raise NotAvailableError(member, _resolution_reason(exc, reading_credentials)) from None
+            raise NotAvailableError(member, _resolution_reason(exc, package is not None)) from None
     for item in entry.bindings:
         if item.name in provided:
             continue
         if item.interface is Tasks:
             assert device is not None
             setattr(ctx, item.name, _tasks(client, device, ctx.run, connection))
-        if item.interface is Credentials:
-            getattr(ctx, item.name).run_device = device
+    for store in stores:
+        store.run_device = device
 
 
 def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> None:
