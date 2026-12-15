@@ -30,7 +30,11 @@ from native_core import (
 from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._adapters.credentials import CredentialAdapter, CredentialsAdapter
+from mobilerun_functions._adapters.credentials import (
+    CloudSource,
+    CredentialAdapter,
+    CredentialsAdapter,
+)
 from mobilerun_functions._adapters.owner import LoopOwner
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
@@ -187,7 +191,7 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 def adapter(device: Any = None, value: str = PASSWORD) -> CredentialAdapter:
     client = AsyncMock()
     client.get.return_value = {"data": [credential(value=value)]}
-    store = CredentialsAdapter(PACKAGE, client, LoopOwner())
+    store = CredentialsAdapter(PACKAGE, CloudSource(PACKAGE, client, LoopOwner()))
     store.run_device = device
     return CredentialAdapter(store, "work", ["password"])
 
@@ -225,9 +229,9 @@ def test_foreground_change_during_fetch_prevents_typing():
         device.observe.return_value = changed
         return {"data": [credential(value=PASSWORD)]}
 
-    login._store._client.get.side_effect = fetch
+    login._store._source._client.get.side_effect = fetch
     assert refusal(login, device) == f"ctx.credentials {NOT_FOREGROUND}"
-    login._store._client.get.assert_awaited_once()
+    login._store._source._client.get.assert_awaited_once()
     device.type_secret.assert_not_awaited()
 
 

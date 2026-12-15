@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..errors import NotAvailableError
 from ..results import ExecutionResult
+from .owner import api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
@@ -80,8 +82,8 @@ class RunTasks(_Tasks):
 
     def __init__(self, client: Any, device: AsyncDevice, run_id: str) -> None:
         super().__init__(client, device)
-        self._run_id = run_id
-        self._path = _path(RUN_TASKS_PATH, run_id=run_id)
+        self._api_path = partial(api_path, member="tasks", what="run or task id", run_id=run_id)
+        self._path = self._api_path(RUN_TASKS_PATH)
 
     async def run(
         self,
@@ -104,7 +106,7 @@ class RunTasks(_Tasks):
             self._client.post(self._path, cast_to=object, body=body, options=options)
         )
         task_id = started["id"]
-        task_path = _path(RUN_TASK_PATH, run_id=self._run_id, task_id=task_id)
+        task_path = self._api_path(RUN_TASK_PATH, task_id=task_id)
 
         async def fetch() -> Any:
             state = await self._call(self._client.get(task_path, cast_to=object))
@@ -133,17 +135,6 @@ class RunTasks(_Tasks):
             raise
         data: dict[str, Any] = response["data"]
         return data
-
-
-def _path(
-    template: str, *, member: str = "tasks", what: str = "run or task id", **ids: Any
-) -> str:
-    from mobilerun_sdk._utils import path_template  # lazy: needs the [device] extra
-
-    try:
-        return path_template(template, **{key: str(value) for key, value in ids.items()})
-    except ValueError:
-        raise NotAvailableError(member, f"{what} is not a valid path segment") from None
 
 
 async def _poll(

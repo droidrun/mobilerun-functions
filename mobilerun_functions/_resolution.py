@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
 from ._adapters.ai import AIAdapter, ai_base_url
-from ._adapters.credentials import CredentialsAdapter
+from ._adapters.credentials import CloudSource, CredentialsAdapter, FileSource
 from ._adapters.owner import LoopOwner
 from ._adapters.resources import MailboxesAdapter, ProxyAdapter
 from ._adapters.tasks import CloudTasks, RunTasks
+from ._bindings_file import Selection, check_bound
 from ._connection import Connection
-from ._declarations import SINGULAR, is_device
-from .bindings import AI, Credentials, Mailbox, Mailboxes, Proxy, Tasks
+from ._declarations import MAILBOX_KINDS, SINGULAR, is_device
+from .bindings import AI, Proxy, Tasks
 from .context import Context, DeviceTarget, RunInfo
 from .device import connect_device
 from .entry import EntryPoint
@@ -33,7 +35,7 @@ async def call_bound(
     model_input: BaseModel,
     ctx: Context,
     connection: Connection,
-    bindings: dict[str, Any],
+    bindings: dict[str, Selection],
 ) -> Any:
     async with AsyncExitStack() as stack:
         await _resolve(entry, ctx, connection, bindings, stack)
@@ -46,7 +48,7 @@ async def _resolve(
     entry: EntryPoint,
     ctx: Context,
     connection: Connection,
-    bindings: dict[str, Any],
+    bindings: dict[str, Selection],
     stack: AsyncExitStack,
 ) -> None:
     _check_local(entry, ctx, connection)
@@ -55,14 +57,7 @@ async def _resolve(
     device = None
     stores: list[CredentialsAdapter] = []
     provided = ctx._provided
-    for item in entry.bindings:
-        if item.name in provided or item.interface not in SINGULAR:
-            continue
-        if item.name not in bindings:
-            ref = "MAILBOX_ID" if item.interface is Mailbox else "ACCOUNT_NAME"
-            if item.many:
-                ref = f"[{ref}]"
-            raise NotAvailableError(item.name, f"add '{item.name}: {ref}' to --bindings-file")
+    check_bound(entry, provided, bindings)
     for item in entry.bindings:
         member = item.name
         if member in provided:  # given explicitly: no adapter is resolved for it
@@ -70,14 +65,14 @@ async def _resolve(
                 device = getattr(ctx, member)
             continue
         package = item.options.package
-        selection: Any = bindings.get(member)
-        local = isinstance(selection, dict)
-        if item.many and selection == []:
+        selection = bindings.get(member, Selection([]))
+        empty_remote_list = item.many and not selection.refs and selection.file is None
+        if empty_remote_list:
             setattr(ctx, member, [])
             continue
         try:
-            remote_resource = item.interface in (Mailbox, Mailboxes, Proxy, Tasks)
-            remote_credentials = package is not None and not local
+            remote_resource = item.interface in (*MAILBOX_KINDS, Proxy, Tasks)
+            remote_credentials = package is not None and selection.file is None
             needs_client = client is None and (remote_resource or remote_credentials)
             if needs_client:
                 base_url, api_key = connection.require_cloud(member)
@@ -87,30 +82,17 @@ async def _resolve(
                     AsyncMobilerun(api_key=api_key, base_url=base_url)
                 )
             if package is not None:
-                path = selection["file"] if local else None
-                store = CredentialsAdapter(package, client, owner, path)
+                source: FileSource | CloudSource = (
+                    FileSource(package, selection.file) if selection.file
+                    else CloudSource(package, client, owner)
+                )
+                store = CredentialsAdapter(package, source)
                 stores.append(store)
-                collection = item.interface is Credentials
-                if collection:
-                    setattr(ctx, member, store)
-                    continue
-                if local:
-                    selection = selection[item.account_key]
-                if not item.many:
-                    value: Any = await store.get(selection)
-                elif local:
-                    entries = await store.list()
-                    value = [store.select(name, entries) for name in selection]
-                else:
-                    value = [await store.get(name) for name in selection]
-            elif item.interface in (Mailbox, Mailboxes):
-                mailboxes = MailboxesAdapter(client, owner)
-                if item.interface is Mailboxes:
-                    value = mailboxes
-                elif item.many:
-                    value = [await mailboxes.get(id) for id in selection]
-                else:
-                    value = await mailboxes.get(selection)
+                value: Any = store
+                if item.many and not selection.refs:
+                    await store.list()
+            elif item.interface in MAILBOX_KINDS:
+                value = MailboxesAdapter(client, owner)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
@@ -123,6 +105,8 @@ async def _resolve(
             else:
                 device = await _device(stack, ctx, connection)
                 value = device
+            if item.interface in SINGULAR:
+                value = await _pick(value.get, selection, item.many)
             setattr(ctx, item.name, value)
         except NotAvailableError as exc:
             reason = str(exc).removeprefix(f"ctx.{exc.member} ")
@@ -187,3 +171,7 @@ def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
     if reading_credentials:
         return "binding could not be resolved"
     return type(exc).__name__
+
+
+async def _pick(get: Callable[[str], Awaitable[Any]], selection: Selection, many: bool) -> Any:
+    return [await get(ref) for ref in selection.refs] if many else await get(selection.refs[0])

@@ -502,3 +502,27 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
     assert result.code == 0, result.err
     assert [name for name, _ in fake_core.events] == ["enter", "connect", "exit"]
     assert len({id(loop) for _, loop in fake_core.events}) == 1
+
+
+def test_credential_file_and_completed_future_repr_hide_values(tmp_path):
+    from mobilerun_functions._adapters.credentials_file import read_file
+
+    path = tmp_path / "credentials.yaml"
+    value = "synthetic-credential-for-repr-check"
+    path.write_text(json.dumps({"app": {"work": {"password": value}}}))
+    path.chmod(0o600)
+    try:
+        entries = read_file(path, "app")
+        assert entries["work"]["password"] == value
+        assert value not in repr(entries)
+
+        async def read_in_thread():
+            future = asyncio.create_task(asyncio.to_thread(read_file, path, "app"))
+            result = await future
+            assert result["work"]["password"] == value
+            assert value not in repr(result)
+            assert value not in repr(future)
+
+        asyncio.run(read_in_thread())
+    finally:
+        path.unlink()

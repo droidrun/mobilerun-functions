@@ -3,69 +3,56 @@
 from __future__ import annotations
 
 import asyncio
-import builtins
 import logging
-import os
-import stat
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from ..bindings import CredentialInfo
 from ..errors import NotAvailableError
-from .owner import LoopOwner
-from .tasks import _path
+from .credentials_file import read_file
+from .owner import LoopOwner, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
 
 # SDK debug logs include request bodies; the typed value must never reach them.
 SDK_LOGGERS = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx", "httpcore")
-
-
-@dataclass(repr=False)
-class FileEntry:
-    package: str
-    name: str
-    fields: dict[str, str] = field(repr=False)
-
-
 REJECTED = "device rejected credential input"
 PACKAGE_PATH = "/credentials/packages/{package}"
 
 
-class CredentialsAdapter:
-    """A package-scoped source. Keep metadata only, even for a local file."""
+@dataclass(repr=False, eq=False)
+class FileSource:
+    package: str
+    path: Path
 
-    def __init__(
-        self, package: str, client: Any, owner: LoopOwner, path: str | None = None,
-    ) -> None:
-        self.package = package
-        self._client = client
-        self._owner = owner
-        self.path = path
-        self.run_device: AsyncDevice | None = None
+    async def metadata(self, name: str | None = None) -> list[CredentialInfo]:
+        entries = await asyncio.to_thread(read_file, self.path, self.package)
+        return [CredentialInfo(name, list(fields)) for name, fields in entries.items()]
 
-    async def _entries(self) -> list[FileEntry]:
-        assert self.path is not None
-        entries = await asyncio.to_thread(read_file, self.path)
-        return [entry for entry in entries if entry.package == self.package]
+    async def value(self, name: str, field: str) -> str:
+        entries = await asyncio.to_thread(read_file, self.path, self.package)
+        return entries[name][field]
+
+
+@dataclass(repr=False, eq=False)
+class CloudSource:
+    package: str
+    _client: Any
+    _owner: LoopOwner
 
     async def _package(self, **params: str) -> list[dict[str, Any]]:
-        path = _path(PACKAGE_PATH, member="credentials", what="package", package=self.package)
+        path = api_path(PACKAGE_PATH, member="credentials", what="package", package=self.package)
         response = await self._owner.run(
             self._client.get(path, cast_to=object, options={"params": params})
         )
-        rows: list[dict[str, Any]] = response["data"]
-        return rows
+        return cast(list[dict[str, Any]], response["data"])
 
-    async def _metadata(self, name: str | None = None) -> list[CredentialInfo]:
-        if self.path is not None:
-            entries = await self._entries()
-            return [CredentialInfo(item.name, list(item.fields)) for item in entries]
+    async def metadata(self, name: str | None = None) -> list[CredentialInfo]:
         params = {"values": "false"}
         if name is not None:
             params["credentialName"] = name
@@ -75,29 +62,31 @@ class CredentialsAdapter:
             for row in rows
         ]
 
-    async def list(self) -> list[CredentialInfo]:
-        return await self._metadata()
-
-    async def get(self, name: str) -> CredentialAdapter:
-        return self.select(name, await self._metadata(name))
-
-    def select(self, name: str, entries: builtins.list[CredentialInfo]) -> CredentialAdapter:
-        for entry in entries:
-            if entry.name == name:
-                return CredentialAdapter(self, name, entry.fields)
-        raise NotAvailableError("credentials", "credential not found for the declared package")
-
-    async def _value(self, name: str, field: str) -> str:
-        if self.path is not None:
-            entry = next(item for item in await self._entries() if item.name == name)
-            return entry.fields[field]
+    async def value(self, name: str, field: str) -> str:
         (row,) = await self._package(credentialName=name, fieldType=field)
         (item,) = row["fields"]
         matches = row["credentialName"] == name and item["fieldType"] == field
         if not matches:
             raise ValueError("unexpected credential field")
-        value: str = item["value"]
-        return value
+        return cast(str, item["value"])
+
+
+@dataclass(eq=False, repr=False)
+class CredentialsAdapter:
+    """A package-scoped source. Keep metadata only, even for a local file."""
+
+    package: str
+    _source: FileSource | CloudSource
+    run_device: AsyncDevice | None = None
+
+    async def list(self) -> list[CredentialInfo]:
+        return await self._source.metadata()
+
+    async def get(self, name: str) -> CredentialAdapter:
+        for entry in await self._source.metadata(name):
+            if entry.name == name:
+                return CredentialAdapter(self, name, entry.fields)
+        raise NotAvailableError("credentials", "credential not found for the declared package")
 
 
 class CredentialAdapter:
@@ -144,10 +133,11 @@ class CredentialAdapter:
         from mobilerun_core import Secret
 
         try:
-            value = await self._store._value(self.name, field)
+            value = await self._store._source.value(self.name, field)
         except Exception:
             return "credential field could not be read"
         secret = Secret(value)
+        # The foreground app can change between the first check and the value read.
         refusal = await self._foreground_error(device)
         if refusal is not None:
             return refusal
@@ -199,42 +189,3 @@ def _sdk_logs_at_least_info() -> Iterator[None]:
                 for logger, original in _saved_levels.items():
                     logger.setLevel(original)
                 _saved_levels.clear()
-
-
-def read_file(path: str) -> list[FileEntry]:
-    import yaml
-
-    try:
-        fd = os.open(Path(path).expanduser(), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(fd, "r", encoding="utf-8") as stream:
-            if stat.S_IMODE(os.fstat(stream.fileno()).st_mode) & 0o077:
-                raise NotAvailableError("credentials", "credentials file must have mode 600")
-            data = yaml.safe_load(stream) or {}
-        return _normalize(data)
-    except NotAvailableError:
-        raise
-    except Exception:
-        raise NotAvailableError("credentials", "cannot read credentials file") from None
-
-
-def _normalize(data: Any) -> list[FileEntry]:
-    if not isinstance(data, dict):
-        raise NotAvailableError("credentials", "credentials file must contain a mapping")
-    result: list[FileEntry] = []
-    for package, names in data.items():
-        valid_package = isinstance(package, str) and isinstance(names, dict)
-        if not valid_package:
-            raise NotAvailableError(
-                "credentials",
-                "use package: {credential_name: {field: value}} in the credentials file",
-            )
-        for name, fields in names.items():
-            valid = (
-                isinstance(name, str)
-                and isinstance(fields, dict)
-                and all(isinstance(k, str) and isinstance(v, str) for k, v in fields.items())
-            )
-            if not valid:
-                raise NotAvailableError("credentials", "invalid credentials file format")
-            result.append(FileEntry(package, name, fields))
-    return result

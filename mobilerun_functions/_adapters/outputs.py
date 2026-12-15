@@ -19,7 +19,7 @@ from ..files import (
     RunFiles,
     file_id_of,
 )
-from .tasks import _path
+from .owner import api_path
 
 RUN_FILES_PATH = "/compute/runs/{run_id}/files"
 RUN_FILE_CONFIRM_PATH = RUN_FILES_PATH + "/{file_id}/confirm"
@@ -37,7 +37,7 @@ class RunApi:
         self._run_id = run_id
 
     def path(self, template: str, member: str, **ids: str) -> str:
-        return _path(template, member=member, what="run or file id", run_id=self._run_id, **ids)
+        return api_path(template, member=member, what="run or file id", run_id=self._run_id, **ids)
 
     @asynccontextmanager
     async def client(self, member: str) -> AsyncIterator[Any]:
