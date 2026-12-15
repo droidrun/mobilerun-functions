@@ -1568,3 +1568,59 @@ def test_local_and_cloud_resolve_the_mailbox_the_same_way(
         ("GET", f"/v1/mailboxes/{MAILBOX_ID}"), ("GET", f"/v1/mailboxes/{MAILBOX_ID}/otp"),
     ]
     assert {request.headers["authorization"] for request in requests} == {"Bearer test-key"}
+
+
+@pytest.mark.parametrize("many", [False, True])
+@pytest.mark.parametrize("status", [403, 404])
+def test_platform_mailbox_denied_before_main(sdk, monkeypatch, run_script, many, status):
+    responses, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    if many:
+        responses.append((200, {"data": mailbox_item()}))
+    responses.append((status, {"detail": "private reason"}))
+    ids = [MAILBOX_ID, OTHER_MAILBOX_ID] if many else [OTHER_MAILBOX_ID]
+    selected = ids if many else OTHER_MAILBOX_ID
+    field = "signup: list[Mailbox]" if many else "signup: Mailbox"
+    result = run_script(source(field, 'print("MAIN")'), bindings={"signup": selected})
+    assert result.code == 1
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == (
+        f"NotAvailableError: ctx.signup API returned {status}"
+    )
+    assert "private reason" not in result.err
+    assert [r.url.path for r in requests] == [
+        f"/v1/mailboxes/{ref}" for ref in ids
+    ]
+    assert {r.headers["authorization"] for r in requests} == {"Bearer test-key"}
+
+
+@pytest.mark.parametrize("many", [False, True])
+@pytest.mark.parametrize("status", [200, 403, 503])
+def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, many, status):
+    responses, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    metadata = [credential(), credential("other.package", "absent")]
+    responses.append((status, {"data": metadata} if status == 200 else {"detail": "unavailable"}))
+    selected = ["work", "absent"] if many else "absent"
+    kind = "list[Credential]" if many else "Credential"
+    field = f'accounts: {kind} = binding(package="com.example")'
+    result = run_script(source(field, 'print("MAIN")'), bindings={"accounts": selected})
+    assert result.code == 1
+    assert result.out == ""
+    missing = "credential not found for the declared package"
+    reason = missing if status == 200 else f"API returned {status}"
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.accounts {reason}"
+    assert [r.url.path for r in requests] == ["/v1/credentials/packages/com.example/keys"]
+    assert requests[0].headers["authorization"] == "Bearer test-key"
+
+
+def test_collections_are_lazy_for_local_files_and_cloud(sdk, tmp_path, run_script):
+    _, requests = sdk
+    result = run_script(source(
+        'local: Credentials = binding(package="app")\n'
+        'remote: Credentials = binding(package="app")\ninboxes: Mailboxes',
+        'print("MAIN")',
+    ), bindings={"local": {"file": str(tmp_path / "unused.yaml")}})
+    assert result.code == 0, result.err
+    assert result.out == "MAIN\n"
+    assert requests == []

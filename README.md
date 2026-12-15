@@ -100,7 +100,8 @@ the cloud adapter. A test fills it with a fake instead, with no network, device 
 `mobilerun_functions.testing` has a fake for the non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
 `FakeProxy`, `FakeCredential(package, name, fields)` (records
-`(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins), `FakeTasks` (returns a configured result,
+`(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
+`FakeTasks` (returns a configured result,
 validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
 methods works too.
@@ -323,7 +324,8 @@ partial result, and use `ctx.state` to carry data to the next run.
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
 cloud. The device is mobilerun-core's own `AsyncDevice`, returned unchanged: import it from
-`mobilerun_core` and see that package for every method and result type. `Credential`, `Credentials`, `Mailboxes`,
+`mobilerun_core` and see that package for every method and result type.
+`Credential`, `Credentials`, `Mailboxes`,
 `Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python Protocols. A script that declares a
 device needs an `async def` entry point; `inspect` and `run` refuse a synchronous one.
 
@@ -414,7 +416,11 @@ accounts: [work, shop]
 
 Use a mailbox ID or account name for one role and an ordered list for several. An empty list
 is valid. Locally, a missing role or list fails before `main` with the missing line.
-Collections need no selection. Use `await ctx.inboxes.list()` for records with `id`, `address`
+Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
+against its package’s metadata using the run key. If any selection is missing or inaccessible,
+the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
+Collections load on demand and need no selection.
+Use `await ctx.inboxes.list()` for records with `id`, `address`
 and `label`, then `await ctx.inboxes.get(id)` for a mailbox. Use `await ctx.store.list()` for
 records with `name` and `fields`, then `await ctx.store.get(name)` for a credential.
 Tests can pass lists directly by slot name, such as `accounts=[login]`.

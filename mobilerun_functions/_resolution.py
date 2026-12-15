@@ -92,8 +92,6 @@ async def _resolve(
                 stores.append(store)
                 collection = item.interface is Credentials
                 if collection:
-                    if local:
-                        await store.list()  # Validate the private file before main.
                     setattr(ctx, member, store)
                     continue
                 if local:

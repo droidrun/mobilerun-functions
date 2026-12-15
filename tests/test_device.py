@@ -324,8 +324,8 @@ def test_the_factory_runs_and_closes_on_the_runner_loop_on_every_exit(
     args = ["--device-id", "dev-1"]
     declarations = "device: AsyncDevice"
     if outcome == "late-binding-failure":
-        args.extend(file_args(tmp_path / 'missing.yaml'))
-        declarations += '\nvault: Credentials = binding(package="com.example")'
+        args.extend(file_args(tmp_path / "missing.yaml", account="work"))
+        declarations += '\nvault: Credential = binding(package="com.example")'
     result = run_script(
         source(declarations, body, before=f"\n{LOOP_PROBE}\n"), extra_args=args,
     )
@@ -394,8 +394,8 @@ def test_shared_credentials_file_fails_before_main(tmp_path, run_script, mode):
     path.write_text('work: "file-secret-value"\n')
     path.chmod(mode)
     result = run_script(source(
-        'vault: Credentials = binding(package="com.example")', 'print("MAIN")',
-    ), extra_args=file_args(path))
+        'vault: Credential = binding(package="com.example")', 'print("MAIN")',
+    ), extra_args=file_args(path, account="work"))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault credentials file must have mode 600"
@@ -423,8 +423,8 @@ def test_missing_yaml_reports_install_extra(tmp_path, monkeypatch, run_script):
     path.write_text('work: "file-secret-value"\n')
     path.chmod(0o600)
     monkeypatch.setitem(sys.modules, "yaml", None)
-    result = run_script(source('vault: Credentials = binding(package="com.example")'),
-                        extra_args=file_args(path))
+    result = run_script(source('vault: Credential = binding(package="com.example")'),
+                        extra_args=file_args(path, account="work"))
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault install mobilerun-functions[device]"
