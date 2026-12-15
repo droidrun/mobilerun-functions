@@ -27,7 +27,7 @@ SDK_LOGGERS = ("mobilerun_sdk", "mobilerun_core_local", "async_adbutils", "httpx
 
 @dataclass(repr=False)
 class FileEntry:
-    package: str | None
+    package: str
     name: str
     fields: dict[str, str] = field(repr=False)
 
@@ -51,7 +51,7 @@ class CredentialsAdapter:
     async def _entries(self) -> list[FileEntry]:
         assert self.path is not None
         entries = await asyncio.to_thread(read_file, self.path)
-        return [entry for entry in entries if entry.package in (None, self.package)]
+        return [entry for entry in entries if entry.package == self.package]
 
     async def _package(self, **params: str) -> list[dict[str, Any]]:
         path = _path(PACKAGE_PATH, member="credentials", what="package", package=self.package)
@@ -221,13 +221,18 @@ def _normalize(data: Any) -> list[FileEntry]:
         raise NotAvailableError("credentials", "credentials file must contain a mapping")
     result: list[FileEntry] = []
     for package, names in data.items():
-        if isinstance(names, str):
-            result.append(FileEntry(None, package, {"password": names}))
-            continue
-        if not isinstance(names, dict):
-            raise NotAvailableError("credentials", "invalid credentials file format")
+        valid_package = isinstance(package, str) and isinstance(names, dict)
+        if not valid_package:
+            raise NotAvailableError(
+                "credentials",
+                "use package: {credential_name: {field: value}} in the credentials file",
+            )
         for name, fields in names.items():
-            valid = isinstance(fields, dict) and all(isinstance(v, str) for v in fields.values())
+            valid = (
+                isinstance(name, str)
+                and isinstance(fields, dict)
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in fields.items())
+            )
             if not valid:
                 raise NotAvailableError("credentials", "invalid credentials file format")
             result.append(FileEntry(package, name, fields))

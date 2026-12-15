@@ -1,4 +1,13 @@
-"""Choose the login and signup mailbox in the bindings file for each run."""
+"""Choose the login and signup mailbox in the bindings file for each run.
+
+For a local login, use this structure in the private credentials file (mode 600):
+
+com.example.app:
+  work:
+    password: example-only
+
+Since 0.3.0, flat entries are refused.
+"""
 
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel

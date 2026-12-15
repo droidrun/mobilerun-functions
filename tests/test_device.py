@@ -370,13 +370,24 @@ def test_undeclared_bindings_are_plain_missing_attributes() -> None:
         assert not hasattr(ctx, name)
 
 
-@pytest.mark.parametrize("contents", [
-    'com.example:\n  work:\n    password: "file-secret-value"\n',
-    'work: "file-secret-value"\n',
-])
-def test_file_credentials_metadata_never_returns_values(tmp_path, run_script, contents):
+def test_flat_credentials_require_nested_form_without_echoing_values(tmp_path, run_script):
     path = tmp_path / "credentials.yaml"
-    path.write_text(contents)
+    path.write_text('work: "file-secret-value"\n')
+    path.chmod(0o600)
+    result = run_script(source(
+        'vault: Credential = binding(package="com.example")', 'print("MAIN")',
+    ), extra_args=file_args(path, account="work"))
+    assert result.code == 1
+    assert result.out == ""
+    message = result.envelope["error"]["message"]
+    assert "NotAvailableError: ctx.vault" in message
+    assert "package: {credential_name: {field: value}}" in message
+    assert "file-secret-value" not in result.err + json.dumps(result.envelope)
+
+
+def test_file_credentials_metadata_never_returns_values(tmp_path, run_script):
+    path = tmp_path / "credentials.yaml"
+    path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
     path.chmod(0o600)
     script = source(
         'vault: Credentials = binding(package="com.example")',
@@ -391,7 +402,7 @@ def test_file_credentials_metadata_never_returns_values(tmp_path, run_script, co
 @pytest.mark.parametrize("mode", [0o644, 0o640, 0o604])
 def test_shared_credentials_file_fails_before_main(tmp_path, run_script, mode):
     path = tmp_path / "credentials.yaml"
-    path.write_text('work: "file-secret-value"\n')
+    path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
     path.chmod(mode)
     result = run_script(source(
         'vault: Credential = binding(package="com.example")', 'print("MAIN")',
@@ -406,7 +417,7 @@ def test_shared_credentials_file_fails_before_main(tmp_path, run_script, mode):
 
 def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
     path = tmp_path / "credentials.yaml"
-    path.write_text('work: "file-secret-value"\n')
+    path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
     path.chmod(0o600)
     script = source(
         'vault: Credentials = binding(package="com.example")',
@@ -420,7 +431,7 @@ def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
 
 def test_missing_yaml_reports_install_extra(tmp_path, monkeypatch, run_script):
     path = tmp_path / "credentials.yaml"
-    path.write_text('work: "file-secret-value"\n')
+    path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
     path.chmod(0o600)
     monkeypatch.setitem(sys.modules, "yaml", None)
     result = run_script(source('vault: Credential = binding(package="com.example")'),
@@ -436,7 +447,6 @@ def test_file_credentials_bind_to_the_declared_package_only(tmp_path, run_script
     path.write_text(
         "com.example:\n  work:\n    password: file-secret-value\n"
         "com.other:\n  leak:\n    password: other-secret-value\n"
-        "flat: flat-secret-value\n"
     )
     path.chmod(0o600)
     result = run_script(source(
@@ -444,11 +454,20 @@ def test_file_credentials_bind_to_the_declared_package_only(tmp_path, run_script
         'print(await ctx.vault.list())',
     ), extra_args=file_args(path))
     assert result.code == 0, result.err
-    assert result.out == (
-        "[{'name': 'work', 'fields': ['password']}, "
-        "{'name': 'flat', 'fields': ['password']}]\n"
-    )
+    assert result.out == "[{'name': 'work', 'fields': ['password']}]\n"
     assert "other-secret-value" not in result.out + result.err + json.dumps(result.envelope)
+
+
+def test_local_account_list_rejects_another_packages_entry(tmp_path, run_script):
+    path = tmp_path / "credentials.yaml"
+    path.write_text("com.example: {work: {user: a}}\ncom.other: {shop: {user: b}}\n")
+    path.chmod(0o600)
+    result = run_script(source(
+        'vault: list[Credential] = binding(package="com.example")', 'print("MAIN")',
+    ), extra_args=file_args(path, accounts=["work", "shop"]))
+    assert result.code == 1
+    assert "ctx.vault credential not found for the declared package" in result.err
+    assert result.out == ""
 
 
 def test_file_credentials_never_type_another_packages_entry(

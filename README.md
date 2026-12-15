@@ -447,16 +447,18 @@ Mailbox and cloud credential access use `MOBILERUN_API_KEY` and `MOBILERUN_BASE_
 the function. Both `--cloud` and the platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud
 adapters and accept only cloud references. Select a device separately with `--device-id`.
 
-The credentials file uses the framework's YAML format, package → name → fields. A flat
-`name: value` entry has the field `password` and binds to the declared package. Use `chmod 600`:
-files readable or writable by group or others are refused.
+The local credentials file follows the cloud structure of package → credential name → fields.
+Each slot sees only the package declared in its binding. Since 0.3.0, flat entries are refused.
+Move each account under its package and name each field explicitly. Use `chmod 600` to keep
+the file private.
 
 ```yaml
 com.example.app:
   work:
     username: example
     password: example-only
-another_account: example-only
+  shop:
+    password: example-only
 ```
 
 `Credential` exposes the app package, account name and field names through `package`, `name`

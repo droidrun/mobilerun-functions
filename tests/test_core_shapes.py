@@ -45,7 +45,7 @@ NO_FOCUS_TREE = {**FOCUSED_FIELD, "isFocused": False}
 @pytest.fixture
 def credentials_file(tmp_path):
     path = tmp_path / "credentials.yaml"
-    path.write_text(f'work: "{PASSWORD}"\n')
+    path.write_text(f'com.example:\n  work:\n    password: "{PASSWORD}"\n')
     path.chmod(0o600)
     bindings = tmp_path / "bindings.json"
     bindings.write_text(json.dumps({"vault": {"file": str(path), "account": "work"}}))
