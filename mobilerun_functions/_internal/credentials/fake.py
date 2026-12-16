@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from mobilerun_core.config import CREDENTIAL_NO_FIELD
+from mobilerun_core.errors.resources import CREDENTIAL_NO_FIELD
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 
 from ..api.errors import NotAvailableError

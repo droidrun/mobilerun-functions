@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Self
+from uuid import UUID
 
 from mobilerun_core.domains import Credential, ResourceNotFound, ResourceRef
 from mobilerun_core.domains import CredentialInfo as CoreCredentialInfo
@@ -16,7 +17,6 @@ from mobilerun_core.domains.credentials.typed_credential import (
 from mobilerun_core.errors.input import SecretInputRejected
 from mobilerun_core.errors.local import LocalValidationError
 from mobilerun_core.errors.resources import CredentialFieldMissing
-from mobilerun_core.utils.cloud.resource_id import canonical_uuid
 
 from ..api.errors import NotAvailableError
 from ..common import NOT_THE_RUN_DEVICE, LoopOwner
@@ -57,7 +57,7 @@ class BoundCredential(Credential):
         return self._credential.name
 
     @property
-    def fields(self) -> list[str]:  # type: ignore[override, unused-ignore]  # core-gap: fields: Sequence[str]
+    def fields(self) -> list[str]:
         return list(self._credential.fields)
 
     def ref(self) -> ResourceRef[Self]:
@@ -137,7 +137,7 @@ class BoundCredentials:
         if self._local:
             return id
         try:
-            return canonical_uuid(id, "credential")
+            return str(UUID(id))
         except ValueError:
             return None
 
