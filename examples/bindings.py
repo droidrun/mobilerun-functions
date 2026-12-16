@@ -1,17 +1,13 @@
-"""Choose the login and signup mailbox in the bindings file for each run.
+"""Combined device, credential, mailbox, proxy, Tasks and AI demonstration.
 
-For a local login, use this structure in the private credentials file (mode 600):
+python -m mobilerun_functions inspect examples/bindings.py
+python -m mobilerun_functions run examples/bindings.py \
+  --input-file in.json --result-file out.json \
+  --cloud --device-id YOUR_DEVICE_ID --bindings-file examples/bindings/bindings.yaml
 
-com.example.app:
-  work:
-    password: example-only
-
-Since 0.2.1, flat entries are refused.
-
-With collection slots named store and inboxes, read metadata by attribute:
-
-    accounts = [(info.name, info.fields) for info in await ctx.store.list()]
-    mailbox_ids = [box.id for box in await ctx.inboxes.list()]
+Bindings: examples/bindings/bindings.yaml. Replace its account name and mailbox ID
+with existing resources. Without --cloud, Tasks is unavailable.
+For focused demonstrations, see the other examples in this directory.
 """
 
 from mobilerun_core import AsyncDevice

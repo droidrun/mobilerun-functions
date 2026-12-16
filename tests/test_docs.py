@@ -65,6 +65,7 @@ def test_readme_section_order():
     headings = re.findall(r"^## (.+)$", README, re.M)
     assert headings == [
         "Install",
+        "Examples",
         "Hello",
         "Test a script",
         "State between runs",
