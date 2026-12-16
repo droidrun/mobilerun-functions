@@ -226,7 +226,7 @@ def test_fake_tasks_honour_the_output_model_and_record_calls():
     assert tasks.calls == [
         {
             "task": "check", "device": device, "resources": [], "output": Confirmation,
-            "max_steps": 5, "timeout": None,
+            "max_steps": 5, "timeout": None, "options": {},
         }
     ]
 
