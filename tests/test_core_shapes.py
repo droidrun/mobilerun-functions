@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 import warnings
 from typing import Any
 from unittest.mock import AsyncMock, call
@@ -240,14 +241,11 @@ def test_failed_typing_traceback_has_no_plaintext():
     with pytest.raises(NotAvailableError, match=REJECTED) as refused:
         asyncio.run(adapter(device).type_field(device, "password"))
     device.type_secret.assert_awaited_once()
-    traceback = refused.value.__traceback__
-    while traceback is not None:
-        leaked = any(
-            isinstance(value, str) and value == PASSWORD
-            for value in traceback.tb_frame.f_locals.values()
-        )
-        assert not leaked
-        traceback = traceback.tb_next
+    frame = refused.value.__traceback__
+    while frame is not None:
+        assert PASSWORD not in repr(frame.tb_frame.f_locals)
+        frame = frame.tb_next
+    assert PASSWORD not in "".join(traceback.format_exception(refused.value))
 
 
 def test_the_adapter_refuses_another_device_even_with_valid_focus():
