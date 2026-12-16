@@ -2,9 +2,9 @@
 
 import json
 import re
+import shutil
 import socket
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -13,6 +13,9 @@ import pytest
 import yaml
 
 from mobilerun_functions import MailboxInfo
+from mobilerun_functions._internal import cli
+from mobilerun_functions._internal.run.bindings_file import Selection, read_bindings
+from mobilerun_functions._internal.script.loader import load_script
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredential,
@@ -124,18 +127,27 @@ EXPECTED_REQUIRES = {
 }
 
 
-@pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.py")), ids=lambda p: p.stem)
-def test_every_example_inspects_with_its_literal_contract(path):
-    result = subprocess.run(
-        [sys.executable, "-m", "mobilerun_functions", "inspect", str(path)],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-    )
-    assert result.returncode == 0, result.stderr
-    doc = json.loads(result.stdout)
-    assert doc["requires"] == EXPECTED_REQUIRES[path.stem]
+_INSPECTED = {}
+
+
+@pytest.fixture
+def inspected_examples(capsys):
+    if not _INSPECTED:
+        for path in sorted(EXAMPLES.glob("*.py")):
+            assert cli.main(["inspect", str(path)]) == 0
+            _INSPECTED[path.stem] = json.loads(capsys.readouterr().out)
+    return _INSPECTED
+
+
+@pytest.mark.parametrize("name", EXPECTED_REQUIRES)
+def test_every_example_inspects_with_its_literal_contract(name, inspected_examples):
+    doc = inspected_examples[name]
+    assert doc["requires"] == EXPECTED_REQUIRES[name]
     assert doc["warnings"] == []
+
+
+def test_example_registry_is_complete():
+    assert {p.stem for p in EXAMPLES.glob("*.py")} == set(EXPECTED_REQUIRES)
 
 
 def test_readme_links_every_example_and_bindings_file():
@@ -144,7 +156,6 @@ def test_readme_links_every_example_and_bindings_file():
     assert links
     for link in links:
         assert (ROOT / link).is_file(), link
-    assert {p.stem for p in EXAMPLES.glob("*.py")} == set(EXPECTED_REQUIRES)
     for path in EXAMPLES.glob("*.py"):
         assert f"examples/{path.name}" in links
     for path in (EXAMPLES / "bindings").glob("*.yaml"):
@@ -174,58 +185,82 @@ class FakeMailboxes:
 
 @pytest.mark.usefixtures("offline")
 @pytest.mark.parametrize(
-    "name",
+    "name, input, ports, expected",
     [
-        "hello",
-        "ai_classify",
-        "signup_mailbox",
-        "many_accounts",
-        "list_collections",
+        ("hello", {}, {}, {"message": "Hello, world!"}),
+        (
+            "signup_mailbox",
+            {},
+            {"signup": FakeMailbox("signup@example.test")},
+            {"address": "signup@example.test", "code_arrived": False},
+        ),
+        (
+            "many_accounts",
+            {},
+            {
+                "accounts": [
+                    FakeCredential("com.example.app", "work", ["username", "password"]),
+                    FakeCredential("com.example.app", "shop", ["username"]),
+                ],
+                "pool": [FakeMailbox("signup@example.test"), FakeMailbox("shop@example.test")],
+            },
+            {
+                "accounts": ["work", "shop"],
+                "addresses": ["signup@example.test", "shop@example.test"],
+            },
+        ),
+        (
+            "list_collections",
+            {},
+            {
+                "store": FakeCredentials(
+                    [FakeCredential("com.example.app", "work", ["username", "password"])]
+                ),
+                "inboxes": FakeMailboxes(),
+            },
+            {
+                "accounts": {"work": ["username", "password"]},
+                "mailbox_ids": ["mailbox-demo"],
+                "selected_account": "work",
+                "selected_mailbox": "mailbox-demo",
+            },
+        ),
+        (
+            "list_collections",
+            {"account_prefix": "shop", "mailbox_label": "absent"},
+            {
+                "store": FakeCredentials(
+                    [
+                        FakeCredential("com.example.app", "work", ["username", "password"]),
+                        FakeCredential("com.example.app", "shop", ["username", "password"]),
+                    ]
+                ),
+                "inboxes": FakeMailboxes(),
+            },
+            {
+                "accounts": {"work": ["username", "password"], "shop": ["username", "password"]},
+                "mailbox_ids": ["mailbox-demo"],
+                "selected_account": "shop",
+                "selected_mailbox": None,
+            },
+        ),
     ],
 )
-def test_non_device_examples_run_with_public_fakes(name):
-    login = FakeCredential("com.example.app", "work", ["username", "password"])
-    ai_client = AsyncMock()
-    ai_client.__aenter__.return_value = ai_client
-    ai_client.chat.completions.create.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="support"))],
-    )
-    ports = {
-        "hello": {},
-        "ai_classify": {"ai": FakeAI()},
-        "signup_mailbox": {"signup": FakeMailbox("signup@example.test")},
-        "many_accounts": {
-            "accounts": [login, FakeCredential("com.example.app", "shop", ["username"])],
-            "pool": [FakeMailbox("signup@example.test"), FakeMailbox("shop@example.test")],
-        },
-        "list_collections": {"store": FakeCredentials([login]), "inboxes": FakeMailboxes()},
-    }
-    expected = {
-        "hello": {"message": "Hello, world!"},
-        "ai_classify": {"label": "support"},
-        "signup_mailbox": {"address": "signup@example.test", "code_arrived": False},
-        "many_accounts": {
-            "accounts": ["work", "shop"],
-            "addresses": ["signup@example.test", "shop@example.test"],
-        },
-        "list_collections": {
-            "accounts": {"work": ["username", "password"]},
-            "mailbox_ids": ["mailbox-demo"],
-            "selected_account": "work",
-            "selected_mailbox": "mailbox-demo",
-        },
-    }
-    # FakeAI supplies settings, but its default OpenAI client would use the network.
-    with patch.object(FakeAI, "openai", return_value=ai_client):
-        envelope = run_script(EXAMPLES / f"{name}.py", {}, **ports[name])
+def test_non_device_examples_run_with_public_fakes(name, input, ports, expected):
+    envelope = run_script(EXAMPLES / f"{name}.py", input, **ports)
     assert envelope["ok"] is True, envelope
-    assert envelope["result"] == expected[name]
+    assert envelope["result"] == expected
 
 
 @pytest.mark.usefixtures("offline")
 def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
     mailbox = FakeMailbox("signup@example.test", codes=["482915"])
-    envelope = run_script(EXAMPLES / "signup_mailbox.py", {}, signup=mailbox)
+    envelope = run_script(
+        EXAMPLES / "signup_mailbox.py",
+        {"sender": "no-reply@example.test"},
+        signup=mailbox,
+    )
+    assert mailbox.waits == [{"sender": "no-reply@example.test", "timeout": 60, "after": None}]
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"address": "signup@example.test", "code_arrived": True}
     assert "482915" not in json.dumps(envelope)
@@ -238,8 +273,10 @@ def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
     "reply, label",
     [
         ("Support.", "support"),
-        ("support\n", "support"),
+        ("SUPPORT", "support"),
+        ("sales", "sales"),
         ("unknown label", "other"),
+        (None, "other"),
     ],
 )
 def test_ai_classification_normalises_noncanonical_replies(reply, label):
@@ -249,23 +286,24 @@ def test_ai_classification_normalises_noncanonical_replies(reply, label):
         choices=[SimpleNamespace(message=SimpleNamespace(content=reply))],
     )
     with patch.object(FakeAI, "openai", return_value=client):
-        envelope = run_script(EXAMPLES / "ai_classify.py", {}, ai=FakeAI())
+        envelope = run_script(
+            EXAMPLES / "ai_classify.py",
+            {"text": "Please cancel my subscription"},
+            ai=FakeAI(),
+        )
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"label": label}
+    client.chat.completions.create.assert_awaited_once_with(
+        model="openai/gpt-4o",
+        messages=[
+            {"role": "system", "content": "Reply with one label only: sales, support, or other."},
+            {"role": "user", "content": "Please cancel my subscription"},
+        ],
+    )
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is unavailable")
 def test_private_credentials_copy_is_ignored():
-    try:
-        checkout = subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            capture_output=True,
-            text=True,
-            cwd=ROOT,
-        )
-    except FileNotFoundError:
-        pytest.skip("git is unavailable")
-    if checkout.returncode != 0 or checkout.stdout.strip() != "true":
-        pytest.skip("not in a git checkout")
     result = subprocess.run(
         ["git", "check-ignore", "-q", "examples/credentials.yaml"],
         cwd=ROOT,
@@ -274,38 +312,47 @@ def test_private_credentials_copy_is_ignored():
 
 
 @pytest.mark.parametrize(
-    "path", sorted((EXAMPLES / "bindings").glob("*.yaml")), ids=lambda p: p.stem
+    "name, expected",
+    [
+        (
+            "bindings",
+            {
+                "credentials": Selection(["work"]),
+                "mailbox": Selection(["00000000-0000-0000-0000-000000000001"]),
+            },
+        ),
+        (
+            "login_credential",
+            {"login": Selection(["work"], EXAMPLES / "bindings" / "../credentials.yaml")},
+        ),
+        ("signup_mailbox", {"signup": Selection(["00000000-0000-0000-0000-000000000001"])}),
+        (
+            "many_accounts",
+            {
+                "accounts": Selection(
+                    ["work", "shop"], EXAMPLES / "bindings" / "../credentials.yaml"
+                ),
+                "pool": Selection(["00000000-0000-0000-0000-000000000001"]),
+            },
+        ),
+        (
+            "list_collections",
+            {"store": Selection([], EXAMPLES / "bindings" / "../credentials.yaml")},
+        ),
+    ],
 )
-def test_bindings_samples_match_their_script_slots(path):
-    script = EXAMPLES / f"{path.stem}.py"
-    result = subprocess.run(
-        [sys.executable, "-m", "mobilerun_functions", "inspect", str(script)],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-    )
-    assert result.returncode == 0, result.stderr
-    slots = {slot["name"]: slot for slot in json.loads(result.stdout)["requires"]["slots"]}
-    bindings = yaml.safe_load(path.read_text())
-    assert isinstance(bindings, dict)
-    assert bindings.keys() <= slots.keys()
-    for name, slot in slots.items():
-        singular = slot["kind"] in {"credential", "mailbox"}
-        if singular:
-            assert name in bindings
-        elif name not in bindings:
-            continue
-        value = bindings[name]
-        if isinstance(value, dict):
-            assert slot["kind"] in {"credential", "credentials"}
-            assert isinstance(value.get("file"), str) and value["file"].strip()
-            if not singular:
-                assert value.keys() == {"file"}
-                continue
-            key = "accounts" if slot["many"] else "account"
-            assert value.keys() == {"file", key}
-            value = value[key]
-        assert singular, "collections accept only a local Credentials file source"
-        refs = value if slot["many"] else [value]
-        assert isinstance(refs, list)
-        assert all(isinstance(ref, str) and ref.strip() for ref in refs)
+def test_bindings_samples_use_the_real_loader(name, expected, inspected_examples):
+    entry = load_script(EXAMPLES / f"{name}.py")
+    actual = read_bindings(entry, str(EXAMPLES / "bindings" / f"{name}.yaml"), cloud=False)
+    assert actual == expected
+    assert actual.keys() <= {slot["name"] for slot in inspected_examples[name]["requires"]["slots"]}
+
+
+def test_credentials_sample_has_the_referenced_accounts_and_fields():
+    sample = yaml.safe_load((EXAMPLES / "credentials.example.yaml").read_text())
+    assert {
+        package: {name: list(fields) for name, fields in accounts.items()}
+        for package, accounts in sample.items()
+    } == {
+        "com.example.app": {"work": ["username", "password"], "shop": ["username", "password"]},
+    }

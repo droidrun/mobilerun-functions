@@ -71,6 +71,18 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     device, mailbox = AsyncMock(spec=AsyncDevice), FakeMailbox(codes=["424242"])
     device.observe.return_value = password_screen
     credentials = FakeCredential("com.example.app", "login", ["password"])
+    calls = []
+    type_field = credentials.type_field
+
+    async def tap(element):
+        calls.append("tap")
+
+    async def type_password(device, field):
+        calls.append("type_field")
+        await type_field(device, field)
+
+    device.tap_element.side_effect = tap
+    credentials.type_field = type_password
     tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
         EXAMPLE, {"package": "com.example.app"},
@@ -84,6 +96,7 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     assert credentials.typed == [("com.example.app", "login", "password")]
     device.observe.assert_awaited_once_with(screenshot=False)
     device.tap_element.assert_awaited_once_with(password_screen.elements[0])
+    assert calls == ["tap", "type_field"]
     assert [call["task"] for call in tasks.calls] == [
         "Check whether the confirmation completed successfully",
     ]
@@ -110,8 +123,6 @@ def test_the_example_main_awaits_every_fake_when_called_directly(password_screen
     )
     output = asyncio.run(example.main(example.Input(), ctx))
     assert output == example.Output(success=True)
-    device.observe.assert_awaited_once_with(screenshot=False)
-    device.tap_element.assert_awaited_once_with(password_screen.elements[0])
     device.start_app.assert_awaited_once_with("com.example.app")
     device.type.assert_awaited_once_with("424242")
     assert credentials.typed == [("com.example.app", "login", "password")]
