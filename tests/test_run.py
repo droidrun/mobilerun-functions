@@ -803,7 +803,7 @@ def test_runner_fault_public_imports_are_identical():
 
     assert RunnerFault is ErrorFault is RunnerFaultCompat
     assert DatasetSink is Sink
-    assert __version__ == "0.2.1rc1"
+    assert __version__ == "0.2.1rc2"
 
 
 def test_not_available_error_keeps_normalized_reason():
