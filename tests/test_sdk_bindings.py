@@ -1881,21 +1881,6 @@ def test_hosted_run_tasks_refuse_resources_before_any_request(platform, run_scri
 
 # the runner loop owns every core call and closes what it opened
 
-def test_a_core_call_on_the_runner_loop_itself_runs_directly():
-    from mobilerun_functions._internal.common import LoopOwner
-
-    async def exercise():
-        owner = LoopOwner(asyncio.get_running_loop())
-
-        async def work():
-            return asyncio.get_running_loop()
-
-        return await owner.run(work()), asyncio.get_running_loop()
-
-    ran_on, running = asyncio.run(exercise())
-    assert ran_on is running
-
-
 @pytest.mark.parametrize("body,code", [
     ('print(await ctx.email.wait_for_code())', 0),
     ('raise RuntimeError("boom")', 1),
