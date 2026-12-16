@@ -276,6 +276,25 @@ def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, a
     assert result.code == 3 and result.envelope is None
 
 
+def test_core_domain_types_are_accepted_and_core_implementations_are_not_slots(inspect_source):
+    code, out, err = inspect_source(source(
+        'phone: AsyncDevice\ntasks: Tasks\nemail: Mailbox\ninboxes: Mailboxes\n'
+        'login: Credential = binding(package="app")',
+        before="\nfrom mobilerun_core.domains import AsyncDevice, Credential, Mailbox, Tasks\n",
+    ))
+    assert code == 0, err
+    document = json.loads(out)
+    assert document["requires"]["device"] is True
+    assert [slot["kind"] for slot in document["requires"]["slots"]] == [
+        "mailbox", "mailboxes", "credential",
+    ]
+    code, out, _ = inspect_source(source(
+        "inbox: CloudMailbox", before="\nfrom mobilerun_core.domains import CloudMailbox\n"
+    ))
+    assert code == 3
+    assert json.loads(out)["error"]["message"].startswith("inbox: the implementation belongs")
+
+
 @pytest.mark.parametrize("field,line", [
     ("signup: Mailbox", "signup: MAILBOX_ID"),
     ('accounts: list[Credential] = binding(package="app")', "accounts: [ACCOUNT_NAME]"),
@@ -378,3 +397,66 @@ def test_binding_rejects_removed_label():
 
     with pytest.raises(EntryPointError, match=r"binding\(label=\.\.\.\) was removed"):
         binding(label="work")
+
+
+ID = "94805d07-f463-4a2d-b84d-bc4563049fe4"
+SECOND_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
+
+
+@pytest.fixture
+def read(tmp_path, write_script):
+    from mobilerun_functions._internal.run.bindings_file import read_bindings
+    from mobilerun_functions._internal.script.loader import load_script
+
+    def _read(mapping, *, cloud=True):
+        entry = load_script(write_script(source(
+            'one: Credential = binding(package="app")\n'
+            'many: list[Credential] = binding(package="app")\n'
+            'store: Credentials = binding(package="app")\npool: list[Mailbox]\nemail: Mailbox'
+        )))
+        path = tmp_path / "bindings.json"
+        path.write_text(json.dumps(mapping))
+        return read_bindings(entry, str(path), cloud=cloud)
+
+    return _read
+
+
+def test_a_plain_string_is_a_name_and_an_id_form_is_an_id(read):
+    from mobilerun_functions._internal.run.bindings_file import Selection, SlotRef
+
+    assert read({"one": "work", "many": ["work", {"id": ID}], "email": ID}) == {
+        "one": Selection([SlotRef("work")]),
+        "many": Selection([SlotRef("work"), SlotRef(ID, by_id=True)]),
+        "email": Selection([SlotRef(ID)]),
+    }
+    assert read({"one": {"id": ID}}) == {"one": Selection([SlotRef(ID, by_id=True)])}
+
+
+def test_the_id_form_works_in_a_local_file_binding(read, tmp_path):
+    from mobilerun_functions._internal.run.bindings_file import Selection, SlotRef
+
+    file = tmp_path / "credentials.yaml"
+    assert read({"one": {"file": str(file), "account": {"id": "app/work"}}}, cloud=False) == {
+        "one": Selection([SlotRef("app/work", by_id=True)], file),
+    }
+
+
+@pytest.mark.parametrize("mapping", [
+    {"one": {"id": ""}},
+    {"one": {"id": "  "}},
+    {"one": {"id": 7}},
+    {"one": {"id": ID, "name": "work"}},
+    {"one": {"name": "work"}},
+    {"one": [{"id": ID}]},
+    {"many": {"id": ID}},
+    {"many": [{"id": ID, "name": "work"}]},
+    {"many": [["work"]]},
+    {"email": {"id": ID}},
+    {"pool": [{"id": ID}]},
+    {"store": {"id": ID}},
+])
+def test_other_id_shapes_are_usage_errors(read, mapping):
+    from mobilerun_functions import RunnerFault
+
+    with pytest.raises(RunnerFault, match="use references only"):
+        read(mapping)

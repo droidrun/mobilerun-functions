@@ -1685,3 +1685,271 @@ def test_api_path_escapes_slashes():
 
     path = api_path("/tasks/{id}", member="tasks", what="run or task id", id="a/b")
     assert path == "/tasks/a%2Fb"
+
+
+# credentials by id: `{"id": ...}` is an id, a plain string stays a name, nothing falls back
+
+SECOND_CREDENTIAL_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
+VAULT = 'vault: Credential = binding(package="com.example")'
+CLOUD_DEVICE_ARGS = ["--cloud", "--device-id", "dev-1"]
+
+
+def credential_row(credential_id, name="work", package="com.example"):
+    row = credential(package, name)
+    row["id"] = credential_id
+    return row
+
+
+def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
+    responses, requests = sdk
+    responses.extend([
+        (200, credential_page(credential())),
+        (200, {"data": [credential(value="id-canary")]}),
+    ])
+    focus_device(core)
+    result = run_script(source(
+        f"device: AsyncDevice\n{VAULT}",
+        'print(ctx.vault.name, ctx.vault.id)\n'
+        '    await ctx.vault.type_field(ctx.device, "password")',
+    ), bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == f"work {CREDENTIAL_ID}\n"
+    assert package_reads(requests) == [
+        id_read(),
+        ("GET", "/v1/credentials/packages/com.example",
+         {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
+    ]
+    assert "id-canary" not in result.out + result.err + json.dumps(result.envelope)
+
+
+def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([
+        (200, {"data": [credential_row(CREDENTIAL_ID, "work")]}),
+        (200, credential_page(credential_row(CREDENTIAL_ID, "work"))),
+        (200, credential_page(credential_row(SECOND_CREDENTIAL_ID, "shop"))),
+    ])
+    result = run_script(source(
+        'accounts: list[Credential] = binding(package="com.example")',
+        'print([account.name for account in ctx.accounts])',
+    ), bindings={"accounts": ["work", {"id": SECOND_CREDENTIAL_ID}]}, extra_args=["--cloud"])
+    assert result.code == 0, result.err
+    assert result.out == "['work', 'shop']\n"
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+        id_read(),
+        ("GET", "/v1/credentials",
+         {"credentialId": SECOND_CREDENTIAL_ID, "values": "false", "page": "1"}),
+    ]
+
+
+@pytest.mark.parametrize("page_rows", [
+    [],
+    [credential_row(CREDENTIAL_ID, "work", "com.other")],
+], ids=["unknown-id", "another-package"])
+def test_an_id_that_is_not_in_the_declared_package_is_refused_before_main(
+    sdk, run_script, page_rows
+):
+    responses, requests = sdk
+    responses.append((200, credential_page(*page_rows)))
+    result = run_script(
+        source(VAULT, 'print("MAIN")'),
+        bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
+    )
+    assert result.code == 1
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.vault credential not found for the declared package"
+    )
+    assert package_reads(requests) == [id_read()]
+
+
+def test_a_plain_string_that_looks_like_an_id_stays_a_name(sdk, run_script):
+    responses, requests = sdk
+    responses.append((200, {"data": []}))
+    result = run_script(
+        source(VAULT, 'print("MAIN")'),
+        bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud"],
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.vault credential not found for the declared package"
+    )
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+    ]
+
+
+def test_a_local_file_credential_is_opened_by_its_package_name_id(tmp_path, run_script):
+    path = tmp_path / "credentials.yaml"
+    path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
+    path.chmod(0o600)
+    result = run_script(
+        source(VAULT, 'print(ctx.vault.id, ctx.vault.name)'),
+        bindings={"vault": {"file": str(path), "account": {"id": "com.example/work"}}},
+    )
+    assert result.code == 0, result.err
+    assert result.out == "com.example/work work\n"
+
+
+def test_a_local_file_id_of_another_package_is_refused(tmp_path, run_script):
+    path = tmp_path / "credentials.yaml"
+    path.write_text('com.other:\n  work:\n    password: "file-secret-value"\n')
+    path.chmod(0o600)
+    result = run_script(
+        source(VAULT, 'print("MAIN")'),
+        bindings={"vault": {"file": str(path), "account": {"id": "com.other/work"}}},
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.vault credential not found for the declared package"
+    )
+
+
+# tasks take resources by reference
+
+RESOURCE_TASK = (
+    f"device: AsyncDevice\n{VAULT}\ntasks: Tasks",
+    'await ctx.tasks.run("log in", device=ctx.device, resources=[ctx.vault])\n'
+    '    print("RAN")',
+)
+
+
+def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
+    sdk, core, run_script
+):
+    responses, requests = sdk
+    responses.extend([
+        (200, {"data": [credential(value="never-sent")]}),
+        (200, credential_page(credential())),
+        (200, {"id": "task-1"}),
+        (200, {"status": "completed", "terminal": True, "succeeded": True}),
+    ])
+    result = run_script(
+        source(*RESOURCE_TASK), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+    )
+    assert result.code == 0, result.err
+    assert result.out == "RAN\n"
+    (post,) = [request for request in requests if request.method == "POST"]
+    body = json.loads(post.content)
+    assert body["credentialIds"] == [CREDENTIAL_ID]
+    assert body["deviceId"] == "dev-1"
+    assert "never-sent" not in post.content.decode()
+
+
+def test_public_tasks_refuse_a_mailbox_resource_before_any_task_request(sdk, core, run_script):
+    responses, requests = sdk
+    responses.append((200, mailbox_response()))
+    result = run_script(source(
+        "device: AsyncDevice\nemail: Mailbox\ntasks: Tasks",
+        'await ctx.tasks.run("read mail", device=ctx.device, resources=[ctx.email])',
+    ), bindings={"email": MAILBOX_ID}, extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 1
+    assert [request.method for request in requests] == ["GET"]
+    assert f"/v1/mailboxes/{MAILBOX_ID}" == requests[0].url.path
+
+
+def test_hosted_run_tasks_refuse_resources_before_any_request(platform, run_script):
+    responses, requests = platform
+    responses.extend([
+        (200, {"data": [credential()]}),
+        (200, credential_page(credential())),
+    ])
+    result = run_script(
+        source(*RESOURCE_TASK), bindings={"vault": "work"}, extra_args=PLATFORM_ARGS,
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.tasks hosted run tasks do not take resources yet"
+    )
+    assert [request.method for request in requests] == ["GET", "GET"]
+    assert not any("/tasks" in request.url.path for request in requests)
+
+
+# the runner loop owns every core call and closes what it opened
+
+def test_a_core_call_on_the_runner_loop_itself_runs_directly():
+    from mobilerun_functions._internal.common import LoopOwner
+
+    async def exercise():
+        owner = LoopOwner(asyncio.get_running_loop())
+
+        async def work():
+            return asyncio.get_running_loop()
+
+        return await owner.run(work()), asyncio.get_running_loop()
+
+    ran_on, running = asyncio.run(exercise())
+    assert ran_on is running
+
+
+@pytest.mark.parametrize("body,code", [
+    ('print(await ctx.email.wait_for_code())', 0),
+    ('raise RuntimeError("boom")', 1),
+], ids=["success", "script-error"])
+def test_the_sdk_client_is_closed_when_the_run_ends(monkeypatch, run_script, body, code):
+    clients = []
+    responses = deque([(200, mailbox_response()), (200, OTP_OK)])
+
+    async def handle(request):
+        status, payload = responses.popleft()
+        return httpx.Response(status, json=payload)
+
+    def client(**kwargs):
+        built = SDKClient(
+            **kwargs, max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        )
+        clients.append(built)
+        return built
+
+    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", client)
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test-key")
+    monkeypatch.setenv("MOBILERUN_BASE_URL", "https://api.example.test/v1")
+    result = run_script(source("email: Mailbox", body), bindings={"email": MAILBOX_ID})
+    assert result.code == code
+    (built,) = clients
+    assert built.is_closed()
+
+
+# a script written for 0.2.x runs unchanged
+
+OLD_SCRIPT = '''
+from pydantic import BaseModel
+
+from mobilerun_functions import Context, Credential, ExecutionResult, Mailbox, binding, script
+
+
+class Input(BaseModel):
+    pass
+
+
+class Output(BaseModel):
+    code: str
+    login: str
+    fields: list[str]
+
+
+class Ctx(Context):
+    mailbox: Mailbox
+    login: Credential = binding(package="com.example")
+
+
+@script
+async def main(input: Input, ctx: Ctx) -> Output:
+    code = await ctx.mailbox.wait_for_code(sender="no-reply@example.test", timeout=5)
+    return Output(code=code, login=ctx.login.name, fields=list(ctx.login.fields))
+'''
+
+
+def test_a_script_written_for_0_2_runs_with_string_bindings(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([
+        (200, mailbox_response()),
+        (200, {"data": [credential()]}),
+        (200, credential_page(credential())),
+        (200, OTP_OK),
+    ])
+    result = run_script(OLD_SCRIPT, bindings={"mailbox": MAILBOX_ID, "login": "work"})
+    assert result.code == 0, result.err
+    assert result.envelope["result"] == {"code": "0042", "login": "work", "fields": ["password"]}

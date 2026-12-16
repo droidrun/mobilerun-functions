@@ -361,3 +361,34 @@ def test_run_script_injects_lists_by_slot_name(write_script):
         pool=[FakeMailbox(codes=["01"])],
     )
     assert result["ok"] is True
+
+
+def test_fake_tasks_record_resources_as_references_never_values():
+    from mobilerun_core.domains import ResourceRef
+
+    login = FakeCredential("com.a", "main", ["password"])
+    inbox = FakeMailbox(id="inbox-1")
+    tasks = FakeTasks()
+    asyncio.run(tasks.run("sign in", device=AsyncMock(spec=AsyncDevice), resources=[login, inbox]))
+    assert tasks.calls[0]["resources"] == [
+        ResourceRef("credential", "com.a/main"), ResourceRef("mailbox", "inbox-1"),
+    ]
+
+
+def test_the_core_fake_device_runs_in_a_script_through_run_script(tmp_path):
+    from mobilerun_functions.testing import FakeDevice
+
+    script_file = tmp_path / "tap.py"
+    script_file.write_text(
+        "from mobilerun_core import AsyncDevice\n"
+        "from pydantic import BaseModel\n"
+        "from mobilerun_functions import Context, script\n"
+        "class Input(BaseModel):\n    pass\n"
+        "class Ctx(Context):\n    device: AsyncDevice\n"
+        "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n"
+        "    await ctx.device.tap(1, 2)\n"
+    )
+    device = FakeDevice.build("fake-1")
+    envelope = run_script(script_file, {}, device=device)
+    assert envelope["ok"] is True
+    assert device.calls == [("tap", 1, 2)]

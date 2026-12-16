@@ -99,3 +99,27 @@ def test_top_level_package_layout():
     assert {item.name for item in package.iterdir() if item.name != "__pycache__"} == {
         "__init__.py", "__main__.py", "testing.py", "_version.py", "py.typed", "_internal",
     }
+
+
+def test_functions_reexports_the_core_domains_as_the_same_objects():
+    import mobilerun_core
+    import mobilerun_core.domains as domains
+    import mobilerun_core.testing as core_testing
+
+    for name in ("AsyncDevice", "Devices", "Mailbox", "Mailboxes", "MailboxInfo", "Credential",
+                 "Tasks"):
+        assert getattr(mobilerun_functions, name) is getattr(domains, name), name
+    assert mobilerun_functions.AsyncDevice is mobilerun_core.AsyncDevice
+    assert mobilerun_functions.ExecutionResult is domains.TaskResult
+    for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeTasks"):
+        assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name
+
+
+def test_functions_keeps_its_own_credential_collection_and_fake_credentials():
+    import mobilerun_core.domains as domains
+    import mobilerun_core.testing as core_testing
+
+    assert mobilerun_functions.Credentials is not domains.Credentials
+    assert mobilerun_functions.CredentialInfo is not domains.CredentialInfo
+    assert issubclass(mobilerun_functions.testing.FakeCredential, core_testing.FakeCredential)
+    assert mobilerun_functions.testing.FakeCredentials is not core_testing.FakeCredentials
