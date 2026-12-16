@@ -315,6 +315,47 @@ def test_sync_main_mailbox_io_stays_on_the_runner_loop(sdk, run_script):
     assert len({request.extensions["loop"] for request in requests}) == 1
 
 
+def message_page(*ids):
+    return {"items": [
+        {
+            "id": id, "mailboxId": MAILBOX_ID, "receivedAt": "2026-11-25T12:00:00Z",
+            "fromAddress": "noreply@example.test", "subject": "code", "preview": "Your code",
+            "hasOtp": True,
+        }
+        for id in ids
+    ], "nextCursor": None}
+
+
+@pytest.mark.parametrize("through_collection", [False, True])
+def test_mailbox_messages_are_read_on_the_runner_loop(sdk, run_script, through_collection):
+    responses, requests = sdk
+    if through_collection:
+        responses.extend([
+            (200, mailbox_page(mailbox_item())), (200, mailbox_response()),
+            (200, message_page("m-1", "m-2")),
+        ])
+        fields = "inboxes: Mailboxes"
+        read = (
+            "    box = await ctx.inboxes.get((await ctx.inboxes.list())[0].id)\n"
+            "    print([m.id for m in await box.messages()])"
+        )
+    else:
+        responses.extend([(200, mailbox_response()), (200, message_page("m-1", "m-2"))])
+        fields = "email: Mailbox"
+        read = "    print([m.id for m in await ctx.email.messages()])"
+    before = f"\nimport asyncio\n\nasync def read(ctx):\n{read}\n"
+    result = run_script(
+        source(fields, "asyncio.run(read(ctx))", before=before).replace(
+            "async def main", "def main"
+        ),
+        bindings={} if through_collection else {"email": MAILBOX_ID},
+    )
+    assert result.code == 0, result.err
+    assert result.out == "['m-1', 'm-2']\n"
+    assert requests[-1].url.path == f"/v1/mailboxes/{MAILBOX_ID}/messages"
+    assert len({request.extensions["loop"] for request in requests}) == 1
+
+
 @pytest.mark.parametrize("mode", ["live", "dry_run", "verification"])
 def test_proxy_only_reads_in_every_mode(sdk, core, run_script, mode):
     responses, requests = sdk
@@ -1848,6 +1889,48 @@ def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
     assert body["credentialIds"] == [CREDENTIAL_ID]
     assert body["deviceId"] == "dev-1"
     assert "never-sent" not in post.content.decode()
+
+
+TASK_DONE = [
+    (200, {"id": "task-1"}),
+    (200, {"status": "completed", "terminal": True, "succeeded": True}),
+]
+
+
+def test_public_tasks_pass_core_options_through_after_the_device_check(sdk, core, run_script):
+    responses, requests = sdk
+    responses.extend(TASK_DONE)
+    result = run_script(source(
+        "device: AsyncDevice\ntasks: Tasks",
+        'await ctx.tasks.run("tap", device=ctx.device, vision=True)\n    print("RAN")',
+    ), extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 0, result.err
+    (post,) = [request for request in requests if request.method == "POST"]
+    assert json.loads(post.content) == {"task": "tap", "deviceId": "dev-1", "vision": True}
+
+
+def test_public_tasks_refuse_an_unknown_option_before_any_request(sdk, core, run_script):
+    responses, requests = sdk
+    result = run_script(source(
+        "device: AsyncDevice\ntasks: Tasks",
+        'await ctx.tasks.run("tap", device=ctx.device, colour="red")',
+    ), extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 1
+    assert "colour" in result.envelope["error"]["message"]
+    assert requests == []
+
+
+def test_hosted_run_tasks_refuse_any_option_before_any_request(platform, run_script):
+    responses, requests = platform
+    result = run_script(source(
+        "device: AsyncDevice\ntasks: Tasks",
+        'await ctx.tasks.run("tap", device=ctx.device, vision=True)',
+    ), extra_args=PLATFORM_ARGS)
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.tasks hosted run tasks do not take task options: vision"
+    )
+    assert not any("/tasks" in request.url.path for request in requests)
 
 
 def test_public_tasks_refuse_a_mailbox_resource_before_any_task_request(sdk, core, run_script):

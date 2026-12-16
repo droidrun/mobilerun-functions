@@ -23,6 +23,7 @@ T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
 NOT_THE_RUN_DEVICE = "device is not the run's device"
 HOSTED_RESOURCES_REASON = "hosted run tasks do not take resources yet"
+HOSTED_OPTIONS_REASON = "hosted run tasks do not take task options"
 TASK_START_TIMEOUT = 30.0
 TASK_TIMEOUT = 1800.0
 RUN_TASK_TIMEOUT_MAX_S = 2700
@@ -50,12 +51,13 @@ class BoundTasks(Tasks):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
+        **options: Any,
     ) -> ExecutionResult[T]:
         if device is not self._device:
             raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
         return await self._tasks.run(
             task, device=device, resources=resources, output=output,
-            max_steps=max_steps, timeout=timeout,
+            max_steps=max_steps, timeout=timeout, **options,
         )
 
 
@@ -77,9 +79,13 @@ class RunTasks(Tasks):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
+        **options: Any,
     ) -> ExecutionResult[T]:
         if resources:
             raise NotAvailableError("tasks", HOSTED_RESOURCES_REASON)
+        if options:
+            names = ", ".join(sorted(options))
+            raise NotAvailableError("tasks", f"{HOSTED_OPTIONS_REASON}: {names}")
         body: dict[str, Any] = {"task": task, "deviceId": self._device_id(device)}
         if output is not None:
             body["outputSchema"] = output.model_json_schema()
@@ -169,7 +175,7 @@ def _execution_result(
         except ValidationError:
             success = False
             answer = "task output does not match the output schema"
-    return ExecutionResult[T](  # type: ignore[misc]  # core ships no py.typed: Any here
+    return ExecutionResult[T](
         success=success,
         answer=answer,
         output=parsed,

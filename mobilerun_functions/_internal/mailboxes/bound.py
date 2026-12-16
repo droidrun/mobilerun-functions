@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from mobilerun_core.domains import Mailbox, Mailboxes, MailboxInfo
+from mobilerun_core.models.mailbox import MailboxMessage
 
 from ..common import LoopOwner
 
@@ -31,6 +32,9 @@ class LoopMailbox(Mailbox):
     ) -> str:
         wait = self._mailbox.wait_for_code(sender=sender, timeout=timeout, after=after)
         return await self._owner.run(wait)
+
+    async def messages(self) -> list[MailboxMessage]:
+        return await self._owner.run(self._mailbox.messages())
 
 
 class LoopMailboxes(Mailboxes):

@@ -46,14 +46,3 @@ files = ["mobilerun_functions"]
 [[tool.mypy.overrides]]
 module = ["mobilerun_core", "mobilerun_core.*"]
 ignore_missing_imports = true
-
-# Core ships no py.typed, so its classes are `Any` here; the runtime wrappers subclass them.
-[[tool.mypy.overrides]]
-module = [
-    "mobilerun_functions._internal.credentials.bound",
-    "mobilerun_functions._internal.credentials.fake",
-    "mobilerun_functions._internal.mailboxes.bound",
-    "mobilerun_functions._internal.tasks.cloud",
-]
-disallow_subclassing_any = false
-warn_return_any = false
