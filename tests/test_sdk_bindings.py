@@ -1813,6 +1813,19 @@ def test_an_id_the_owner_does_not_list_for_the_package_is_refused_before_main(
     ]
 
 
+def test_an_id_is_matched_as_a_uuid_not_as_text(sdk, run_script):
+    responses, requests = sdk
+    listed = credential_row(CREDENTIAL_ID, "work")
+    responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
+    result = run_script(
+        source(VAULT, 'print(ctx.vault.id)'),
+        bindings={"vault": {"id": CREDENTIAL_ID.upper()}}, extra_args=["--cloud"],
+    )
+    assert result.code == 0, result.err
+    assert result.out == f"{CREDENTIAL_ID}\n"
+    assert package_reads(requests)[-1] == id_read()
+
+
 def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_script):
     responses, requests = sdk
     listed = credential_row(CREDENTIAL_ID, "work", "com.example")  # the caller's spelling
@@ -1976,10 +1989,11 @@ def foreground_device(core, package):
     core.device.observe.return_value = observation
 
 
-def test_the_slots_package_gates_typing_before_any_value_read(sdk, core, run_script):
+@pytest.mark.parametrize("package", ["com.other", "COM.EXAMPLE"])
+def test_the_slots_package_gates_typing_before_any_value_read(sdk, core, run_script, package):
     responses, requests = sdk
     responses.extend(NAME_READS)
-    foreground_device(core, "com.other")  # an all-apps credential would apply to this app
+    foreground_device(core, package)  # an all-apps credential would apply to this app
     result = run_script(
         source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
     )
