@@ -14,7 +14,19 @@ which needs `by_name` validation from pydantic 2.11).
 pip install mobilerun-functions
 ```
 
-For device control add the extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[ai]` (`openai>=3,<4`).
+`mobilerun-core` is a base dependency: it provides the domains below. For device control add the
+extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[ai]` (`openai>=3,<4`).
+
+### Domains
+
+Functions runs on mobilerun-core's domain layer and re-exports it, so a script imports
+everything from `mobilerun_functions`, for example
+`from mobilerun_functions import AsyncDevice, Mailbox, Credentials, Tasks, Context, script`.
+`AsyncDevice`, `Devices`, `Mailbox`, `Mailboxes`, `MailboxInfo`, `Credential`, `Tasks` and
+`ExecutionResult` (core's `TaskResult`) are the same objects as in `mobilerun_core.domains`;
+`mobilerun_functions.testing` also exports core's `FakeDevice`, `FakeDevices`, `FakeMailbox` and
+`FakeTasks`. `Credentials` and `CredentialInfo` stay Functions' own, bound to the package of
+the slot and listed and opened by name. Credentials expose `fields` as a tuple.
 
 Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
 `mobilerun_functions._internal` is private and may change without notice.
@@ -136,28 +148,27 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
 `mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
-`pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
+`pip install mobilerun-functions` (no extras): `FakeDevice` (core's in-memory device),
+`FakeMailbox` (returns the queued `codes`),
 `FakeProxy`, `FakeCredential(package, name, fields)` (records
 `(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
 `FakeTasks` (returns a configured result,
-validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
+validates `output` into the model a call asks for, records `calls` with the `resources` as
+references) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
 methods works too.
 
-The device is `mobilerun_core.AsyncDevice`, so there is no Functions fake for it. Use the
-standard library's `AsyncMock(spec=AsyncDevice)`, set `device_id` (a spec'd mock does not
-supply one, and `Tasks` reads it), and give each method the result your script
-needs, with the real `Observation`, `Element` and `InstalledApp` values of mobilerun-core.
-Importing `AsyncDevice` needs `mobilerun-functions[device]`. Give the ports to the `Context`
-for a direct call:
+The device is core's `AsyncDevice`. Use `FakeDevice.build()` from `mobilerun_functions.testing`
+(it records its actions in `calls`), or the standard library's `AsyncMock(spec=AsyncDevice)`:
+set `device_id` and `ref()` (a spec'd mock supplies neither, and `Tasks` reads them) and give
+each method the result your script needs, with the real `Observation`, `Element` and
+`InstalledApp` values of mobilerun-core. Give the ports to the `Context` for a direct call:
 
 ```python
 import asyncio
 from unittest.mock import AsyncMock
 
-from mobilerun_core import AsyncDevice
-
-from mobilerun_functions import RunInfo
+from mobilerun_functions import AsyncDevice, RunInfo
 from mobilerun_functions.testing import FakeMailbox
 
 from signup import Ctx, Input, main  # a script with `device: AsyncDevice` and `mailbox: Mailbox`
@@ -176,8 +187,7 @@ result envelope:
 ```python
 from unittest.mock import AsyncMock
 
-from mobilerun_core import AsyncDevice
-
+from mobilerun_functions import AsyncDevice
 from mobilerun_functions.testing import FakeMailbox, run_script
 
 envelope = run_script(
@@ -345,15 +355,17 @@ partial result, and use `ctx.state` to carry data to the next run.
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
 cloud. The device is mobilerun-core's own `AsyncDevice`, returned unchanged: import it from
-`mobilerun_core` and see that package for every method and result type.
+`mobilerun_functions` (the same object as `mobilerun_core.AsyncDevice`) and see mobilerun-core
+for every method and result type.
 `Credential`, `Credentials`, `Mailboxes`,
 `Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python Protocols. A script that declares a
 device needs an `async def` entry point; `inspect` and `run` refuse a synchronous one.
 
 ```python
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
-from mobilerun_functions import Context, Credential, AI, Mailbox, Proxy, Tasks, binding, script
+from mobilerun_functions import (
+    AI, AsyncDevice, Context, Credential, Mailbox, Proxy, Tasks, binding, script,
+)
 
 class Input(BaseModel):
     package: str = "com.example.app"
@@ -439,7 +451,12 @@ accounts: [work, shop]
 ```
 
 Use a mailbox ID or account name for one role and an ordered list for several. An empty list
-is valid. Locally, a missing role or list fails before `main` with the missing line.
+is valid. A plain string is a credential **name**. To select a credential by its ID, write
+`{id: "<credential id>"}` (also as a list item, such as `accounts: [work, {id: "..."}]`); an ID
+is never tried as a name and a name never as an ID. The ID must be one the credential owner
+lists for the slot's package, otherwise the run fails before `main`. A script gets the selected
+credential with `ctx.sender.id`, and `ctx.tasks.run(..., resources=[ctx.sender])` sends its ID
+to the task, never its values; hosted run tasks do not take `resources` yet. Locally, a missing role or list fails before `main` with the missing line.
 Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
 against its package’s metadata using the run key. If any selection is missing or inaccessible,
 the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
@@ -655,8 +672,8 @@ you build in your own tests has the same sinks.
 ### Control the device
 
 Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). The device is an
-optional dependency: install `mobilerun-functions[device]`. A run without a device, without
-`mobilerun-core`, or without the platform's environment raises `NotAvailableError` before `main`
+needs the `[device]` extra for local backends. A run without a device or without the platform's
+environment raises `NotAvailableError` before `main`
 is called; scripts never build a client or read the environment. The platform handles the
 credentials and sets the API base URL in `MOBILERUN_BASE_URL`.
 
