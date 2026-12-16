@@ -224,7 +224,10 @@ def test_fake_tasks_honour_the_output_model_and_record_calls():
     assert result.success is True and result.answer == "ok" and result.steps == 3
     assert result.output == Confirmation(confirmed=True)
     assert tasks.calls == [
-        {"task": "check", "device": device, "output": Confirmation, "max_steps": 5, "timeout": None}
+        {
+            "task": "check", "device": device, "resources": [], "output": Confirmation,
+            "max_steps": 5, "timeout": None,
+        }
     ]
 
 
@@ -285,15 +288,15 @@ async def main(input: Input, ctx: Ctx) -> None:
 """
 
 
-def test_testing_imports_and_runs_on_a_bare_install(tmp_path):
-    """With the sdk, core and openai blocked, the non-device fakes must still import and run."""
+def test_testing_imports_and_runs_on_a_base_install(tmp_path):
+    """The base install includes core; without openai, YAML and the local backend, fakes run."""
     BARE_SCRIPT = tmp_path / "bare.py"
     BARE_SCRIPT.write_text(BARE_SCRIPT_SOURCE)
     code = f"""
 import importlib.abc, sys
 class Block(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path, target=None):
-        if name.split(".")[0] in ("mobilerun_sdk", "mobilerun_core", "openai", "yaml"):
+        if name.split(".")[0] in ("mobilerun_core_local", "openai", "yaml"):
             raise ModuleNotFoundError(name)
 sys.meta_path.insert(0, Block())
 from mobilerun_functions.testing import (
@@ -302,7 +305,6 @@ envelope = run_script(
     {str(BARE_SCRIPT)!r}, {{}}, mailbox=FakeMailbox(codes=["1"]),
     credentials=FakeCredentials([FakeCredential("com.a", "m", ["f"])]), ai=FakeAI())
 assert envelope["ok"] is True, envelope
-assert not [m for m in sys.modules if m.split(".")[0] in ("mobilerun_sdk", "mobilerun_core")]
 """
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

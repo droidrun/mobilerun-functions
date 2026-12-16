@@ -4,33 +4,39 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
+from mobilerun_core.domains import (
+    CloudCredentials,
+    CloudMailboxes,
+    CloudTasks,
+    FileCredentials,
+    ResourceNotFound,
+    Tasks,
+)
+from mobilerun_core.errors.cloud import CloudRequestError
 from pydantic import BaseModel
 
 from ..ai import AI, AIAdapter, ai_base_url
 from ..api.context import Context, DeviceTarget, RunInfo
 from ..api.errors import NotAvailableError
 from ..common import LoopOwner
-from ..credentials.adapter import CredentialsAdapter
-from ..credentials.cloud import CloudSource
-from ..credentials.file import FileSource
+from ..credentials.bound import BoundCredentials
 from ..device import connect_device
-from ..mailboxes.cloud import MailboxesAdapter
+from ..mailboxes.bound import LoopMailboxes
 from ..proxy import Proxy, ProxyAdapter
 from ..script.declarations import MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
-from ..tasks.cloud import CloudTasks, RunTasks
-from ..tasks.port import Tasks
-from .bindings_file import Selection, check_bound
+from ..tasks.cloud import BoundTasks, RunTasks
+from .bindings_file import Selection, SlotRef, check_bound
 from .connection import Connection
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
 
 LOCAL_TASKS_REASON = "needs --cloud"
+NOT_FOUND_REASON = "not found"
 
 
 async def call_bound(
@@ -86,17 +92,17 @@ async def _resolve(
                     AsyncMobilerun(api_key=api_key, base_url=base_url)
                 )
             if package is not None:
-                source: FileSource | CloudSource = (
-                    FileSource(package, selection.file) if selection.file
-                    else CloudSource(package, client, owner)
+                source = (
+                    FileCredentials(selection.file) if selection.file
+                    else CloudCredentials(client=client)
                 )
-                store = CredentialsAdapter(package, source, device)
+                store = BoundCredentials(package, source, owner, device)
                 value: Any = store
                 if item.many and not selection.refs:
                     # Even an empty local list validates its credentials file.
                     await store.list()
             elif item.interface in MAILBOX_KINDS:
-                value = MailboxesAdapter(client, owner)
+                value = LoopMailboxes(CloudMailboxes(client=client), owner)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
@@ -111,7 +117,7 @@ async def _resolve(
                 device = await _device(stack, ctx, connection)
                 value = device
             if item.singular:
-                value = await _pick(value.get, selection, item.many)
+                value = await _pick(value, selection, item.many)
             setattr(ctx, item.name, value)
         except NotAvailableError as exc:
             raise NotAvailableError(member, exc.reason) from None
@@ -142,7 +148,7 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
 def _tasks(client: Any, device: AsyncDevice, run: RunInfo, connection: Connection) -> Any:
     if connection.platform:
         return RunTasks(client, device, run.run_id)
-    return CloudTasks(client, device)
+    return BoundTasks(CloudTasks(client=client), device)
 
 
 def _cloud_device(run: RunInfo, connection: Connection) -> bool:
@@ -160,14 +166,33 @@ async def _device(
     )
 
 
-def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
+def _status_code(exc: Exception) -> int | None:
+    """The HTTP status of an SDK status error or of core's detached cloud error."""
     status_error = getattr(sys.modules.get("mobilerun_sdk"), "APIStatusError", ())
-    if isinstance(exc, status_error):
-        return f"API returned {getattr(exc, 'status_code', None)}"
+    if isinstance(exc, (status_error, CloudRequestError)):
+        return getattr(exc, "status_code", None)
+    return None
+
+
+def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
+    if isinstance(exc, ResourceNotFound):
+        return NOT_FOUND_REASON
+    status = _status_code(exc)
+    if status is not None:
+        return f"API returned {status}"
     if reading_credentials:
         return "binding could not be resolved"
     return type(exc).__name__
 
 
-async def _pick(get: Callable[[str], Awaitable[Any]], selection: Selection, many: bool) -> Any:
-    return [await get(ref) for ref in selection.refs] if many else await get(selection.refs[0])
+async def _open(collection: Any, ref: SlotRef) -> Any:
+    """A name is opened with `get`, an id with `get_by_id`; one never falls back to the other."""
+    if ref.by_id:
+        return await collection.get_by_id(ref.value)
+    return await collection.get(ref.value)
+
+
+async def _pick(collection: Any, selection: Selection, many: bool) -> Any:
+    if many:
+        return [await _open(collection, ref) for ref in selection.refs]
+    return await _open(collection, selection.refs[0])

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
+from mobilerun_core.domains import Credential
 
 
 @dataclass(frozen=True)
@@ -13,18 +12,6 @@ class CredentialInfo:
 
     name: str
     fields: list[str]
-
-
-class Credential(Protocol):
-    """One selected account. Only field names are visible."""
-
-    @property
-    def package(self) -> str: ...
-    @property
-    def name(self) -> str: ...
-    @property
-    def fields(self) -> list[str]: ...
-    async def type_field(self, device: AsyncDevice, field: str) -> None: ...
 
 
 class Credentials(Protocol):

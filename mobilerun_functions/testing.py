@@ -23,21 +23,23 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from mobilerun_core.testing import FakeDevice, FakeDevices, FakeMailbox, FakeTasks
+
 from ._internal.ai import FakeAI
 from ._internal.api.context import RunInfo
 from ._internal.api.errors import RunnerFault as RunnerFault
 from ._internal.api.schema import input_schema as input_schema
 from ._internal.api.schema import output_schema as output_schema
 from ._internal.credentials.fake import FakeCredential, FakeCredentials
-from ._internal.mailboxes.fake import FakeMailbox
 from ._internal.proxy import FakeProxy
 from ._internal.run.runner import RunOptions, run
-from ._internal.tasks.fake import FakeTasks
 
 __all__ = [
     "FakeAI",
     "FakeCredential",
     "FakeCredentials",
+    "FakeDevice",
+    "FakeDevices",
     "FakeMailbox",
     "FakeProxy",
     "FakeTasks",

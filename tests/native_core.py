@@ -16,6 +16,7 @@ from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from mobilerun_sdk.types.devices.state_ui_response import StateUiResponse
 
 PACKAGE = "com.example"
+CREDENTIAL_ID = "94805d07-f463-4a2d-b84d-bc4563049fe4"
 DEVICE_ID = "dev-1"
 PNG = b"\x89PNG-placeholder"
 
@@ -26,7 +27,7 @@ def credential(package=PACKAGE, name="work", *, value=None):
 
     stored = value if value is not None else "placeholder"
     row = {
-        "id": "94805d07-f463-4a2d-b84d-bc4563049fe4", "ownerId": "org-1",
+        "id": CREDENTIAL_ID, "ownerId": "org-1",
         "createdBy": None, "userId": None, "secretPath": "vault/reference",
         "packageName": package, "credentialName": name,
         "fields": [{"fieldType": "password", "value": stored}],

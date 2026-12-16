@@ -32,14 +32,10 @@ from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
 from mobilerun_functions._internal.common import LoopOwner
-from mobilerun_functions._internal.credentials.adapter import (
-    CloudSource,
-    CredentialAdapter,
-    CredentialsAdapter,
-)
+from mobilerun_functions._internal.credentials.bound import BoundCredential, BoundCredentials
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
-NOT_FOREGROUND = "the bound package is not in the foreground; open it first"
+NOT_FOREGROUND = "the credential's package is not in the foreground; open it first"
 UNKNOWN_FOREGROUND = "the foreground app is unknown; credentials are not typed"
 REJECTED = "device rejected credential input"
 PASSWORD = "file-secret-value"
@@ -124,7 +120,7 @@ def test_a_credential_list_has_field_names_only(cloud_phone, run_script, credent
     result = run_script(
         type_script("print(ctx.vault.fields)"), extra_args=[*CLI, *credentials_file]
     )
-    assert result.out == "['password']\n"
+    assert result.out == "('password',)\n"
 
 
 # E2-focus: core's tree evidence decides, whatever the phone state claims
@@ -189,11 +185,27 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 
 # The adapter alone, against a spec'd mock: only the named guard can fail in each row
 
-def adapter(device: Any = None, value: str = PASSWORD) -> CredentialAdapter:
+def sdk_client(value: str = PASSWORD) -> AsyncMock:
+    """An SDK double: the listing carries no value, the per-field read carries `value`."""
     client = AsyncMock()
-    client.get.return_value = {"data": [credential(value=value)]}
-    store = CredentialsAdapter(PACKAGE, CloudSource(PACKAGE, client, LoopOwner()), device)
-    return CredentialAdapter(store, "work", ["password"])
+
+    async def get(path, **kwargs):
+        if path == "/credentials":
+            return {"items": [credential()], "pagination": {"hasNext": False}}
+        return {"data": [credential(value=value)]}
+
+    client.get.side_effect = get
+    return client
+
+
+def adapter(device: Any = None, value: str = PASSWORD, client: Any = None) -> BoundCredential:
+    from mobilerun_core.domains import CloudCredentials
+
+    sdk = client if client is not None else sdk_client(value)
+    store = BoundCredentials(PACKAGE, CloudCredentials(client=sdk), LoopOwner(), device)
+    login = asyncio.run(store.get("work"))
+    sdk.get.reset_mock()
+    return login
 
 
 def mock_device(**state: Any) -> AsyncMock:
@@ -204,7 +216,7 @@ def mock_device(**state: Any) -> AsyncMock:
     return device
 
 
-def refusal(guard: CredentialAdapter, device: Any) -> str:
+def refusal(guard: BoundCredential, device: Any) -> str:
     with pytest.raises(NotAvailableError) as refused:
         asyncio.run(guard.type_field(device, "password"))
     return str(refused.value)
@@ -223,15 +235,16 @@ def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
 def test_foreground_change_during_fetch_prevents_typing():
     device = mock_device()
     changed = mock_device(package="com.other").observe.return_value
-    login = adapter(device)
+    client = sdk_client()
+    login = adapter(device, client=client)
 
     async def fetch(*args, **kwargs):
         device.observe.return_value = changed
         return {"data": [credential(value=PASSWORD)]}
 
-    login._store._source._client.get.side_effect = fetch
+    client.get.side_effect = fetch
     assert refusal(login, device) == f"ctx.credentials {NOT_FOREGROUND}"
-    login._store._source._client.get.assert_awaited_once()
+    client.get.assert_awaited_once()
     device.type_secret.assert_not_awaited()
 
 
@@ -469,35 +482,45 @@ def test_action_hooks_see_a_masked_secret_and_failures_stay_safe(
     assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)
 
 
-def test_overlapping_field_reads_restore_debug_only_after_both_finish(monkeypatch):
+def test_overlapping_field_reads_keep_sdk_debug_logs_quiet_and_levels_untouched(monkeypatch):
     import logging
 
     logger = logging.getLogger("mobilerun_sdk")
     monkeypatch.setattr(logger, "level", logging.DEBUG)
+    seen = []
 
+    class Collect(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    handler = Collect(logging.DEBUG)
+    logger.addHandler(handler)
     device = mock_device()
+    login = adapter(device)
 
     async def exercise():
         both_typing = asyncio.Event()
         first_done = asyncio.Event()
-        levels = []
 
         async def type_secret(secret):
+            logger.debug("body %s", secret.reveal())
             if device.type_secret.await_count == 1:
                 await both_typing.wait()
                 return
             both_typing.set()
             await first_done.wait()
-            levels.append(logger.getEffectiveLevel())
+            logger.debug("second body %s", secret.reveal())
 
         device.type_secret.side_effect = type_secret
-        login = adapter(device)
         first = asyncio.create_task(login.type_field(device, "password"))
         second = asyncio.create_task(login.type_field(device, "password"))
         await first
         first_done.set()
         await second
-        return levels
 
-    assert asyncio.run(exercise()) == [logging.INFO]
+    try:
+        asyncio.run(exercise())
+    finally:
+        logger.removeHandler(handler)
+    assert seen == []
     assert logger.level == logging.DEBUG

@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-import sys
 import types
 import typing
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
+from mobilerun_core.domains import AsyncDevice, Credential, Mailbox, Mailboxes, Tasks
+
 from ..ai import AI
 from ..api.binding import Binding
 from ..api.context import Context, RunInfo
 from ..api.errors import EntryPointError
-from ..credentials.port import Credential, Credentials
-from ..mailboxes.port import Mailbox, Mailboxes
+from ..credentials.port import Credentials
 from ..proxy import Proxy
-from ..tasks.port import Tasks
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
@@ -28,6 +27,7 @@ KIND: dict[type, str] = {
 }
 SLOTS = tuple(KIND)
 INTERFACES = (*SLOTS, Proxy, Tasks, AI)
+CORE_DOMAINS_MODULE = "mobilerun_core.domains"
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
     "declare the interface type with binding(...)"
@@ -35,14 +35,18 @@ _IMPLEMENTATION_HINT = (
 
 
 def is_device(interface: object) -> bool:
-    """Whether `interface` is Core's `AsyncDevice`; a script that declares it imported Core."""
-    core = sys.modules.get("mobilerun_core")
-    async_device = getattr(core, "AsyncDevice", None)
-    return async_device is not None and interface is async_device
+    """Whether `interface` is Core's `AsyncDevice`."""
+    return interface is AsyncDevice
 
 
 def declares_device(interfaces: Iterable[object]) -> bool:
     return any(is_device(interface) for interface in interfaces)
+
+
+def _is_core_domain_type(interface: object) -> bool:
+    """A core domain interface or implementation: a resource, not a device."""
+    module = getattr(interface, "__module__", "")
+    return interface in INTERFACES or module.startswith(CORE_DOMAINS_MODULE + ".")
 
 
 def _is_other_core_device_type(interface: object) -> bool:
@@ -53,7 +57,7 @@ def _is_other_core_device_type(interface: object) -> bool:
         )
     module = getattr(interface, "__module__", "")
     from_core = isinstance(interface, type) and module.split(".")[0] == "mobilerun_core"
-    return from_core and not is_device(interface)
+    return from_core and not is_device(interface) and not _is_core_domain_type(interface)
 
 
 @dataclass(frozen=True)

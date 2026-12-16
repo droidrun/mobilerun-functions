@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
+from mobilerun_core.domains import Resource, Tasks
 from pydantic import BaseModel, ValidationError
 
 from ..api.errors import NotAvailableError
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 
 T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
+NOT_THE_RUN_DEVICE = "device is not the run's device"
+HOSTED_RESOURCES_REASON = "hosted run tasks do not take resources yet"
 TASK_START_TIMEOUT = 30.0
 TASK_TIMEOUT = 1800.0
 RUN_TASK_TIMEOUT_MAX_S = 2700
@@ -31,56 +34,37 @@ RUN_TASK_REFUSALS = frozenset({
 })
 
 
-class _Tasks:
-    def __init__(self, client: Any, device: AsyncDevice) -> None:
-        self._client = client
+class BoundTasks(Tasks):
+    """Core's public tasks for the run's device only: any other device is refused."""
+
+    def __init__(self, tasks: Tasks, device: AsyncDevice) -> None:
+        self._tasks = tasks
         self._device = device
-
-    def _device_id(self, device: AsyncDevice) -> str:
-        device_id = device.device_id if device is self._device else None
-        if device_id is None:
-            raise NotAvailableError("tasks", "device is not the run's device")
-        return str(device_id)
-
-
-class CloudTasks(_Tasks):
-    """Public `/v1/tasks` with the caller's own key (`--cloud` outside the platform)."""
 
     async def run(
         self,
         task: str,
         *,
         device: AsyncDevice,
+        resources: Sequence[Resource] = (),
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
     ) -> ExecutionResult[T]:
-        params: dict[str, Any] = {"device_id": self._device_id(device), "task": task}
-        if output is not None:
-            params["output_schema"] = output.model_json_schema()
-        if max_steps is not None:
-            params["max_steps"] = max_steps
-        response = await self._client.tasks.run(**params, timeout=TASK_START_TIMEOUT)
-        task_id = response.id
-
-        async def fetch() -> Any:
-            state = await self._client.tasks.get_status(task_id)
-            return state if state.terminal else None
-
-        async def stop() -> None:
-            await self._client.tasks.stop(task_id)
-
-        state: Any = await _poll(fetch, stop, timeout)
-        return _execution_result(
-            task_id, output, state.succeeded, state.message, state.output, state.steps
+        if device is not self._device:
+            raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
+        return await self._tasks.run(
+            task, device=device, resources=resources, output=output,
+            max_steps=max_steps, timeout=timeout,
         )
 
 
-class RunTasks(_Tasks):
+class RunTasks(Tasks):
     """The run's own task routes: the platform holds the device lease for the run."""
 
     def __init__(self, client: Any, device: AsyncDevice, run_id: str) -> None:
-        super().__init__(client, device)
+        self._client = client
+        self._device = device
         self._api_path = partial(api_path, member="tasks", what="run or task id", run_id=run_id)
         self._path = self._api_path(RUN_TASKS_PATH)
 
@@ -89,10 +73,13 @@ class RunTasks(_Tasks):
         task: str,
         *,
         device: AsyncDevice,
+        resources: Sequence[Resource] = (),
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
     ) -> ExecutionResult[T]:
+        if resources:
+            raise NotAvailableError("tasks", HOSTED_RESOURCES_REASON)
         body: dict[str, Any] = {"task": task, "deviceId": self._device_id(device)}
         if output is not None:
             body["outputSchema"] = output.model_json_schema()
@@ -121,6 +108,12 @@ class RunTasks(_Tasks):
             public_id, output, state.get("succeeded"), state.get("message"),
             state.get("output"), state.get("steps"),
         )
+
+    def _device_id(self, device: AsyncDevice) -> str:
+        device_id = device.device_id if device is self._device else None
+        if device_id is None:
+            raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
+        return str(device_id)
 
     async def _call(self, request: Awaitable[Any]) -> dict[str, Any]:
         from mobilerun_sdk import APIStatusError
@@ -176,7 +169,7 @@ def _execution_result(
         except ValidationError:
             success = False
             answer = "task output does not match the output schema"
-    return ExecutionResult[T](
+    return ExecutionResult[T](  # type: ignore[misc]  # core ships no py.typed: Any here
         success=success,
         answer=answer,
         output=parsed,

@@ -14,17 +14,27 @@ import uuid
 from collections import deque
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import mobilerun_core
 import pytest
 from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core.domains import CloudTasks, ResourceRef
 from mobilerun_sdk import AsyncMobilerun as SDKClient
-from native_core import FOCUSED_FIELD, credential, local_payload, phone_state, real_observation
+from native_core import (
+    CREDENTIAL_ID,
+    FOCUSED_FIELD,
+    credential,
+    local_payload,
+    phone_state,
+    real_observation,
+)
 from script_source import script_source
 from test_bindings import source
 from test_device import FakeCore
+
+from mobilerun_functions._internal.tasks.cloud import BoundTasks
 
 
 @pytest.fixture
@@ -55,6 +65,7 @@ def sdk(monkeypatch):
 def core(monkeypatch):
     core = FakeCore()
     core.device.device_id = "dev-1"
+    core.device.ref = MagicMock(return_value=ResourceRef("device", "dev-1"))
     monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", core.factory)
     return core
 
@@ -99,6 +110,22 @@ def mailbox_page(*items, page=1, has_next=False):
     return payload
 
 
+def credential_page(*rows):
+    """One `GET /credentials` page of metadata rows (`values=false` omits each field value).
+
+    The generated list type still requires the value, so rows come from `native_core.credential`,
+    which validates the package row and applies the same projection.
+    """
+    return {"items": list(rows), "pagination": {
+        "hasNext": False, "hasPrev": False, "page": 1, "pages": 1,
+        "pageSize": 20, "total": len(rows),
+    }}
+
+
+def id_read(requests_path="/v1/credentials"):
+    return ("GET", requests_path, {"credentialId": CREDENTIAL_ID, "values": "false", "page": "1"})
+
+
 def package_reads(requests):
     return [(r.method, r.url.path, dict(r.url.params)) for r in requests]
 
@@ -108,6 +135,7 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     responses.extend([
         (200, {"data": [credential()]}),
         (200, {"data": [credential("com.second", "other")]}),
+        (200, credential_page(credential("com.second", "other"))),
     ])
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")\n'
@@ -119,8 +147,8 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     assert result.out.splitlines() == ["[('work', ['password'])]", "other"]
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
-        ("GET", "/v1/credentials/packages/com.second",
-         {"values": "false", "credentialName": "other"}),
+        ("GET", "/v1/credentials/packages/com.second", {"values": "false"}),
+        id_read(),
     ]
     assert requests[0].headers["authorization"] == "Bearer test-key"
     assert not responses
@@ -132,6 +160,7 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     caplog.set_level(logging.DEBUG)
     responses.extend([
         (200, {"data": [credential()]}),
+        (200, credential_page(credential())),
         (200, {"data": [credential(value="first-canary")]}),
         (status, {"data": [credential(value="second-canary")]}),
     ])
@@ -143,9 +172,10 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     assert result.code == (0 if status == 200 else 1)
     path = "/v1/credentials/packages/com.example"
     assert package_reads(requests) == [
-        ("GET", path, {"values": "false", "credentialName": "work"}),
-        ("GET", path, {"credentialName": "work", "fieldType": "password"}),
-        ("GET", path, {"credentialName": "work", "fieldType": "password"}),
+        ("GET", path, {"values": "false"}),
+        id_read(),
+        ("GET", path, {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
+        ("GET", path, {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
     ]
     typed = [call.args[0] for call in core.device.type_secret.await_args_list]
     assert all(isinstance(item, Secret) for item in typed)
@@ -168,6 +198,8 @@ def test_missing_account_or_field_never_fetches_values(
 ):
     responses, requests = sdk
     responses.append((200, {"data": [credential()] if account == "work" else []}))
+    if account == "work":
+        responses.append((200, credential_page(credential())))
     focus_device(core)
     result = run_script(source(
         'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
@@ -176,8 +208,8 @@ def test_missing_account_or_field_never_fetches_values(
     assert result.code == 1
     assert message in result.err
     assert package_reads(requests) == [
-        ("GET", "/v1/credentials/packages/com.example",
-         {"values": "false", "credentialName": account}),
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+        *([id_read()] if account == "work" else []),
     ]
     core.device.type_secret.assert_not_awaited()
 
@@ -192,6 +224,7 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
         row["fields"][0]["fieldType"] = "username"
     responses.extend([
         (200, {"data": [credential()]}),
+        (200, credential_page(credential())),
         (200, {"data": [] if missing == "account" else [row]}),
     ])
     focus_device(core)
@@ -205,8 +238,9 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
     )
     path = "/v1/credentials/packages/com.example"
     assert package_reads(requests) == [
-        ("GET", path, {"values": "false", "credentialName": "work"}),
-        ("GET", path, {"credentialName": "work", "fieldType": "password"}),
+        ("GET", path, {"values": "false"}),
+        id_read(),
+        ("GET", path, {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
     ]
     core.device.type_secret.assert_not_awaited()
 
@@ -358,12 +392,23 @@ def test_invalid_task_output_marks_execution_failed(sdk, core, run_script):
 def run_device(device_id="dev-1"):
     device = AsyncMock(spec=AsyncDevice)
     device.device_id = device_id
+    device.ref = MagicMock(return_value=ResourceRef("device", device_id))
     return device
 
 
-def test_task_deadline_interrupts_polling_and_stops_existing_task():
-    from mobilerun_functions._internal.tasks.cloud import CloudTasks
+def public_tasks(tasks_api, device):
+    """The run's public tasks over an SDK-shaped stub whose `tasks` resource is `tasks_api`."""
 
+    class Client:
+        tasks = tasks_api
+
+        def with_options(self, **options):
+            return self
+
+    return BoundTasks(CloudTasks(client=Client()), device)
+
+
+def test_task_deadline_interrupts_polling_and_stops_existing_task():
     stopped = []
     polling = []
 
@@ -381,9 +426,9 @@ def test_task_deadline_interrupts_polling_and_stops_existing_task():
             stopped.append(task_id)
 
         device = run_device()
-        tasks = CloudTasks(types.SimpleNamespace(tasks=types.SimpleNamespace(
-            run=run, get_status=status, stop=stop,
-        )), device)
+        tasks = public_tasks(
+            types.SimpleNamespace(run=run, get_status=status, stop=stop), device
+        )
         with pytest.raises(TimeoutError):
             await tasks.run("read screen", device=device, timeout=0.01)
 
@@ -426,110 +471,6 @@ OTP_OK = {"data": {
     "code": "0042", "confidence": "high", "messageId": "message-1",
     "receivedAt": "2026-11-25T12:00:00Z",
 }}
-WAIT_BEGAN = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
-
-
-def mailbox_with(statuses, clock=lambda: WAIT_BEGAN):
-    """A MailboxAdapter on the real SDK; `statuses` is the scripted OTP response sequence."""
-    from mobilerun_functions._internal.mailboxes.cloud import MailboxAdapter
-
-    requests = []
-    script = deque(statuses)
-
-    async def handle(request):
-        requests.append(request)
-        status = script.popleft()
-        return httpx.Response(status, json=OTP_OK if status == 200 else {"error": "x"})
-
-    client = SDKClient(
-        api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
-    )
-    from mobilerun_functions._internal.common import LoopOwner
-
-    adapter = MailboxAdapter(client, "mailbox-1", None, clock=clock, owner=LoopOwner())
-    return adapter, requests, script
-
-
-@pytest.fixture
-def pause(monkeypatch):
-    sleep = AsyncMock()
-    monkeypatch.setattr(asyncio, "sleep", sleep)
-    return sleep
-
-
-def test_mailbox_wait_sends_one_aware_baseline_on_every_poll(pause):
-    ticks = iter([WAIT_BEGAN, WAIT_BEGAN + timedelta(minutes=5)])
-    mailbox, requests, _ = mailbox_with([204, 204, 200], clock=lambda: next(ticks))
-    assert asyncio.run(mailbox.wait_for_code()) == "0042"
-    baselines = [request.url.params["after"] for request in requests]
-    assert baselines == ["2026-11-25T12:00:00+00:00"] * 3
-    assert "sender" not in requests[0].url.params
-    assert pause.await_count == 2
-
-
-def test_mailbox_wait_forwards_sender_and_after_exactly(pause):
-    after = datetime(2026, 11, 25, 9, 30, tzinfo=UTC)
-    mailbox, requests, _ = mailbox_with([200])
-    asyncio.run(mailbox.wait_for_code(sender="no-reply@example.test", after=after))
-    assert requests[0].url.params["sender"] == "no-reply@example.test"
-    assert requests[0].url.params["after"] == "2026-11-25T09:30:00+00:00"
-
-
-def test_mailbox_default_clock_is_aware_utc():
-    from mobilerun_functions._internal.mailboxes.cloud import _utc_now
-
-    assert _utc_now().utcoffset() == timedelta(0)
-
-
-@pytest.mark.parametrize("status,error", [
-    (404, "NotFoundError"), (409, "ConflictError"), (401, "AuthenticationError"),
-    (403, "PermissionDeniedError"),
-])
-def test_mailbox_wait_fails_immediately_on_error_status(pause, status, error):
-    import mobilerun_sdk
-
-    mailbox, requests, script = mailbox_with([status, 200])
-    with pytest.raises(getattr(mobilerun_sdk, error)):
-        asyncio.run(mailbox.wait_for_code())
-    assert len(requests) == 1 and list(script) == [200]
-    pause.assert_not_awaited()
-
-
-def test_mailbox_wait_stops_polling_at_the_deadline(monkeypatch):
-    monkeypatch.setattr("mobilerun_functions._internal.mailboxes.cloud.POLL_INTERVAL", 0.005)
-    mailbox, requests, _ = mailbox_with([204] * 10_000)
-    with pytest.raises(TimeoutError):
-        asyncio.run(mailbox.wait_for_code(timeout=0.05))
-    polled = len(requests)
-    assert 1 < polled < 10_000
-
-
-def test_mailbox_wait_returns_a_code_that_arrives_before_the_deadline(monkeypatch):
-    monkeypatch.setattr("mobilerun_functions._internal.mailboxes.cloud.POLL_INTERVAL", 0.005)
-    mailbox, requests, _ = mailbox_with([204, 204, 200])
-    assert asyncio.run(mailbox.wait_for_code(timeout=5)) == "0042"
-    assert len(requests) == 3
-
-
-def test_mailbox_wait_stops_polling_when_cancelled(monkeypatch):
-    monkeypatch.setattr("mobilerun_functions._internal.mailboxes.cloud.POLL_INTERVAL", 0.005)
-    mailbox, requests, _ = mailbox_with([204] * 10_000)
-
-    async def exercise():
-        waiting = asyncio.create_task(mailbox.wait_for_code(timeout=60))
-        while not requests:
-            await asyncio.sleep(0.001)
-        waiting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiting
-        stopped = len(requests)
-        await asyncio.sleep(0.05)
-        return stopped, len(requests)
-
-    stopped, later = asyncio.run(exercise())
-    assert stopped == later
-
 
 def test_task_polls_through_running_until_terminal(sdk, core, monkeypatch, run_script):
     from unittest.mock import AsyncMock
@@ -560,9 +501,8 @@ def test_binding_api_status_error_names_field_without_body(sdk, run_script, stat
     responses.append((status, {"detail": "vault-secret"}))
     result = run_script(source('inbox: Mailbox', 'print("MAIN")'), bindings={"inbox": MAILBOX_ID})
     assert result.code == 1
-    assert result.envelope["error"]["message"] == (
-        f"NotAvailableError: ctx.inbox API returned {status}"
-    )
+    reason = "not found" if status == 404 else f"API returned {status}"
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.inbox {reason}"
     assert result.out == ""
     assert len(requests) == 1
     assert "vault-secret" not in result.err + json.dumps(result.envelope)
@@ -606,8 +546,6 @@ def test_local_mailbox_defaults_to_public_api(sdk, monkeypatch, run_script):
 
 
 def test_task_deadline_starts_after_creation_returns():
-    from mobilerun_functions._internal.tasks.cloud import CloudTasks
-
     creation_options = []
 
     async def exercise():
@@ -624,13 +562,14 @@ def test_task_deadline_starts_after_creation_returns():
                 terminal=True, succeeded=True, message="done", output=None, steps=1,
             )
 
-        client = types.SimpleNamespace(tasks=types.SimpleNamespace(run=run, get_status=status))
-        device = run_device()
-        return await CloudTasks(client, device).run("read screen", device=device, timeout=0.001)
+        tasks = public_tasks(types.SimpleNamespace(run=run, get_status=status), run_device())
+        return await tasks.run("read screen", device=tasks._device, timeout=0.001)
 
     result = asyncio.run(exercise())
     assert result.success is True and result.task_id == "task-1"
-    assert creation_options == [{"device_id": "dev-1", "task": "read screen", "timeout": 30.0}]
+    assert creation_options == [
+        {"device_id": "dev-1", "task": "read screen", "extra_body": None, "timeout": 30.0}
+    ]
 
 
 def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_script):
@@ -647,8 +586,7 @@ def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_scrip
     )
     assert "vault-secret" not in result.err + json.dumps(result.envelope)
     assert package_reads(requests) == [
-        ("GET", "/v1/credentials/packages/com.example",
-         {"values": "false", "credentialName": "work"}),
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
     ]
 
 
@@ -929,6 +867,7 @@ def test_tasks_route_by_the_native_device_id_not_the_observation_id(
     responses.extend(replies)
     focus_device(core)
     core.device.device_id = "routed-7"  # the observation says "dev-1"
+    core.device.ref = MagicMock(return_value=ResourceRef("device", "routed-7"))
     result = run_script(source(
         "device: AsyncDevice\ntasks: Tasks",
         "observation = await ctx.device.observe()\n"
@@ -1636,9 +1575,8 @@ def test_platform_mailbox_denied_before_main(sdk, monkeypatch, run_script, many,
     result = run_script(source(field, 'print("MAIN")'), bindings={"signup": selected})
     assert result.code == 1
     assert result.out == ""
-    assert result.envelope["error"]["message"] == (
-        f"NotAvailableError: ctx.signup API returned {status}"
-    )
+    reason = "not found" if status == 404 else f"API returned {status}"
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.signup {reason}"
     assert "private reason" not in result.err
     assert [r.url.path for r in requests] == [
         f"/v1/mailboxes/{ref}" for ref in ids
@@ -1652,7 +1590,7 @@ def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, ma
     responses, requests = sdk
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
     if many:
-        responses.append((200, {"data": [credential()]}))
+        responses.extend([(200, {"data": [credential()]}), (200, credential_page(credential()))])
     responses.append((status, {"data": []} if status == 200 else {"detail": "unavailable"}))
     selected = ["work", "absent"] if many else "absent"
     kind = "list[Credential]" if many else "Credential"
@@ -1664,8 +1602,9 @@ def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, ma
     reason = missing if status == 200 else f"API returned {status}"
     assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.accounts {reason}"
     assert package_reads(requests) == [
-        ("GET", "/v1/credentials/packages/com.example", {"values": "false", "credentialName": name})
-        for name in (selected if many else [selected])
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+        *([id_read(), ("GET", "/v1/credentials/packages/com.example", {"values": "false"})]
+          if many else []),
     ]
     assert requests[0].headers["authorization"] == "Bearer test-key"
 
@@ -1719,7 +1658,7 @@ def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
         raise DisplayError("mailbox", "resource is unavailable")
 
     monkeypatch.setattr(
-        "mobilerun_functions._internal.mailboxes.cloud.MailboxesAdapter.get", unavailable
+        "mobilerun_functions._internal.mailboxes.bound.LoopMailboxes.get", unavailable
     )
     result = run_script(
         source("signup: Mailbox", 'print("MAIN")'), bindings={"signup": MAILBOX_ID},

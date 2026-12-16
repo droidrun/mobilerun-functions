@@ -343,7 +343,7 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
     )
     result = run_script(script, extra_args=["--bindings-file", str(config)])
     assert result.code == 0, result.err
-    assert result.out == "app one ['two', 'one'] []\n['user']\n"
+    assert result.out == "app one ['two', 'one'] []\n('user',)\n"
 
 
 @pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
