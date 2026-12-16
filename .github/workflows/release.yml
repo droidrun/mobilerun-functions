@@ -31,9 +31,9 @@ jobs:
             echo "tag $TAG is not on main" >&2
             exit 1
           fi
-          sdk_version=$(python3 -c 'import re; print(re.search(r"SDK_VERSION = \"([^\"]+)\"", open("mobilerun_functions/_version.py").read()).group(1))')
+          sdk_version=$(python3 -c 'import re; print(re.search(r"__version__ = \"([^\"]+)\"", open("src/mobilerun_functions/_version.py").read()).group(1))')
           if [ "$TAG" != "v$sdk_version" ]; then
-            echo "tag $TAG does not match SDK_VERSION v$sdk_version" >&2
+            echo "tag $TAG does not match __version__ v$sdk_version" >&2
             exit 1
           fi
       - run: uv sync --frozen

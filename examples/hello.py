@@ -1,15 +1,8 @@
-"""Turn a name into a greeting, with no context members or bindings.
-
-python -m mobilerun_functions inspect examples/hello.py
-python -m mobilerun_functions run examples/hello.py \
-  --input-file in.json --result-file out.json
-
-Bindings: none.
-"""
+"""A synchronous function without a device."""
 
 from pydantic import BaseModel
 
-from mobilerun_functions import script
+from mobilerun_functions import Context, script
 
 
 class Input(BaseModel):
@@ -20,6 +13,6 @@ class Output(BaseModel):
     message: str
 
 
-@script
-def main(input: Input) -> Output:
-    return Output(message=f"Hello, {input.name}!")
+@script()
+def hello(ctx: Context, inp: Input) -> Output:
+    return Output(message=f"Hello, {inp.name}!")

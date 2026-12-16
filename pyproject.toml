@@ -5,29 +5,38 @@ build-backend = "hatchling.build"
 [project]
 name = "mobilerun-functions"
 dynamic = ["version"]
-description = "Script interface for Mobilerun routine scripts: typed entry point, Context, inspect and run."
+description = "Deploy plain Mobilerun framework code as hosted functions."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11,<3.14"
-dependencies = ["pydantic>=2.11"]
+dependencies = [
+    "mobilerun>=1.0.0,<2",
+    "mobilerun-core>=2.0.0,<3",
+    "httpx>=0.27",
+    "mobilerun-sdk>=6.6.0,<7",
+    "pydantic>=2.11",
+]
 
-[project.optional-dependencies]
-device = ["mobilerun-core[local]>=2.0.0,<3", "mobilerun-sdk>=6.5.0,<7", "PyYAML>=6"]
-local = ["mobilerun-core[local]>=2.0.0,<3"]
-ai = ["openai>=3,<4"]
+[project.entry-points."mobilerun.cli"]
+function = "mobilerun_functions.cli.function.group:function"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mobilerun-core[local]>=2.0.0,<3", "mobilerun-sdk>=6.5.0,<7", "types-PyYAML", "PyYAML>=6", "openai>=3,<4"]
+dev = ["pytest", "pytest-asyncio", "ruff", "mypy"]
 
 [tool.hatch.version]
-path = "mobilerun_functions/_version.py"
-pattern = 'SDK_VERSION = "(?P<version>[^"]+)"'
+path = "src/mobilerun_functions/_version.py"
+pattern = '__version__ = "(?P<version>[^"]+)"'
 
 [tool.hatch.build.targets.wheel]
-packages = ["mobilerun_functions"]
+packages = ["src/mobilerun_functions"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/examples", "/README.md", "/LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
@@ -37,11 +46,11 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "mobilerun_functions/_version.py" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/mobilerun_functions/_version.py" }]
 
 [tool.mypy]
 strict = true
-files = ["mobilerun_functions"]
+files = ["src/mobilerun_functions"]
 
 [[tool.mypy.overrides]]
 module = ["mobilerun_core", "mobilerun_core.*"]

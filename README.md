@@ -1,861 +1,113 @@
-# mobilerun-functions
+# Mobilerun Functions
 
-Python package for writing Mobilerun routine scripts. A script has one typed entry point that
-receives a validated input model and a `Context` with what the platform provides, and returns
-an output model. The package also ships the `inspect` and `run` commands the platform uses to
-read a script's schema and to execute it.
+Write Python functions. Deploy and run them on Mobilerun.
 
-Requires Python 3.11 to 3.13 and `pydantic>=2.11` (instances are re-validated by field name,
-which needs `by_name` validation from pydantic 2.11).
-
-## Install
-
-```sh
-pip install mobilerun-functions
-```
-
-For device control add the extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[ai]` (`openai>=3,<4`).
-
-Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
-`mobilerun_functions._internal` is private and may change without notice.
-
-## Examples
-
-Run these scripts from the repository root. Start with `hello.py`; each file's docstring
-has its `inspect` and `run` commands. Create `in.json` containing `{}` to use the defaults.
-Cloud devices need an existing device, `MOBILERUN_API_KEY`, and the `[device]` extra.
-Local devices use `--device-target local` with the `[local]` extra; AI needs `[ai]`.
-Mailbox examples need `[device]` for the cloud adapter, an API key, and existing mailboxes.
-Tasks also needs `--cloud`; resource resolution never buys a device or mailbox.
-
-| Example | What it shows | Bindings file |
-| --- | --- | --- |
-| [hello.py](examples/hello.py) | Input → output; no context or bindings | None |
-| [device_read_screen.py](examples/device_read_screen.py) | Open an app and read screen text | None |
-| [ai_classify.py](examples/ai_classify.py) | AI classification; no device | None |
-| [tasks_step.py](examples/tasks_step.py) | One declared agent step with typed output | None |
-| [login_credential.py](examples/login_credential.py) | Type username and password per field | [login_credential.yaml](examples/bindings/login_credential.yaml) |
-| [signup_mailbox.py](examples/signup_mailbox.py) | Address and code-arrival status; no code in output | [signup_mailbox.yaml](examples/bindings/signup_mailbox.yaml) |
-| [many_accounts.py](examples/many_accounts.py) | Lists of selected credentials and mailboxes | [many_accounts.yaml](examples/bindings/many_accounts.yaml) |
-| [list_collections.py](examples/list_collections.py) | List metadata, then choose at runtime | [list_collections.yaml](examples/bindings/list_collections.yaml) |
-| [bindings.py](examples/bindings.py) | Combined ports demonstration | [bindings.yaml](examples/bindings/bindings.yaml) |
-
-For examples using local credentials, copy [credentials.example.yaml](examples/credentials.example.yaml)
-to a private file before editing it:
-
-```sh
-(umask 077; cp examples/credentials.example.yaml examples/credentials.yaml)
-```
-
-Keep this private file out of version control. The YAML is package → account name → fields;
-only the declared package is visible to each slot. Paths in the bindings files are relative to
-those files, so `../credentials.yaml` points to this copy. Replace sample mailbox IDs with
-mailboxes you already own. To use cloud credentials, replace `{file: ..., account: work}` with
-`work`, or `{file: ..., accounts: [work, shop]}` with `[work, shop]`; omit the local `store`
-entry for cloud collections. With `--cloud`, local file references are refused.
-
-## Hello
-
-Create a working script and inspect its contract:
-
-```sh
-python -m mobilerun_functions new hello.py
-python -m mobilerun_functions inspect hello.py
-printf '{"name":"Ada"}\n' > in.json
-python -m mobilerun_functions run hello.py --input-file in.json --result-file out.json
-cat out.json
-# {"ok":true,"outcome":"succeeded","result":{"message":"Hello, Ada!"},"input":{"name":"Ada","greeting":"Hello"}}
-```
-
-A script is one Python file with this shape (the starter also has a `greeting` input):
+## Quick start
 
 ```python
+# shopping.py
 from pydantic import BaseModel
-from mobilerun_functions import Context, script
-
-
-class Input(BaseModel):
-    name: str = "world"  # defaults are allowed
-
-
-class Output(BaseModel):
-    message: str
-
-
-@script
-def main(input: Input, ctx: Context) -> Output:
-    ctx.log.info("greeting")  # a log line on stderr; `print(...)` works too
-    return Output(message=f"Hello, {input.name}!")
-```
-
-- **Import.** `script` and `Context` come from `mobilerun_functions`, nothing else
-  (`from mobilerun import script` does not exist).
-- **Entry point.** Mark exactly one function with the bare decorator `@script`. It may be `def`
-  or `async def`, takes `input` (a pydantic model) and, optionally, `ctx: Context`.
-- **Input.** The `Input` model is the input schema; fields with defaults are optional. `run`
-  fills the defaults in and reports the input the function received as `input` in the envelope.
-- **Return type.** One of `Output` (a pydantic model), `Output | None`, `None`, or
-  `Dataset[Item]` (see Datasets). Anything else is rejected with `entry_point_invalid`.
-  A required `Output` returning `None` fails with `output_invalid`; annotate `Output | None`
-  when `None` is intentional. Missing return annotations assume no output and produce an
-  `inspect` warning.
-- **Logging.** `ctx.log.info(...)` writes a line to stderr. `print(...)` works too: `run` leaves
-  it on stdout (the result goes to the result file), and `inspect` moves it to stderr so stdout
-  holds only its JSON document.
-- **Time limit.** The platform sets it; the script does not.
-- **Starter.** `python -m mobilerun_functions new hello.py` writes a working script in this shape.
-
-When a script is not set up this way, `inspect` reports what is wrong with a line number and a
-repair hint (see below).
-
-Helper modules next to the script are not importable: use one file per script.
-
-## Test a script
-
-The decorator returns the original function, so call it directly in a test:
-
-```python
-from hello import Input, main
-from mobilerun_functions import Context, RunInfo, State
-
-
-def test_greeting() -> None:
-    ctx = Context(RunInfo(), state=State(previous={"count": 1}, previous_schema=1))
-    output = main(Input(name="Ada"), ctx)
-    assert output.message == "Hello, Ada!"
-    ctx.state.save({"count": 2})
-    assert ctx.state.saved is not None
-    assert ctx.state.saved.data == {"count": 2}
-```
-
-Direct calls keep the function's signature for type checkers. Use `await main(...)` for async
-scripts. Direct calls do not run the CLI's input/output validation or size checks.
-
-### Fake adapters
-
-Every member a script declares in its `Ctx` is a port that the runner fills with the local or
-the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
-`pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
-`FakeProxy`, `FakeCredential(package, name, fields)` (records
-`(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
-`FakeTasks` (returns a configured result,
-validates `output` into the model a call asks for, records `calls`) and `FakeAI` (placeholder
-`base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
-methods works too.
-
-The device is `mobilerun_core.AsyncDevice`, so there is no Functions fake for it. Use the
-standard library's `AsyncMock(spec=AsyncDevice)`, set `device_id` (a spec'd mock does not
-supply one, and `Tasks` reads it), and give each method the result your script
-needs, with the real `Observation`, `Element` and `InstalledApp` values of mobilerun-core.
-Importing `AsyncDevice` needs `mobilerun-functions[device]`. Give the ports to the `Context`
-for a direct call:
-
-```python
-import asyncio
-from unittest.mock import AsyncMock
-
-from mobilerun_core import AsyncDevice
-
-from mobilerun_functions import RunInfo
-from mobilerun_functions.testing import FakeMailbox
-
-from signup import Ctx, Input, main  # a script with `device: AsyncDevice` and `mailbox: Mailbox`
-
-
-def test_signup_types_the_code() -> None:
-    device = AsyncMock(spec=AsyncDevice)
-    ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
-    asyncio.run(main(Input(), ctx))
-    device.type.assert_awaited_once_with("123456")
-```
-
-or run the script file through the runner (input and output validation included) and read the
-result envelope:
-
-```python
-from unittest.mock import AsyncMock
-
-from mobilerun_core import AsyncDevice
-
-from mobilerun_functions.testing import FakeMailbox, run_script
-
-envelope = run_script(
-    "signup.py",
-    {"name": "Ada"},
-    device=AsyncMock(spec=AsyncDevice),
-    mailbox=FakeMailbox(codes=["123456"]),
-)
-assert envelope["ok"] is True
-```
-
-For a complete offline example with lists of credentials and mailboxes:
-
-```python
-from mobilerun_functions.testing import FakeCredential, FakeMailbox, run_script
-
-envelope = run_script(
-    "examples/many_accounts.py",
-    {},
-    accounts=[FakeCredential("com.example.app", "work", ["username", "password"])],
-    pool=[FakeMailbox("signup@example.test")],
-)
-assert envelope["ok"] is True
-assert envelope["result"] == {"accounts": ["work"], "addresses": ["signup@example.test"]}
-```
-
-`FakeAI` supplies placeholder settings; it does not simulate model responses. Stub its
-`openai()` client in tests that call completions. There is no bundled `Mailboxes` collection
-fake: implement its public `list()` / `get(id)` interface with `MailboxInfo` and `FakeMailbox`.
-
-A name that is not a binding of the script raises `TypeError` (`Context`) or `RunnerFault`
-(`run_script`). Bindings you leave out are resolved as in a normal run, so pass every binding
-the script declares to stay offline.
-
-## State between runs
-
-Pass `--state-file PATH` to enable saving. A missing file or JSON `null` means no previous
-state. The file can contain the envelope's `state` object as-is:
-`{"meta":{"schema":1},"data":{"count":1}}`. The platform's
-`{"version":7,"meta":{"schema":1},"data":{"count":1}}` format is also accepted.
-`run` reads this file; it writes the new snapshot into the result envelope, not back to the file.
-Saving without the flag raises `NotAvailableError` and tells you to pass it.
-
-Save this as `counter.py`:
-
-```python
-from pydantic import BaseModel
-from mobilerun_functions import Context, script
-
-
-class Input(BaseModel):
-    pass
-
-
-class Saved(BaseModel):
-    count: int = 0
-
-
-@script
-def main(input: Input, ctx: Context) -> Saved:
-    previous = Saved.model_validate(ctx.state.previous) if ctx.state.previous is not None else Saved()
-    current = Saved(count=previous.count + 1)
-    ctx.state.save(current, schema=1)
-    return current
-```
-
-In a fresh directory (with no `state.json`), run it twice:
-
-```sh
-printf '{}\n' > in.json
-for attempt in 1 2; do
-  python -m mobilerun_functions run counter.py --input-file in.json --result-file out.json \
-    --state-file state.json --attempt "$attempt"
-  python -c 'import json; d=json.load(open("out.json")); print(d["result"]); json.dump(d["state"],open("state.json","w"))'
-done
-# {'count': 1}
-# {'count': 2}
-```
-
-`state.previous` is a JSON value; narrow it with `Saved.model_validate(...)`, as above.
-`state.previous_schema` is the schema number used by the previous save, or `None` without one.
-Use it to migrate changed shapes. The last `save` wins; state is emitted only after success.
-
-## Datasets
-
-Return `Dataset[Item]` for a list the platform can diff between runs. Mark the field that
-identifies an item with `key_field()` (a `Field(...)` that accepts the usual arguments); exactly
-one field must carry it, and it must serialise to a string or an integer (`str`, `int`, `UUID`,
-...; not `float`, `bool` or a list). The package does not check that keys are unique.
-`Dataset` has only `items`: report an incomplete list with `ctx.partial(reason)`.
-
-A long run should not lose what it found, so `run --dataset-file PATH` creates (and truncates)
-a JSON Lines file and `ctx.dataset.push(item)` appends one validated item to it at once.
-`push` is available when the entry point returns `Dataset[Item]` (or `Dataset[Item] | None`).
-Without `--dataset-file`, validated items are buffered in memory with the same byte accounting
-(one JSON line per item). For any other return type, `push` raises `NotAvailableError`. An
-item is an `Item` or data valid for `Item`; a bad one raises `DatasetItemInvalidError`
-(`output_invalid`). A line that would take the file over 524288 bytes raises
-`DatasetTooLargeError` (`dataset_too_large`, exit 1); the lines before stay, and a script may
-catch the error and call `ctx.partial`.
-
-With `--dataset-file`, items the entry point returns are appended after the pushed ones and
-`result` is `null`; every envelope carries `"dataset": {"items": N, "bytes": B}` for the lines
-this run wrote. Without it, `result` holds `{"items": [...]}` with pushed items first,
-then returned items. Returning `None` for `Dataset[Item]` publishes the pushed items,
-including an empty dataset when nothing was pushed. This also applies to `Dataset[Item] | None`.
-Static checking accepts models and dictionaries for `push`; the precise `Item` shape is checked
-at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions`
-to `Context(..., dataset=...)`.
-
-Instead of pushing, return the items together:
-
-```python
-@script
-def main(input: Input, ctx: Context) -> Dataset[Product]:
-    return Dataset(items=[Product(sku="a", name="Apple", unit_price=1.0),
-                          Product(sku="b", name="Banana", unit_price=2.0)])
-```
-
-### Dataset example
-
-```python
-from datetime import date
-
-from pydantic import BaseModel, Field
-from mobilerun_functions import Context, Dataset, ScriptError, key_field, script
+from mobilerun_functions import Context, Device, script
 
 
 class Input(BaseModel):
     query: str
-    since: date  # a `format: date` input; the script receives a `date`
-    max_pages: int = 3
 
-
-class Product(BaseModel):
-    sku: str = key_field()  # the field that identifies an item between runs
-    name: str
-    unit_price: float = Field(serialization_alias="unitPrice")
-
-
-@script
-async def main(input: Input, ctx: Context) -> Dataset[Product] | None:
-    if input.max_pages < 1:
-        raise ScriptError("bad_pages", "max_pages must be at least 1")
-    ctx.log.info(f"searching {input.query}")
-    for page in range(1, input.max_pages + 1):
-        try:
-            rows = await fetch_page(input.query, page)  # your code
-        except TimeoutError:
-            ctx.partial(f"page {page} timed out")
-            break
-        for row in rows:
-            ctx.dataset.push(Product(sku=row["sku"], name=row["name"], unit_price=row["price"]))
-    # nothing to return: every item was pushed
-```
-
-`def` works the same way as `async def`, and `ctx` may be left out of the signature. Return a
-`Dataset[Item]` for a list the platform can diff, call `ctx.partial("reason")` to mark a
-partial result, and use `ctx.state` to carry data to the next run.
-
-## Context reference
-
-### Bindings contract
-
-Declare what the function needs using interface types in a `Context` subclass. The runner
-provides implementations before `main`; the function file stays the same locally and in the
-cloud. The device is mobilerun-core's own `AsyncDevice`, returned unchanged: import it from
-`mobilerun_core` and see that package for every method and result type.
-`Credential`, `Credentials`, `Mailboxes`,
-`Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python Protocols. A script that declares a
-device needs an `async def` entry point; `inspect` and `run` refuse a synchronous one.
-
-```python
-from mobilerun_core import AsyncDevice
-from pydantic import BaseModel
-from mobilerun_functions import Context, Credential, AI, Mailbox, Proxy, Tasks, binding, script
-
-class Input(BaseModel):
-    package: str = "com.example.app"
-
-class Ctx(Context):
-    device: AsyncDevice
-    account: Credential = binding(package="com.example.app")
-    email: Mailbox
-    proxy: Proxy
-    tasks: Tasks
-    ai: AI
-
-@script
-async def main(input: Input, ctx: Ctx) -> None:
-    await ctx.tasks.run("Focus the password field", device=ctx.device, max_steps=5)
-    await ctx.account.type_field(ctx.device, "password")
-```
-
-`ctx.device` is the connected `AsyncDevice` of the run's existing device, connected on the
-runner's event loop with core's defaults (no humanization) and closed when the run ends,
-including after an error or cancellation. Observe the screen with `observe()`, which returns a
-typed `Observation` whose optional values stay `None` when the device does not report them:
-
-```python
-observation = await ctx.device.observe(screenshot=False)
-matches = observation.find_nodes(text="Continue")
-if matches:
-    await ctx.device.tap_element(matches[0])
-image = await ctx.device.screenshot_bytes()
-await ctx.device.type("hello")
-apps = await ctx.device.list_apps()  # InstalledApp: app.identity.app_id, app.name
-```
-
-Which operations a device supports, and every error, is decided by mobilerun-core; Functions
-only selects the run's device, connects it and closes it.
-
-#### Gated Core actions in Functions
-
-Core asks an approval gate before some device actions. Functions gives every factory it builds
-one fixed gate: `tap_element` and installs by app identifier with `install_app(AppIdentity(...))`
-without `reinstall` are approved. The identifier is resolved against the device owner's app
-library or the Mobilerun store. Local APK installs, `reinstall=True`, uninstall,
-`stop_app(clear_data=True)`, `delete_file`, setting or clearing the proxy, location, locale and
-timezone changes, and Portal maintenance are refused with mobilerun-core's `HitlDenied`.
-The gate stops accidental device changes in Function code; the run key's scopes decide what
-the run may do on the server. There is no option to widen the gate.
-
-Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
-backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
-options. Declare at most one device, proxy, task client and AI client. Both `Proxy` and
-`Tasks` need a device. Resource choices are separate from the business input.
-
-#### Selecting accounts and mailboxes
-
-Use a field name for each role. Every credential field requires a package. Several roles can
-share one package. Mailbox fields take no package or label.
-
-```python
-from mobilerun_functions import Context, Credential, Credentials, Mailbox, Mailboxes, binding
-
-class Ctx(Context):
-    signup: Mailbox
-    inbox_pool: list[Mailbox]
-    inboxes: Mailboxes
-    sender: Credential = binding(package="com.example.app")
-    accounts: list[Credential] = binding(package="com.example.app")
-    store: Credentials = binding(package="com.example.app")
-```
-
-`inspect` reports each field in `requires.slots`, for example
-`{"name":"accounts","kind":"credential","package":"com.example.app","many":true}`.
-It also reports sorted unique packages in `requires.credentials` and sets `requires.mailbox`
-for any mailbox field. Scripts without slots get an empty slot list.
-
-Supply a YAML or JSON mapping with `--bindings-file`. For the example above, a cloud mapping
-could look like this.
-
-```yaml
-signup: 00000000-0000-0000-0000-000000000001
-inbox_pool: []
-sender: work
-accounts: [work, shop]
-```
-
-Use a mailbox ID or account name for one role and an ordered list for several. An empty list
-is valid. Locally, a missing role or list fails before `main` with the missing line.
-Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
-against its package’s metadata using the run key. If any selection is missing or inaccessible,
-the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
-Collections load on demand and need no selection.
-Use `await ctx.inboxes.list()` for frozen `MailboxInfo` records with `box.id`, `box.address`
-and `box.label`, then `await ctx.inboxes.get(box.id)` for a mailbox. Use `await ctx.store.list()`
-for frozen `CredentialInfo` records with `info.name` and `info.fields`, then
-`await ctx.store.get(info.name)` for a credential.
-Tests can pass lists directly by slot name, such as `accounts=[login]`.
-
-To use a private local file, replace the credential entries with these references.
-
-```yaml
-sender: {file: credentials.yaml, account: work}
-accounts: {file: credentials.yaml, accounts: [work, shop]}
-store: {file: credentials.yaml}
-```
-
-Relative `file` paths start in the directory containing the bindings file.
-Keep values out of the bindings file. Unknown slots and inline credential objects are refused.
-For a local script using only these three credential fields, run
-
-```sh
-python -m mobilerun_functions run function.py --input-file in.json --result-file out.json \
-  --bindings-file bindings.yaml
-```
-
-Every cloud call in a local run uses `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
-(default `https://api.mobilerun.ai/v1`): mailbox, credentials, a `--device-target cloud` device,
-Tasks and AI. The runner captures these before importing the function. Both `--cloud` and the
-platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud adapters and accept only cloud references. Select a device separately with `--device-id`.
-
-The local credentials file follows the cloud structure of package → credential name → fields.
-Each slot sees only the package declared in its binding. Use `chmod 600` to keep the file private.
-
-```yaml
-com.example.app:
-  work:
-    username: example
-    password: example-only
-  shop:
-    password: example-only
-```
-
-`Credential` exposes the app package, account name and field names through `package`, `name`
-and `fields`. Each `await credential.type_field(device, field)` fetches just that field in the
-cloud and types it without returning or caching the value. Cloud reads use
-`GET /v1/credentials/packages/{packageName}`. Metadata requests set `values=false` and include
-`credentialName` when checking a selected account. Each typing request sets both
-`credentialName` and `fieldType`. Linked 1Password and wallet accounts have empty field lists.
-It accepts only the run's own bound device. It observes the screen and refuses to type unless
-the bound package is the foreground app, as reported by `Observation.phone_state.package_name`;
-an unknown foreground app, the system UI, or a package that differs is refused. The runtime
-checks the foreground app before fetching the field and again immediately before typing
-through mobilerun-core's protected input (`type_secret`), which checks again, on a fresh read of
-the screen, that an editable field is focused and types without humanization. When the device or
-its backend cannot confirm a focused field (for example a legacy tree), the call is refused; there
-is no fallback to plain typing. The check of the package and core's focus check are two successive
-reads, so the foreground can still change between them. These guards stop a trusted script from
-typing into the wrong app or field when the device's screen is hostile; they do not protect a
-secret from the script itself. The typing call
-raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value.
-Fetch and driver failures are reported without the value.
-
-From 0.2.0: replace `binding(label=...)` with a bare `Mailbox` field and select its ID
-in the mapping. Change a bound `Credentials` to `Credential` and put its account name there.
-Replace `--credentials-file` with `--bindings-file` pointing at the mapping. Flat credentials
-entries are refused: move each account under its package and name each field explicitly.
-
-`Mailbox.address` is the resolved address (or `None` when the owner has none).
-Treat OTPs as secrets: type them when needed, never log or return them.
-`await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
-preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
-when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
-conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`. Adapter
-I/O of a synchronous `main` (one without a device) runs on the runner's event loop, so
-`asyncio.run(ctx.email.wait_for_code())` is safe there.
-
-`Proxy` is the proxy of the run's device: `await proxy.status()` reads
-`GET /devices/{id}/proxy`. It needs an `AsyncDevice` binding on a cloud device (`--cloud` or
-`--device-target cloud`) and never connects or changes a proxy. No resource is bought,
-created, or deleted during resolution.
-
-Declaring `ai: AI` (no default, or `binding()` without options; at most one) gives an OpenAI-compatible client for the
-platform AI: `ctx.ai.base_url` (the API base URL plus `/ai`, for example `https://api.mobilerun.ai/v1/ai`), `ctx.ai.api_key` (a bearer for that base URL
-only) and `ctx.ai.openai()`, a new `openai.AsyncOpenAI` for it (needs `mobilerun-functions[ai]`,
-else `NotAvailableError("ai", "install mobilerun-functions[ai]")`). `ai` is the one binding
-that is cloud in both modes: it always calls the Mobilerun gateway, with your own key locally
-(`MOBILERUN_API_KEY`, base URL defaulting as above) and with the platform's run credentials in
-the cloud, where `api_key` is only a placeholder. Resolution makes no network call. Scoped
-API keys are refused by the gateway, and usage is billed to the run's organization, not to
-the function author. A missing key fails the run before `main`.
-
-```python
-async with ctx.ai.openai() as client:
-    reply = await client.chat.completions.create(
-        model="openai/gpt-4o", messages=[{"role": "user", "content": "Hello"}],
-    )
-```
-
-The device is core's `AsyncDevice`; its methods, arguments and results are documented in the
-[mobilerun-core README and API docs](https://pypi.org/project/mobilerun-core/) (for example `observe`, `tap_element`, `swipe` with `ms`, `screenshot_bytes`,
-`type`, `key`, `start_app`, `list_apps`, `push_file`, `pull_file`).
-
-Declaring `tasks: Tasks` provides `await ctx.tasks.run(task, device=ctx.device, output=Model,
-max_steps=..., timeout=...)`. It runs a natural-language task on the context's device, spends
-normal task usage, and buys nothing. `device` must be the context's `AsyncDevice`; any other object
-raises `NotAvailableError("tasks", "device is not the run's device")` before a call is made.
-`timeout` is in seconds (default 1800). The result is an `ExecutionResult[T]` (success, answer,
-typed output, steps, task_id, trajectory_path, device); an output that does not match `Model`
-sets `success` to false.
-
-```python
-class Login(BaseModel):
-    logged_in: bool
-
-result = await ctx.tasks.run("Check whether the user is logged in", device=ctx.device, output=Login)
-if not result.success or result.output is None:
-    ctx.log.warning("Could not determine the login state")
-```
-
-In the platform the task goes through the run's own task routes, which hand the run's device
-lease to the task and take it back when the task ends. Refusals surface as
-`NotAvailableError("tasks", code)` with the code `device_lease_not_held`, `tasks_not_declared`,
-`run_not_active` or `device_not_in_run`. With `--cloud` the public tasks API is used with your
-own key. Local execution without `--cloud` fails before `main` with
-`NotAvailableError("tasks", "needs --cloud")`. See [tasks_step.py](examples/tasks_step.py) for one explicit agent step.
-Tasks appears as `requires.tasks: true`; prefer deterministic device calls where possible.
-
-No ctx method buys, creates, or deletes resources. Tasks consume usage like any task.
-
-### Files and artifacts
-
-`ctx.files` and `ctx.artifacts` need no declaration in your `Ctx`. A **File** is a stored
-object; creating one does not make it part of the run's result. An **artifact** is the run's
-reference to a File, and the run's result lists exactly the artifacts you
-add. (This is not the routine step `files.upload`, which stores an agent file.)
-
-```python
-from pydantic import BaseModel
-from mobilerun_functions import Context, script
-
-XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-class Input(BaseModel):
-    customers: list[str]
 
 class Output(BaseModel):
-    file_id: str
+    query: str
 
-def build_workbook(customers: list[str]) -> bytes:
-    ...  # your code (openpyxl, xlsxwriter, ...): returns the .xlsx bytes
 
-@script
-async def main(input: Input, ctx: Context) -> Output:
-    file = await ctx.files.upload("kunden.xlsx", XLSX_MIME, build_workbook(input.customers))
-    ref = await ctx.artifacts.add(file)  # or ctx.artifacts.add(file_id) for an existing File
-    return Output(file_id=ref.file_id)
+@script(device=Device(country="DE"))
+async def search(ctx: Context, inp: Input) -> Output:
+    assert ctx.device is not None
+    await ctx.device.wait(1)
+    return Output(query=inp.query)
 ```
-
-- `await ctx.files.upload(name, mime_type, data, *, idempotency_key=None) -> File` creates a
-  File of the run, stores `data` (`bytes`, or a seekable binary file that is streamed in
-  1 MiB chunks) at the address the platform signs, confirms it and returns the `File`
-  (`id`, `filename`, `mime_type`, `size_bytes`, `status`, `expires_at`, ...) exactly as the
-  platform describes it. Without a key every call makes a new File. If storing the bytes
-  fails, `FileUploadError` carries its `idempotency_key`: call `upload` again with that key
-  and the same details to finish the same File; a file you passed is put back where it
-  started, so the same handle works again, and bytes the platform already holds are not sent twice.
-- `await ctx.artifacts.add(file_or_id) -> ArtifactRef` registers an existing
-  File, one this run uploaded or any other File of the run's owner that the platform allows.
-  The platform sets the kind from the File and `ArtifactRef.kind` returns it; you do not
-  name it. (Local runs have no platform and report `output`.) Adding the same File again
-  returns the same artifact. The File is not changed.
-- The SDK checks nothing about size, type, quota or eligibility: the platform decides and its
-  error code arrives as a typed exception, all subclasses of `RunOutputError` with `.code`,
-  `.message`, `.status_code` and `.retry_after_seconds`, for example `RunNotActiveError`,
-  `RunFilesLimitReachedError`, `StorageLimitReachedError`, `ArtifactFileNotFoundError`,
-  `ArtifactFileExpiredError`, `ArtifactFileNotEligibleError` and `ArtifactLimitReachedError`.
-  A code without its own class raises `RunOutputError`.
-- A key the run's version provides itself needs the `file` permissions `create` (upload) and
-  `share` (add), or the platform answers 403.
-- The run's key never goes to the storage address, and redirects from it are not followed.
-
-Outside a hosted run (`run` without the platform, also with `--cloud`) nothing reaches the
-platform. Uploads record every call, even when an idempotency key is repeated. `ctx.files`
-and `ctx.artifacts` are local sinks that record what the script does:
-`ctx.files.uploads` holds each `RecordedUpload(file, data, path)` and `ctx.artifacts.added`
-the `ArtifactRef`s. Their File ids are `local-1`, `local-2`, ... and never look like platform
-ids; `ctx.artifacts.add` records any id you give it without checking it. `--files-dir DIR`
-also writes each upload to `DIR/<id>-<name>` (the folder must exist). A `Context(RunInfo())`
-you build in your own tests has the same sinks.
-
-### Context members
-
-
-| Member | Behaviour |
-| --- | --- |
-| `run.run_id` / `run.attempt` | Run identifier (`"local"`) and attempt number (`1`). |
-| `run.mode` | `live` (default), `dry_run`, or `verification`; the script decides how to handle it. |
-| `run.deadline` | Optional datetime, informational; the platform enforces the deadline. |
-| `run.device_id` | Optional device identifier. |
-| `run.device_target` | `cloud` (default) or `local`. |
-| `run.device_platform` | Optional local device platform: `android` or `ios`. |
-| `run.device_url` | Optional local Portal HTTP URL. |
-| `log.info` / `log.warning` / `log.error` | One line on stderr per call. |
-| `log.status` | Replaces the file named by `MOBILERUN_FUNCTIONS_STATUS_FILE`; no-op if unset, best effort. |
-| `state.previous` / `state.previous_schema` | Prior saved JSON data and its schema number, or `None`. |
-| `state.save(data, schema=1)` | Copies a JSON value or model; requires `--state-file` in CLI runs. |
-| `dataset.push(item)` | Validates and emits an item for a dataset entry point; buffers without a file. |
-| `partial(reason)` | Marks a successful run incomplete; the last reason wins. |
-| `files.upload(name, mime_type, data)` / `artifacts.add(file_or_id)` | Create a File of the run and register an artifact; see Files and artifacts. |
-
-### Control the device
-
-Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). The device is an
-optional dependency: install `mobilerun-functions[device]`. A run without a device, without
-`mobilerun-core`, or without the platform's environment raises `NotAvailableError` before `main`
-is called; scripts never build a client or read the environment. The platform handles the
-credentials and sets the API base URL in `MOBILERUN_BASE_URL`.
-
-### Run against a local device
-
-To test a script against your own emulator or phone, install the extra
-(`pip install "mobilerun-functions[local]"`) and pass the device to `run`:
-
-- `--device-target local|cloud`: where the device lives (default `cloud`, which is the platform's
-  behaviour and needs no flag).
-- `--device-platform android|ios`: the platform of a device reached by URL.
-- `--device-url URL`: the Portal HTTP URL of the device.
 
 ```sh
-# Android over ADB: the device id is the serial from `adb devices`
-python -m mobilerun_functions run script.py --input-file in.json --result-file out.json \
-  --device-id emulator-5554 --device-target local
-
-# iOS through its Portal URL
-python -m mobilerun_functions run script.py --input-file in.json --result-file out.json \
-  --device-target local --device-platform ios --device-url http://192.168.1.20:6643
+pip install mobilerun-functions
+mobilerun function deploy shopping.py
+mobilerun function run search --input '{"query":"coffee"}'
 ```
 
-`--device-platform` defaults to `android`; with `--device-url` it uses the Android Portal over HTTP,
-without it ADB. `ios` always uses the iOS Portal. A local run never opens a cloud device.
+Deployment prompts before possible charges; pass `--yes` for unattended use. Call the deployed function from Python:
 
-Portal tokens and URLs are read by `mobilerun-core` from its own environment variables
-(`MOBILERUN_ANDROID_PORTAL_TOKEN`, `MOBILERUN_IOS_PORTAL_TOKEN`, …); this package never reads or
-passes them. The Android Portal needs a token; the iOS one may run without it. A missing serial,
-URL or required token raises `NotAvailableError`.
-
-## Commands reference
-
-```sh
-# write a starter script (fails if the file exists; the directory must exist)
-python -m mobilerun_functions new hello.py
-
-# print the entry point and the input/output JSON Schema (exit 3 if there is no valid entry point)
-python -m mobilerun_functions inspect script.py
-
-# validate input, call the entry point, write one result envelope
-python -m mobilerun_functions run script.py --input-file in.json --result-file out.json \
-    [--state-file state.json] [--dataset-file dataset.jsonl]
+```python
+result = await search.start(Input(query="coffee"))  # or search.start(query="coffee")
 ```
 
-### `new`
+`.start()` waits for the result and requires a deployed, ready version. Pure functions
+without `device=Device(...)` need no device.
 
-`new PATH` writes a short working script (an `Input` and an `Output` model and a `@script` entry
-point) to `PATH` and prints the path. It never overwrites: if `PATH` exists, or its directory is
-missing, it prints one line on stderr and exits 64. The starter passes `inspect` as written.
+## Device
 
-### `inspect`
+The resolver selects ready subscription devices first, then already-running
+pay-as-you-go devices. It never creates or starts a device. For the CLI, pass
+`--device ID` to select a device explicitly.
 
-On success it prints one JSON object on stdout and exits 0:
-`{"ok": true, "entrypoint", "async", "inputSchema", "outputSchema", "outputKind", "datasetKey",
-"sdkVersion", "requires", "warnings"}`. `outputKind` is `value`, `dataset` or `none`. `datasetKey` is the
-serialization name of the item field marked with `key_field()` for a `Dataset[Item]` output, else
-`null`. `warnings` is a list of issues (see below). A missing return annotation adds
-`return_annotation_missing`: no output is assumed. Annotate the function to make its intent clear.
-For datasets, item fields live at `outputSchema.properties.items.items.properties`.
-The script runs when it is imported; what it prints goes to stderr, so stdout holds exactly the
-JSON document (output written straight to file descriptor 1 is not intercepted).
+## Cron
 
-**What `inspect` reports.** A script that imports and has a valid entry point is accepted; a
-script that does not compile is a `syntax_error`. When the import or the entry point fails,
-`inspect` also reads the source as Python syntax (it does not run any code) to explain the usual
-newcomer mistakes more precisely, with line numbers and every finding at once. Each issue has a
-code:
+```python
+from mobilerun_functions import Cron
 
-<!-- inspect-codes:start -->
-- `syntax_error`: the file does not compile; the issue has the line.
-- `import_wrong_module`: `script` (or `Context` from a `mobilerun*` module) is imported from a
-  module other than `mobilerun_functions`, for example `from mobilerun import script`.
-- `import_missing`: a function is decorated with `@script` but `script` is not imported from
-  `mobilerun_functions`.
-- `no_entry_point`: no function is marked with `@script`.
-- `entry_point_invalid`: two functions are marked with `@script`, or the signature does not fit;
-  unresolved annotations such as a missing `Context` import get the repair hint.
-- `import_failed`: the script cannot be read or raises while it is imported. A `NameError` for
-  `script` or `Context`, or a missing `mobilerun`, `mobilerun_sandbox` or `mobilerun_sdk` module,
-  gets the same repair hint as the static checks.
-- `schema_unsupported`: a model uses something outside the supported JSON Schema subset, or a
-  `Dataset` item model does not have exactly one key field that serialises to a string or an
-  integer.
-<!-- inspect-codes:end -->
 
-**Failure.** `inspect` exits 3 and prints one JSON document on stdout:
-
-```json
-{"ok": false,
- "error": {"code": "import_missing", "message": "...", "line": 9,
-           "repair": {"action": "fix_script", "hint": "Add `from mobilerun_functions import ..."}},
- "errors": ["... every issue, in line order, the first one equal to `error` ..."],
- "warnings": []}
+@script(
+    device=Device(country="DE"),
+    schedule=Cron("0 9 * * *", timezone="Europe/Berlin", input={"query": "coffee"}),
+)
+async def price_check(ctx: Context, inp: Input) -> dict:
+    return {"checked": True}
 ```
 
-An issue is `{"code", "message", "line"?, "repair"?}`. `line` is set when the problem has a
-place in the script; `repair` is `{"action": "fix_script", "hint"}`, where the hint names the
-correct import and a one-line example. `error` is always the first entry of `errors`, so callers
-that only read `error.code` and `error.message` keep working. stderr gets one line per error:
-`line N: message — hint`.
+Deploying creates or updates the schedule. Scheduled executions consume credits and a phone can incur charges. Deleting a function offers to delete its `-schedule` routine too.
 
-The schemas are limited to a subset the platform can validate. `pattern`, `patternProperties`,
-`prefixItems`, `discriminator` and recursive models are rejected, and so is any `format` outside this list:
+## Naming
 
-`date-time`, `date`, `uuid`, `uri`, `email`
+The deployed name is the `name=` override, or the Python function name with
+underscores changed to hyphens. The scheduled routine is `<name>-schedule`. Deploy warns when the name already exists from
+another file; review the target before updating it.
 
-That covers `datetime`, `date`, `UUID`, `AnyUrl`/`HttpUrl` and, for `email`, a `str` field with
-`Field(json_schema_extra={"format": "email"})`. `run` still validates the input with the
-Pydantic model, so a `datetime` field receives a parsed value.
+## Webhook
 
-### `run`
+A scheduled function can declare `webhook=endpoint`, where `endpoint` is a
+framework `WebhookEndpoint` you own. A webhook requires `schedule=`. Deploy
+adds a final emit step that posts the function output on success only; failures
+send nothing. Server delivery depends on the backend's emit-webhook setting.
+See [the scheduled demo](examples/shopping_app.py) for an endpoint placeholder.
 
-`run PATH --input-file PATH --result-file PATH` validates the same contract as `inspect`
-before reading input. Contract violations exit 3, write nothing to stdout and
-print one line per issue on stderr in the same format as `inspect`, and write no result file.
+## Context
 
-An exception raised while importing the script instead makes `run` write an error envelope
-and exit 1 (`script_error` for an unexpected exception). `inspect` reports the same unexpected
-exception as `import_failed` and exits 3.
+`ctx.device` is the connected device or `None`. `ctx.extensions` contains declared extensions, `ctx.operator` is a per-run CloudAgentOperator, and `ctx.extension(ExtensionType)` returns the only extension of that type; it raises `LookupError` when none or several match (pick from `ctx.extensions` then). The runner closes extensions after execution. `await ctx.files.upload(name, data)` attaches a file of up to 50 MiB to the cloud run. Each call uses a new idempotency key; repeating the call can create another file.
 
-| Flag | Meaning / default |
+The runner supplies one cloud operator per run, with cloud-native declared extensions. Inspection always declares a tasks requirement.
+
+## Migrating legacy scripts
+
+Declare inputs as a Pydantic model. Use `ctx.operator.do(ctx.device, ...)`
+instead of `ctx.tasks`, and `ctx.extension(CloudMailbox)` instead of `ctx.mailbox`.
+There is no `binding()`.
+
+## Hosted worker contract
+
+The worker accepts `python -m mobilerun_functions inspect FILE` and `python -m mobilerun_functions run FILE --input-file PATH --result-file PATH --run-id ID --attempt N --mode MODE --state-file PATH`, with optional `--device-id` and `--dataset-file`. Inspection prints JSON; runs write a JSON result envelope atomically to the result file. Exit codes: `0` success, `1` function failure, `2` invalid input, `3` invalid entry, `64` argument, input-file or result-file error.
+
+For files containing multiple functions, deployment inserts `__mobilerun_entry__` to select the function in the hosted worker.
+
+## Runtime
+
+Hosted deployment targets runtime `r5`.
+
+## Costs
+
+Cloud phones, hosted runs, scheduled runs, extensions and agent/LLM calls may incur charges. Review the deploy plan and confirm before proceeding.
+
+## Files
+
+| Path | Purpose |
 | --- | --- |
-| `--input-file` | Required input JSON file. |
-| `--result-file` | Required envelope output path (written atomically). |
-| `--state-file` | Prior state file, may not exist on the first run. |
-| `--dataset-file` | Incremental JSON Lines output (truncated at start). |
-| `--files-dir` | Existing folder that receives `ctx.files` uploads of a local run. |
-| `--run-id` | Run identifier; `local`. |
-| `--attempt` | Attempt number; `1`. |
-| `--mode` | `live`, `dry_run`, `verification`; `live`. |
-| `--deadline` | ISO datetime, informational; absent by default. |
-| `--bindings-file` | YAML or JSON mapping from slot names to resource references. |
-| `--cloud` | Resolve bindings in the cloud with your API key. |
-| `--device-id` | Cloud UUID or local ADB serial. |
-| `--device-target` | `cloud` (default) or `local`. |
-| `--device-platform` | Local `android` (default) or `ios`; only with local target. |
-| `--device-url` | Local Portal HTTP URL; only with local target. |
-
-Every failed run with exit 1 or 2 writes one summary line `error CODE: MESSAGE` to stderr,
-including field paths and error types for validation failures. The result file remains the
-machine-readable source of the full envelope.
-
-## Platform contract
-
-Exit codes: `0` success; `1` the run failed (error envelope); `2` invalid input; `3` no valid
-entry point (no result file); `64` runner fault such as bad flags or an unreadable file (no
-result file). The envelope is
-`{"ok": true, "outcome": "succeeded" | "partial", "result": ...}` (a partial one also has
-`partialReason`; with `ctx.state.save` it has `state`) or
-`{"ok": false, "error": {"code", "message", "retryable", "details"?}}`.
-Validation `error.details` lists field paths and error types
-only (`{"path": "items.0.name", "message": "string_type"}`), never input values.
-
-Both envelopes also carry `"input"`: the input the entry point received, after validation and
-defaults (`model_dump(mode="json", by_alias=True)` of the `Input` model, so a field left out of
-the input file shows its default). Echoed keys use serialization aliases; `inputSchema`
-uses validation aliases, which may differ. It is there
-whenever the input validated: also for a failed or cancelled run, never for `input_invalid` and
-never when there is no result file. It can contain the values the platform passed in.
-`input` is omitted when it is larger than 64 KiB or not representable as JSON; the run itself is
-not affected.
-
-Result keys are the serialization names of the output model (`serialization_alias`, or `alias`),
-exactly the property names `outputSchema` lists.
-
-**Error codes.** A script raises `ScriptError(code, message, retryable=False)`. The code must
-match `^[a-z][a-z0-9_]{0,63}$` and must not be one of the codes the runner uses itself;
-otherwise the envelope code is `script_error` (message and `retryable` are kept). The check
-happens when the envelope is built and writes a warning to stderr for an invalid or reserved code.
-
-<!-- reserved-codes:start -->
-Reserved codes: `script_error` (an unexpected exception), `input_invalid` (exit 2; field paths
-and error types only), `output_invalid` (the return value or a pushed item does not match its
-model), `result_too_large`, `state_too_large`, `dataset_too_large`, `cancelled` (SIGTERM).
-<!-- reserved-codes:end -->
-
-`script_error` messages contain `str(exc)` and may include input values. The platform scrubs
-them; this package does not.
-
-**Limits.**
-
-- `error.message` and `partialReason` are cut to 500 characters (`ERROR_MESSAGE_MAX_CHARS`).
-- `result` for value outputs: 524288 bytes of compact JSON (`RESULT_MAX_BYTES`).
-- `state`: 524288 bytes (`STATE_MAX_BYTES`).
-- dataset (buffer or file): 524288 bytes (`DATASET_MAX_BYTES`).
-
-### Cancellation
-
-On SIGTERM, `run` stops the entry point (sync or async) and the outcome is `cancelled`, even if
-the script swallows the interruption or fails while cleaning up. It writes
-`{"ok": false, "error": {"code": "cancelled", "message": "terminated by signal", "retryable":
-false}}` (plus the `dataset` counts when a dataset file is in use) and exits 1. Lines already
-pushed stay on disk; the file only ever holds complete lines, also after an interrupted write.
-`push` is safe to call from several threads. The deadline is informational; the platform
-enforces it. Resource bindings apply their own OTP and task timeouts; the runner itself has no deadline retry logic.
-
-## Development
-
-Develop with `uv sync --frozen`,
-`uvx --from mypy==1.11.2 mypy --python-executable .venv/bin/python`,
-`uv run ruff check`, and `uv run pytest`.
+| `src/mobilerun_functions/function/` | Function declarations, execution, deployment and device resolution |
+| `src/mobilerun_functions/cli/function/` | User-facing function commands |
+| `src/mobilerun_functions/cli/worker/` | Hosted worker protocol |
+| `tests/unit/` | Offline tests |
+| `examples/` | [Runnable examples](examples/README.md) |

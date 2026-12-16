@@ -1,18 +1,9 @@
-"""Read a selected mailbox address and wait for a fresh code without returning it.
+"""Wait for a signup code without returning it. Creating a mailbox may cost money."""
 
-Replace the sample mailbox ID with one you already own and set MOBILERUN_API_KEY.
-
-python -m mobilerun_functions inspect examples/signup_mailbox.py
-python -m mobilerun_functions run examples/signup_mailbox.py \
-  --input-file in.json --result-file out.json \
-  --bindings-file examples/bindings/signup_mailbox.yaml
-
-Bindings: examples/bindings/signup_mailbox.yaml.
-"""
-
+from mobilerun.core.mailbox import CloudMailbox
 from pydantic import BaseModel
 
-from mobilerun_functions import Context, Mailbox, script
+from mobilerun_functions import Context, script
 
 
 class Input(BaseModel):
@@ -20,18 +11,16 @@ class Input(BaseModel):
 
 
 class Output(BaseModel):
-    address: str | None
+    address: str
     code_arrived: bool
 
 
-class Ctx(Context):
-    signup: Mailbox
-
-
-@script
-async def main(input: Input, ctx: Ctx) -> Output:
+@script(extensions=[CloudMailbox(label="signup")])
+async def signup_mailbox(ctx: Context, inp: Input) -> Output:
+    mailbox = ctx.extension(CloudMailbox)
+    await mailbox  # Allocates a mailbox; may incur charges.
     try:
-        await ctx.signup.wait_for_code(sender=input.sender, timeout=60)
+        await mailbox.wait_for_code(sender=inp.sender, timeout=60)
     except TimeoutError:
-        return Output(address=ctx.signup.address, code_arrived=False)
-    return Output(address=ctx.signup.address, code_arrived=True)
+        return Output(address=mailbox.address, code_arrived=False)
+    return Output(address=mailbox.address, code_arrived=True)
