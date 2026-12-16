@@ -1,0 +1,2 @@
+store: {file: ../credentials.yaml}
+# inboxes is a collection; do not bind it.

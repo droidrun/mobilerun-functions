@@ -49,18 +49,40 @@ class ChatFakeAI(FakeAI):
             "message": type("M", (), {"content": "hello"})()
         })()]})()
 
-        async def create(**kwargs: Any) -> Any:
-            return reply
-
-        completions = type("Completions", (), {"create": staticmethod(create)})()
-        return type("Client", (), {
-            "chat": type("Chat", (), {"completions": completions})()
-        })()
+        client = AsyncMock()
+        client.__aenter__.return_value = client
+        client.chat.completions.create.return_value = reply
+        return client
 
 
-def test_the_example_script_runs_entirely_on_fakes():
+@pytest.fixture
+def password_screen():
+    node = {
+        "boundsInScreen": {"bottom": 10, "left": 0, "right": 10, "top": 0},
+        "className": "android.widget.EditText", "text": "Password", "isClickable": True,
+        "isEnabled": True, "packageName": "com.example.app",
+    }
+    return real_observation({
+        "a11y_tree": node, "phone_state": {"packageName": "com.example.app"},
+    })
+
+
+def test_the_example_script_runs_entirely_on_fakes(password_screen):
     device, mailbox = AsyncMock(spec=AsyncDevice), FakeMailbox(codes=["424242"])
+    device.observe.return_value = password_screen
     credentials = FakeCredential("com.example.app", "login", ["password"])
+    calls = []
+    type_field = credentials.type_field
+
+    async def tap(element):
+        calls.append("tap")
+
+    async def type_password(device, field):
+        calls.append("type_field")
+        await type_field(device, field)
+
+    device.tap_element.side_effect = tap
+    credentials.type_field = type_password
     tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
         EXAMPLE, {"package": "com.example.app"},
@@ -72,8 +94,12 @@ def test_the_example_script_runs_entirely_on_fakes():
     device.start_app.assert_awaited_once_with("com.example.app")
     device.type.assert_awaited_once_with("424242")
     assert credentials.typed == [("com.example.app", "login", "password")]
-    assert [call["task"] for call in tasks.calls][0] == "Focus the password field"
-    assert len(tasks.calls) == 2
+    device.observe.assert_awaited_once_with(screenshot=False)
+    device.tap_element.assert_awaited_once_with(password_screen.elements[0])
+    assert calls == ["tap", "type_field"]
+    assert [call["task"] for call in tasks.calls] == [
+        "Check whether the confirmation completed successfully",
+    ]
     assert mailbox.waits and mailbox.waits[0]["sender"] is None
 
 
@@ -84,9 +110,10 @@ def load_example() -> Any:
     return module
 
 
-def test_the_example_main_awaits_every_fake_when_called_directly():
+def test_the_example_main_awaits_every_fake_when_called_directly(password_screen):
     example = load_example()
     device = AsyncMock(spec=AsyncDevice)
+    device.observe.return_value = password_screen
     credentials = FakeCredential("com.example.app", "login", ["password"])
     tasks = FakeTasks(output={"confirmed": True})
     mailbox = FakeMailbox(codes=["424242"])
@@ -100,7 +127,7 @@ def test_the_example_main_awaits_every_fake_when_called_directly():
     device.type.assert_awaited_once_with("424242")
     assert credentials.typed == [("com.example.app", "login", "password")]
     assert [call["task"] for call in tasks.calls] == [
-        "Focus the password field", "Check whether the confirmation completed successfully",
+        "Check whether the confirmation completed successfully",
     ]
     assert all(call["device"] is device for call in tasks.calls)
     assert mailbox.waits[0]["sender"] is None
