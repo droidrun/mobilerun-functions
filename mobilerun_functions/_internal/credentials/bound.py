@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, NoReturn
 
+from mobilerun_core.config import CREDENTIAL_NO_FIELD
 from mobilerun_core.domains import Credential, ResourceNotFound
 from mobilerun_core.domains import CredentialInfo as CoreCredentialInfo
 from mobilerun_core.domains import Credentials as CoreCredentials
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
 
 NOT_FOUND = "credential not found for the declared package"
 NOT_THE_RUN_DEVICE = "device is not the run's device"
-NO_SUCH_FIELD = "credential field not found for this account"
 
 
 class BoundCredential(Credential):
@@ -53,7 +53,7 @@ class BoundCredential(Credential):
         if device is None or device is not self._run_device:
             raise NotAvailableError("credentials", NOT_THE_RUN_DEVICE)
         if field not in self._credential.fields:
-            raise NotAvailableError("credentials", NO_SUCH_FIELD)
+            raise NotAvailableError("credentials", CREDENTIAL_NO_FIELD)
         try:
             await self._owner.run(self._credential.type_field(device, field))
         except SecretInputRejected as exc:

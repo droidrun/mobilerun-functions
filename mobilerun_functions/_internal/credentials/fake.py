@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from mobilerun_core.config import CREDENTIAL_NO_FIELD
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 
 from ..api.errors import NotAvailableError
@@ -17,7 +18,7 @@ class FakeCredential(CoreFakeCredential):
 
     async def type_field(self, device: AsyncDevice, field: str) -> None:
         if field not in self.fields:
-            raise NotAvailableError("credentials", "credential field not found")
+            raise NotAvailableError("credentials", CREDENTIAL_NO_FIELD)
         await super().type_field(device, field)
 
 

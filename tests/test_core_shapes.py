@@ -36,6 +36,7 @@ from mobilerun_functions._internal.credentials.bound import BoundCredential, Bou
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
 NOT_FOREGROUND = "the credential's package is not in the foreground; open it first"
+FOREGROUND_CHANGED = "the foreground app changed while reading; credentials are not typed"
 UNKNOWN_FOREGROUND = "the foreground app is unknown; credentials are not typed"
 REJECTED = "device rejected credential input"
 PASSWORD = "file-secret-value"
@@ -186,13 +187,15 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 # The adapter alone, against a spec'd mock: only the named guard can fail in each row
 
 def sdk_client(value: str = PASSWORD) -> AsyncMock:
-    """An SDK double: the listing carries no value, the per-field read carries `value`."""
+    """An SDK double: the metadata reads carry no value, the per-field read carries `value`."""
     client = AsyncMock()
 
     async def get(path, **kwargs):
-        if path == "/credentials":
-            return {"items": [credential()], "pagination": {"hasNext": False}}
-        return {"data": [credential(value=value)]}
+        if "/fields/" in path:
+            return {"data": credential(value=value)}
+        if path.startswith("/credentials/packages/"):
+            return {"data": [credential()]}
+        return {"data": credential()}
 
     client.get.side_effect = get
     return client
@@ -240,10 +243,10 @@ def test_foreground_change_during_fetch_prevents_typing():
 
     async def fetch(*args, **kwargs):
         device.observe.return_value = changed
-        return {"data": [credential(value=PASSWORD)]}
+        return {"data": credential(value=PASSWORD)}
 
     client.get.side_effect = fetch
-    assert refusal(login, device) == f"ctx.credentials {NOT_FOREGROUND}"
+    assert refusal(login, device) == f"ctx.credentials {FOREGROUND_CHANGED}"
     client.get.assert_awaited_once()
     device.type_secret.assert_not_awaited()
 

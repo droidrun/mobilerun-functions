@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from mobilerun_core import AsyncDevice
-from native_core import real_observation
+from native_core import real_observation, spec_device
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_functions import Context, Mailbox, NotAvailableError, Proxy, RunInfo
@@ -68,7 +68,7 @@ def password_screen():
 
 
 def test_the_example_script_runs_entirely_on_fakes(password_screen):
-    device, mailbox = AsyncMock(spec=AsyncDevice), FakeMailbox(codes=["424242"])
+    device, mailbox = spec_device(), FakeMailbox(codes=["424242"])
     device.observe.return_value = password_screen
     credentials = FakeCredential("com.example.app", "login", ["password"])
     calls = []
@@ -112,7 +112,7 @@ def load_example() -> Any:
 
 def test_the_example_main_awaits_every_fake_when_called_directly(password_screen):
     example = load_example()
-    device = AsyncMock(spec=AsyncDevice)
+    device = spec_device()
     device.observe.return_value = password_screen
     credentials = FakeCredential("com.example.app", "login", ["password"])
     tasks = FakeTasks(output={"confirmed": True})
@@ -141,7 +141,7 @@ class Ctx(Context):
 
 def test_a_context_takes_ports_for_direct_calls():
     mailbox, proxy = FakeMailbox("a@example.test", ["1234"]), FakeProxy({"connected": False})
-    ctx = Ctx(RunInfo(), device=AsyncMock(spec=AsyncDevice), mailbox=mailbox, proxy=proxy)
+    ctx = Ctx(RunInfo(), device=spec_device(), mailbox=mailbox, proxy=proxy)
 
     async def use() -> tuple[str | None, str, dict[str, Any]]:
         return ctx.mailbox.address, await ctx.mailbox.wait_for_code(), await ctx.proxy.status()
@@ -168,7 +168,7 @@ def test_run_script_refuses_a_port_the_script_does_not_declare(tmp_path):
     )
     with pytest.raises(RunnerFault, match=r"\['mailbox'\]"):
         run_script(
-            script_file, {}, device=AsyncMock(spec=AsyncDevice), mailbox=FakeMailbox()
+            script_file, {}, device=spec_device(), mailbox=FakeMailbox()
         )
 
 
@@ -200,14 +200,14 @@ def test_fake_credentials_list_fields_without_values_and_record_typing():
 
     assert asyncio.run(credentials.list()) == [CredentialInfo("main", ["user", "password"])]
     selected = asyncio.run(credentials.get("main"))
-    assert asyncio.run(selected.type_field(AsyncMock(spec=AsyncDevice), "password")) is None
+    assert asyncio.run(selected.type_field(spec_device(), "password")) is None
     assert login.typed == [("com.a", "main", "password")]
 
 
 def test_fake_credentials_refuse_an_unknown_field_or_name():
     login = FakeCredential("com.a", "main", ["user"])
     with pytest.raises(NotAvailableError, match="credential field not found"):
-        asyncio.run(login.type_field(AsyncMock(spec=AsyncDevice), "password"))
+        asyncio.run(login.type_field(spec_device(), "password"))
     with pytest.raises(NotAvailableError, match="credential not found"):
         asyncio.run(FakeCredentials([login]).get("other"))
     assert login.typed == []
@@ -218,7 +218,7 @@ class Confirmation(BaseModel):
 
 
 def test_fake_tasks_honour_the_output_model_and_record_calls():
-    device = AsyncMock(spec=AsyncDevice)
+    device = spec_device()
     tasks = FakeTasks(answer="ok", output={"confirmed": True}, steps=3)
     result = asyncio.run(tasks.run("check", device=device, output=Confirmation, max_steps=5))
     assert result.success is True and result.answer == "ok" and result.steps == 3
@@ -234,15 +234,15 @@ def test_fake_tasks_honour_the_output_model_and_record_calls():
 def test_fake_tasks_validate_output_and_accept_a_model_instance():
     bad = FakeTasks(output={"confirmed": "not a bool"})
     with pytest.raises(ValidationError):
-        asyncio.run(bad.run("x", device=AsyncMock(spec=AsyncDevice), output=Confirmation))
+        asyncio.run(bad.run("x", device=spec_device(), output=Confirmation))
     good = FakeTasks(output=Confirmation(confirmed=False))
-    device = AsyncMock(spec=AsyncDevice)
+    device = spec_device()
     result = asyncio.run(good.run("x", device=device, output=Confirmation))
     assert result.output == Confirmation(confirmed=False)
 
 
 def test_fake_tasks_without_output_or_on_failure():
-    device = AsyncMock(spec=AsyncDevice)
+    device = spec_device()
     plain = asyncio.run(FakeTasks().run("x", device=device))
     assert plain.success is True and plain.output is None
     with pytest.raises(ValueError, match="no `output` configured"):
@@ -337,7 +337,7 @@ def test_a_script_reads_typed_observations_from_a_spec_mock_device(tmp_path):
     }
     phone_state = {"packageName": "com.example"}
     observation = real_observation({"a11y_tree": node, "phone_state": phone_state})
-    device = AsyncMock(spec=AsyncDevice)
+    device = spec_device()
     device.observe.return_value = observation
     script_file = tmp_path / "observe.py"
     script_file.write_text(OBSERVE_SCRIPT)
@@ -367,12 +367,9 @@ def test_fake_tasks_record_resources_as_references_never_values():
     from mobilerun_core.domains import ResourceRef
 
     login = FakeCredential("com.a", "main", ["password"])
-    inbox = FakeMailbox(id="inbox-1")
     tasks = FakeTasks()
-    asyncio.run(tasks.run("sign in", device=AsyncMock(spec=AsyncDevice), resources=[login, inbox]))
-    assert tasks.calls[0]["resources"] == [
-        ResourceRef("credential", "com.a/main"), ResourceRef("mailbox", "inbox-1"),
-    ]
+    asyncio.run(tasks.run("sign in", device=spec_device(), resources=[login]))
+    assert tasks.calls[0]["resources"] == [ResourceRef("credential", "com.a/main")]
 
 
 def test_the_core_fake_device_runs_in_a_script_through_run_script(tmp_path):

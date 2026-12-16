@@ -21,6 +21,20 @@ DEVICE_ID = "dev-1"
 PNG = b"\x89PNG-placeholder"
 
 
+def spec_device(device_id=DEVICE_ID):
+    """A spec'd mock of core's device that a task run can name: it has a kind and a reference."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from mobilerun_core import AsyncDevice
+    from mobilerun_core.domains import ResourceRef
+
+    device = AsyncMock(spec=AsyncDevice)
+    device.kind = "device"
+    device.device_id = device_id
+    device.ref = MagicMock(return_value=ResourceRef("device", device_id))
+    return device
+
+
 def credential(package=PACKAGE, name="work", *, value=None):
     """Validate the package row, then apply the metadata projection absent from the SDK."""
     from mobilerun_sdk.types.credentials.package_list_response import Data

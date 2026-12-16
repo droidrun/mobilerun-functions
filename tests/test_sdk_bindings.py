@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import mobilerun_core
 import pytest
-from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core import Secret
 from mobilerun_core.domains import CloudTasks, ResourceRef
 from mobilerun_sdk import AsyncMobilerun as SDKClient
 from native_core import (
@@ -29,6 +29,7 @@ from native_core import (
     local_payload,
     phone_state,
     real_observation,
+    spec_device,
 )
 from script_source import script_source
 from test_bindings import source
@@ -66,6 +67,7 @@ def core(monkeypatch):
     core = FakeCore()
     core.device.device_id = "dev-1"
     core.device.ref = MagicMock(return_value=ResourceRef("device", "dev-1"))
+    core.device.kind = "device"
     monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", core.factory)
     return core
 
@@ -110,20 +112,18 @@ def mailbox_page(*items, page=1, has_next=False):
     return payload
 
 
-def credential_page(*rows):
-    """One `GET /credentials` page of metadata rows (`values=false` omits each field value).
-
-    The generated list type still requires the value, so rows come from `native_core.credential`,
-    which validates the package row and applies the same projection.
-    """
-    return {"items": list(rows), "pagination": {
-        "hasNext": False, "hasPrev": False, "page": 1, "pages": 1,
-        "pageSize": 20, "total": len(rows),
-    }}
+def credential_by_id(row):
+    """One `GET /credentials/{id}` response: the credential's metadata row, no values."""
+    return {"data": row}
 
 
-def id_read(requests_path="/v1/credentials"):
-    return ("GET", requests_path, {"credentialId": CREDENTIAL_ID, "values": "false", "page": "1"})
+def id_read(credential_id=CREDENTIAL_ID):
+    return ("GET", f"/v1/credentials/{credential_id}", {})
+
+
+def field_read(credential_id=CREDENTIAL_ID, field="password", app="com.example"):
+    path = f"/v1/credentials/{credential_id}/fields/{field}"
+    return ("GET", path, {"app": app})
 
 
 def package_reads(requests):
@@ -135,7 +135,7 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     responses.extend([
         (200, {"data": [credential()]}),
         (200, {"data": [credential("com.second", "other")]}),
-        (200, credential_page(credential("com.second", "other"))),
+        (200, credential_by_id(credential("com.second", "other"))),
     ])
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")\n'
@@ -160,9 +160,9 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     caplog.set_level(logging.DEBUG)
     responses.extend([
         (200, {"data": [credential()]}),
-        (200, credential_page(credential())),
-        (200, {"data": [credential(value="first-canary")]}),
-        (status, {"data": [credential(value="second-canary")]}),
+        (200, credential_by_id(credential())),
+        (200, {"data": credential(value="first-canary")}),
+        (status, {"data": credential(value="second-canary")}),
     ])
     focus_device(core)
     result = run_script(source(
@@ -174,8 +174,8 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     assert package_reads(requests) == [
         ("GET", path, {"values": "false"}),
         id_read(),
-        ("GET", path, {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
-        ("GET", path, {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
+        field_read(),
+        field_read(),
     ]
     typed = [call.args[0] for call in core.device.type_secret.await_args_list]
     assert all(isinstance(item, Secret) for item in typed)
@@ -199,7 +199,7 @@ def test_missing_account_or_field_never_fetches_values(
     responses, requests = sdk
     responses.append((200, {"data": [credential()] if account == "work" else []}))
     if account == "work":
-        responses.append((200, credential_page(credential())))
+        responses.append((200, credential_by_id(credential())))
     focus_device(core)
     result = run_script(source(
         'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
@@ -224,8 +224,8 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
         row["fields"][0]["fieldType"] = "username"
     responses.extend([
         (200, {"data": [credential()]}),
-        (200, credential_page(credential())),
-        (200, {"data": [] if missing == "account" else [row]}),
+        (200, credential_by_id(credential())),
+        (200, {"data": {} if missing == "account" else row}),
     ])
     focus_device(core)
     result = run_script(source(
@@ -240,7 +240,7 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
     assert package_reads(requests) == [
         ("GET", path, {"values": "false"}),
         id_read(),
-        ("GET", path, {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
+        field_read(),
     ]
     core.device.type_secret.assert_not_awaited()
 
@@ -390,10 +390,7 @@ def test_invalid_task_output_marks_execution_failed(sdk, core, run_script):
 
 
 def run_device(device_id="dev-1"):
-    device = AsyncMock(spec=AsyncDevice)
-    device.device_id = device_id
-    device.ref = MagicMock(return_value=ResourceRef("device", device_id))
-    return device
+    return spec_device(device_id)
 
 
 def public_tasks(tasks_api, device):
@@ -1590,7 +1587,7 @@ def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, ma
     responses, requests = sdk
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
     if many:
-        responses.extend([(200, {"data": [credential()]}), (200, credential_page(credential()))])
+        responses.extend([(200, {"data": [credential()]}), (200, credential_by_id(credential()))])
     responses.append((status, {"data": []} if status == 200 else {"detail": "unavailable"}))
     selected = ["work", "absent"] if many else "absent"
     kind = "list[Credential]" if many else "Credential"
@@ -1704,8 +1701,8 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
     responses, requests = sdk
     responses.extend([
         (200, {"data": [credential()]}),
-        (200, credential_page(credential())),
-        (200, {"data": [credential(value="id-canary")]}),
+        (200, credential_by_id(credential())),
+        (200, {"data": credential(value="id-canary")}),
     ])
     focus_device(core)
     result = run_script(source(
@@ -1718,8 +1715,7 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         id_read(),
-        ("GET", "/v1/credentials/packages/com.example",
-         {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
+        field_read(),
     ]
     assert "id-canary" not in result.out + result.err + json.dumps(result.envelope)
 
@@ -1728,9 +1724,9 @@ def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
     responses, requests = sdk
     responses.extend([
         (200, {"data": [credential_row(CREDENTIAL_ID, "work")]}),
-        (200, credential_page(credential_row(CREDENTIAL_ID, "work"))),
+        (200, credential_by_id(credential_row(CREDENTIAL_ID, "work"))),
         (200, {"data": [credential_row(SECOND_CREDENTIAL_ID, "shop")]}),
-        (200, credential_page(credential_row(SECOND_CREDENTIAL_ID, "shop"))),
+        (200, credential_by_id(credential_row(SECOND_CREDENTIAL_ID, "shop"))),
     ])
     result = run_script(source(
         'accounts: list[Credential] = binding(package="com.example")',
@@ -1742,8 +1738,7 @@ def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         id_read(),
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
-        ("GET", "/v1/credentials",
-         {"credentialId": SECOND_CREDENTIAL_ID, "values": "false", "page": "1"}),
+        id_read(SECOND_CREDENTIAL_ID),
     ]
 
 
@@ -1773,7 +1768,7 @@ def test_an_id_the_owner_does_not_list_for_the_package_is_refused_before_main(
 def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_script):
     responses, requests = sdk
     listed = credential_row(CREDENTIAL_ID, "work", "com-example")
-    responses.extend([(200, {"data": [listed]}), (200, credential_page(listed))])
+    responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
     result = run_script(
         source(VAULT, 'print(ctx.vault.package)'),
         bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
@@ -1839,7 +1834,7 @@ def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
     responses, requests = sdk
     responses.extend([
         (200, {"data": [credential(value="never-sent")]}),
-        (200, credential_page(credential())),
+        (200, credential_by_id(credential())),
         (200, {"id": "task-1"}),
         (200, {"status": "completed", "terminal": True, "succeeded": True}),
     ])
@@ -1871,7 +1866,7 @@ def test_hosted_run_tasks_refuse_resources_before_any_request(platform, run_scri
     responses, requests = platform
     responses.extend([
         (200, {"data": [credential()]}),
-        (200, credential_page(credential())),
+        (200, credential_by_id(credential())),
     ])
     result = run_script(
         source(*RESOURCE_TASK), bindings={"vault": "work"}, extra_args=PLATFORM_ARGS,
@@ -1965,7 +1960,7 @@ def test_a_script_written_for_0_2_runs_with_string_bindings(sdk, run_script):
     responses.extend([
         (200, mailbox_response()),
         (200, {"data": [credential()]}),
-        (200, credential_page(credential())),
+        (200, credential_by_id(credential())),
         (200, OTP_OK),
     ])
     result = run_script(OLD_SCRIPT, bindings={"mailbox": MAILBOX_ID, "login": "work"})
