@@ -39,12 +39,9 @@ async def main(input: Input, ctx: Ctx) -> Output:
     boxes = await ctx.inboxes.list()
     account = next((a for a in accounts if a.name.startswith(input.account_prefix)), None)
     box = next((b for b in boxes if b.label == input.mailbox_label), None)
-    chosen = await ctx.store.get(account.name) if account else None
-    if box:
-        await ctx.inboxes.get(box.id)
     return Output(
         accounts={a.name: a.fields for a in accounts},
         mailbox_ids=[b.id for b in boxes],
-        selected_account=chosen.name if chosen else None,
+        selected_account=account.name if account else None,
         selected_mailbox=box.id if box else None,
     )

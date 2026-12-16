@@ -3,6 +3,9 @@
 The example app must expose Username and Password fields. Copy the credentials
 sample to examples/credentials.yaml with mode 600 before running.
 
+Cloud devices need MOBILERUN_API_KEY and the [device] extra. Local devices use
+--device-target local with the [local] extra.
+
 python -m mobilerun_functions inspect examples/login_credential.py
 python -m mobilerun_functions run examples/login_credential.py \
   --input-file in.json --result-file out.json \

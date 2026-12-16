@@ -23,7 +23,8 @@ Only `mobilerun_functions` and `mobilerun_functions.testing` are public import p
 
 Run these scripts from the repository root. Start with `hello.py`; each file's docstring
 has its `inspect` and `run` commands. Create `in.json` containing `{}` to use the defaults.
-Device examples need an existing device and the `[device]` extra; AI needs `[ai]`.
+Cloud devices need an existing device, `MOBILERUN_API_KEY`, and the `[device]` extra.
+Local devices use `--device-target local` with the `[local]` extra; AI needs `[ai]`.
 Mailbox examples need `[device]` for the cloud adapter, an API key, and existing mailboxes.
 Tasks also needs `--cloud`; resource resolution never buys a device or mailbox.
 
@@ -44,7 +45,6 @@ to a private file before editing it:
 
 ```sh
 (umask 077; cp examples/credentials.example.yaml examples/credentials.yaml)
-chmod 600 examples/credentials.yaml
 ```
 
 Keep this private file out of version control. The YAML is package → account name → fields;
@@ -432,7 +432,7 @@ Supply a YAML or JSON mapping with `--bindings-file`. For the example above, a c
 could look like this.
 
 ```yaml
-signup: 93cc0861-3359-440c-8807-581a0d31cd95
+signup: 00000000-0000-0000-0000-000000000001
 inbox_pool: []
 sender: work
 accounts: [work, shop]
@@ -506,7 +506,8 @@ Fetch and driver failures are reported without the value.
 
 From 0.2.0: replace `binding(label=...)` with a bare `Mailbox` field and select its ID
 in the mapping. Change a bound `Credentials` to `Credential` and put its account name there.
-Replace `--credentials-file` with `--bindings-file` pointing at the mapping.
+Replace `--credentials-file` with `--bindings-file` pointing at the mapping. Flat credentials
+entries are refused: move each account under its package and name each field explicitly.
 
 `Mailbox.address` is the resolved address (or `None` when the owner has none).
 Treat OTPs as secrets: type them when needed, never log or return them.

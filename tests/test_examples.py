@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import yaml
 
 from mobilerun_functions import MailboxInfo
 from mobilerun_functions.testing import (
@@ -222,10 +223,89 @@ def test_non_device_examples_run_with_public_fakes(name):
 
 
 @pytest.mark.usefixtures("offline")
-def test_signup_reports_arrival_without_exposing_the_code():
-    mailbox = FakeMailbox("signup@example.test")
-    # Only the completion matters here; no OTP value enters the test or output.
-    mailbox.wait_for_code = AsyncMock(return_value=None)
+def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
+    mailbox = FakeMailbox("signup@example.test", codes=["482915"])
     envelope = run_script(EXAMPLES / "signup_mailbox.py", {}, signup=mailbox)
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"address": "signup@example.test", "code_arrived": True}
+    assert "482915" not in json.dumps(envelope)
+    captured = capsys.readouterr()
+    assert "482915" not in captured.out + captured.err + caplog.text
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize(
+    "reply, label",
+    [
+        ("Support.", "support"),
+        ("support\n", "support"),
+        ("unknown label", "other"),
+    ],
+)
+def test_ai_classification_normalises_noncanonical_replies(reply, label):
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=reply))],
+    )
+    with patch.object(FakeAI, "openai", return_value=client):
+        envelope = run_script(EXAMPLES / "ai_classify.py", {}, ai=FakeAI())
+    assert envelope["ok"] is True, envelope
+    assert envelope["result"] == {"label": label}
+
+
+def test_private_credentials_copy_is_ignored():
+    try:
+        checkout = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+        )
+    except FileNotFoundError:
+        pytest.skip("git is unavailable")
+    if checkout.returncode != 0 or checkout.stdout.strip() != "true":
+        pytest.skip("not in a git checkout")
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", "examples/credentials.yaml"],
+        cwd=ROOT,
+    )
+    assert result.returncode == 0
+
+
+@pytest.mark.parametrize(
+    "path", sorted((EXAMPLES / "bindings").glob("*.yaml")), ids=lambda p: p.stem
+)
+def test_bindings_samples_match_their_script_slots(path):
+    script = EXAMPLES / f"{path.stem}.py"
+    result = subprocess.run(
+        [sys.executable, "-m", "mobilerun_functions", "inspect", str(script)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    slots = {slot["name"]: slot for slot in json.loads(result.stdout)["requires"]["slots"]}
+    bindings = yaml.safe_load(path.read_text())
+    assert isinstance(bindings, dict)
+    assert bindings.keys() <= slots.keys()
+    for name, slot in slots.items():
+        singular = slot["kind"] in {"credential", "mailbox"}
+        if singular:
+            assert name in bindings
+        elif name not in bindings:
+            continue
+        value = bindings[name]
+        if isinstance(value, dict):
+            assert slot["kind"] in {"credential", "credentials"}
+            assert isinstance(value.get("file"), str) and value["file"].strip()
+            if not singular:
+                assert value.keys() == {"file"}
+                continue
+            key = "accounts" if slot["many"] else "account"
+            assert value.keys() == {"file", key}
+            value = value[key]
+        assert singular, "collections accept only a local Credentials file source"
+        refs = value if slot["many"] else [value]
+        assert isinstance(refs, list)
+        assert all(isinstance(ref, str) and ref.strip() for ref in refs)

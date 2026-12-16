@@ -39,4 +39,7 @@ async def main(input: Input, ctx: Ctx) -> Output:
                 {"role": "user", "content": input.text},
             ],
         )
-    return Output.model_validate({"label": (reply.choices[0].message.content or "").strip()})
+    label = (reply.choices[0].message.content or "").strip().rstrip(".").lower()
+    return Output.model_validate(
+        {"label": label if label in {"sales", "support", "other"} else "other"}
+    )

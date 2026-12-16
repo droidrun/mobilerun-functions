@@ -1,3 +1,3 @@
 accounts: {file: ../credentials.yaml, accounts: [work, shop]}
 # Replace with existing mailbox IDs; [] selects none.
-pool: [93cc0861-3359-440c-8807-581a0d31cd95]
+pool: [00000000-0000-0000-0000-000000000001]

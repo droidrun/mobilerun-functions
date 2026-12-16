@@ -1,5 +1,8 @@
 """Open an app and return the text reported by its visible screen.
 
+Cloud devices need MOBILERUN_API_KEY and the [device] extra. Local devices use
+--device-target local with the [local] extra.
+
 python -m mobilerun_functions inspect examples/device_read_screen.py
 python -m mobilerun_functions run examples/device_read_screen.py \
   --input-file in.json --result-file out.json \
