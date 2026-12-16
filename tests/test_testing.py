@@ -201,8 +201,10 @@ def test_fake_credentials_list_fields_without_values_and_record_typing():
     assert asyncio.run(credentials.list()) == [CredentialInfo("main", ["user", "password"])]
     selected = asyncio.run(credentials.get("main"))
     assert asyncio.run(credentials.get(name="main")) is selected
-    assert asyncio.run(selected.type_field(spec_device(), "password")) is None
+    device = spec_device()
+    assert asyncio.run(selected.type_field(device, "password")) is None
     assert login.typed == [("com.a", "main", "password")]
+    device.observe.assert_not_awaited()  # the fake never looks at the screen
 
 
 def test_fake_credentials_refuse_an_unknown_field_or_name():

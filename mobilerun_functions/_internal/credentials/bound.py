@@ -57,7 +57,7 @@ class BoundCredential(Credential):
         return self._credential.name
 
     @property
-    def fields(self) -> list[str]:  # type: ignore[override]  # core-gap: fields: Sequence[str]
+    def fields(self) -> list[str]:  # type: ignore[override, unused-ignore]  # core-gap: fields: Sequence[str]
         return list(self._credential.fields)
 
     def ref(self) -> ResourceRef[Self]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from mobilerun_core.errors.resources import CredentialFieldMissing
+from mobilerun_core.config import CREDENTIAL_NO_FIELD
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 
 from ..api.errors import NotAvailableError
@@ -17,10 +17,10 @@ class FakeCredential(CoreFakeCredential):
     """One fake login, recording field names without values; an unknown field is refused."""
 
     async def type_field(self, device: AsyncDevice, field: str) -> None:
-        try:
-            await super().type_field(device, field)
-        except CredentialFieldMissing as exc:
-            raise NotAvailableError("credentials", str(exc)) from None
+        # Never delegated: core's fake may check the foreground app; this fake (0.2.x) does not.
+        if field not in self.fields:
+            raise NotAvailableError("credentials", CREDENTIAL_NO_FIELD)
+        self.typed.append((self.package, self.name, field))
 
 
 class FakeCredentials:
