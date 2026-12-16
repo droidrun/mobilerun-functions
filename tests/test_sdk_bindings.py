@@ -78,6 +78,15 @@ def mailbox_item(mailbox_id=MAILBOX_ID, label="work", address="example@example.t
     }
 
 
+def mailbox_response(item=None):
+    """One `GET /mailboxes/{id}` response, validated against the generated SDK type."""
+    from mobilerun_sdk.types import MailboxRetrieveResponse
+
+    payload = {"data": mailbox_item() if item is None else item}
+    MailboxRetrieveResponse.model_validate(payload)
+    return payload
+
+
 def mailbox_page(*items, page=1, has_next=False):
     """One `GET /mailboxes` page; validated against the generated SDK type."""
     from mobilerun_sdk.types import MailboxListResponse
@@ -205,7 +214,7 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
 def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, {"data": mailbox_item()}),
+        (200, mailbox_response()),
         (200, {"data": {
             "code": "001234", "confidence": "high", "messageId": "message-1",
             "receivedAt": "2026-11-24T12:00:00Z",
@@ -259,7 +268,7 @@ def test_proxy_comes_from_the_device_alone(sdk, core, run_script):
 
 def test_sync_main_mailbox_io_stays_on_the_runner_loop(sdk, run_script):
     responses, requests = sdk
-    responses.extend([(200, {"data": mailbox_item()}), (200, OTP_OK)])
+    responses.extend([(200, mailbox_response()), (200, OTP_OK)])
     result = run_script(source(
         'email: Mailbox', 'print(asyncio.run(ctx.email.wait_for_code()))',
         before="\nimport asyncio\n",
@@ -289,7 +298,7 @@ def test_proxy_only_reads_in_every_mode(sdk, core, run_script, mode):
 def test_cloud_flag_defaults_to_public_base_url(sdk, monkeypatch, run_script):
     responses, requests = sdk
     monkeypatch.delenv("MOBILERUN_BASE_URL")
-    responses.append((200, {"data": mailbox_item()}))
+    responses.append((200, mailbox_response()))
     result = run_script(source('email: Mailbox'),
                         bindings={"email": MAILBOX_ID}, extra_args=["--cloud"])
     assert result.code == 0, result.err
@@ -353,7 +362,7 @@ def run_device(device_id="dev-1"):
 
 
 def test_task_deadline_interrupts_polling_and_stops_existing_task():
-    from mobilerun_functions._adapters.tasks import CloudTasks
+    from mobilerun_functions._internal.tasks.cloud import CloudTasks
 
     stopped = []
     polling = []
@@ -388,7 +397,7 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
 
     responses, requests = sdk
     responses.extend([
-        (200, {"data": mailbox_item()}),
+        (200, mailbox_response()),
         (204, None),
         (200, {"data": {
             "code": "0007", "confidence": "high", "messageId": "message-1",
@@ -422,7 +431,7 @@ WAIT_BEGAN = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
 def mailbox_with(statuses, clock=lambda: WAIT_BEGAN):
     """A MailboxAdapter on the real SDK; `statuses` is the scripted OTP response sequence."""
-    from mobilerun_functions._adapters.resources import MailboxAdapter
+    from mobilerun_functions._internal.mailboxes.cloud import MailboxAdapter
 
     requests = []
     script = deque(statuses)
@@ -436,7 +445,10 @@ def mailbox_with(statuses, clock=lambda: WAIT_BEGAN):
         api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
     )
-    return MailboxAdapter(client, "mailbox-1", None, clock=clock), requests, script
+    from mobilerun_functions._internal.common import LoopOwner
+
+    adapter = MailboxAdapter(client, "mailbox-1", None, clock=clock, owner=LoopOwner())
+    return adapter, requests, script
 
 
 @pytest.fixture
@@ -465,7 +477,7 @@ def test_mailbox_wait_forwards_sender_and_after_exactly(pause):
 
 
 def test_mailbox_default_clock_is_aware_utc():
-    from mobilerun_functions._adapters.resources import _utc_now
+    from mobilerun_functions._internal.mailboxes.cloud import _utc_now
 
     assert _utc_now().utcoffset() == timedelta(0)
 
@@ -485,7 +497,7 @@ def test_mailbox_wait_fails_immediately_on_error_status(pause, status, error):
 
 
 def test_mailbox_wait_stops_polling_at_the_deadline(monkeypatch):
-    monkeypatch.setattr("mobilerun_functions._adapters.resources.POLL_INTERVAL", 0.005)
+    monkeypatch.setattr("mobilerun_functions._internal.mailboxes.cloud.POLL_INTERVAL", 0.005)
     mailbox, requests, _ = mailbox_with([204] * 10_000)
     with pytest.raises(TimeoutError):
         asyncio.run(mailbox.wait_for_code(timeout=0.05))
@@ -494,14 +506,14 @@ def test_mailbox_wait_stops_polling_at_the_deadline(monkeypatch):
 
 
 def test_mailbox_wait_returns_a_code_that_arrives_before_the_deadline(monkeypatch):
-    monkeypatch.setattr("mobilerun_functions._adapters.resources.POLL_INTERVAL", 0.005)
+    monkeypatch.setattr("mobilerun_functions._internal.mailboxes.cloud.POLL_INTERVAL", 0.005)
     mailbox, requests, _ = mailbox_with([204, 204, 200])
     assert asyncio.run(mailbox.wait_for_code(timeout=5)) == "0042"
     assert len(requests) == 3
 
 
 def test_mailbox_wait_stops_polling_when_cancelled(monkeypatch):
-    monkeypatch.setattr("mobilerun_functions._adapters.resources.POLL_INTERVAL", 0.005)
+    monkeypatch.setattr("mobilerun_functions._internal.mailboxes.cloud.POLL_INTERVAL", 0.005)
     mailbox, requests, _ = mailbox_with([204] * 10_000)
 
     async def exercise():
@@ -587,14 +599,14 @@ def test_local_proxy_fails_before_building_any_client(sdk, monkeypatch, run_scri
 def test_local_mailbox_defaults_to_public_api(sdk, monkeypatch, run_script):
     responses, requests = sdk
     monkeypatch.delenv("MOBILERUN_BASE_URL")
-    responses.append((200, {"data": mailbox_item()}))
+    responses.append((200, mailbox_response()))
     result = run_script(source('email: Mailbox'), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
     assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
 
 
 def test_task_deadline_starts_after_creation_returns():
-    from mobilerun_functions._adapters.tasks import CloudTasks
+    from mobilerun_functions._internal.tasks.cloud import CloudTasks
 
     creation_options = []
 
@@ -834,9 +846,9 @@ def test_platform_other_task_errors_are_not_reported_as_unavailable(platform, ru
 
 
 def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypatch):
-    from mobilerun_functions._adapters.tasks import RunTasks
+    from mobilerun_functions._internal.tasks.cloud import RunTasks
 
-    monkeypatch.setattr("mobilerun_functions._adapters.tasks.POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("mobilerun_functions._internal.tasks.cloud.POLL_INTERVAL", 0.01)
     requests = []
 
     async def handle(request):
@@ -1061,7 +1073,7 @@ def test_ai_openai_names_the_extra_when_it_is_missing(sdk, monkeypatch, run_scri
 
 
 def test_ai_adapter_repr_hides_the_key():
-    from mobilerun_functions._adapters.ai import AIAdapter
+    from mobilerun_functions._internal.ai import AIAdapter
 
     text = repr(AIAdapter("https://api.example.test/v1", "secret-key"))
     assert "secret-key" not in text
@@ -1081,7 +1093,7 @@ def test_old_name_is_gone(sdk, run_script):
 def test_resources_come_from_the_declaration_not_from_input(sdk, core, run_script):
     responses, requests = sdk
     decoy = "11111111-2222-4333-8444-555555555555"
-    responses.append((200, {"data": mailbox_item()}))
+    responses.append((200, mailbox_response()))
     result = run_script(
         source("device: AsyncDevice\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
         {"mailbox_id": decoy, "proxy_id": decoy},
@@ -1111,9 +1123,9 @@ def test_mailbox_collection_pages_and_selected_order(sdk, run_script):
     first = mailbox_item()
     other = mailbox_item(OTHER_MAILBOX_ID, None, "other@example.test")
     responses.extend([
-        (200, {"data": other}), (200, {"data": first}),
+        (200, mailbox_response(other)), (200, mailbox_response(first)),
         (200, mailbox_page(first, has_next=True)),
-        (200, mailbox_page(other, page=2)), (200, {"data": other}),
+        (200, mailbox_page(other, page=2)), (200, mailbox_response(other)),
     ])
     result = run_script(source(
         "pool: list[Mailbox]\ninboxes: Mailboxes",
@@ -1598,7 +1610,7 @@ def test_local_and_cloud_resolve_the_mailbox_the_same_way(
     responses, requests = sdk
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    responses.extend([(200, {"data": mailbox_item()}), (200, OTP_OK)])
+    responses.extend([(200, mailbox_response()), (200, OTP_OK)])
     result = run_script(
         source("email: Mailbox", "await ctx.email.wait_for_code()"),
         bindings={"email": MAILBOX_ID}, extra_args=flags,
@@ -1616,7 +1628,7 @@ def test_platform_mailbox_denied_before_main(sdk, monkeypatch, run_script, many,
     responses, requests = sdk
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
     if many:
-        responses.append((200, {"data": mailbox_item()}))
+        responses.append((200, mailbox_response()))
     responses.append((status, {"detail": "private reason"}))
     ids = [MAILBOX_ID, OTHER_MAILBOX_ID] if many else [OTHER_MAILBOX_ID]
     selected = ids if many else OTHER_MAILBOX_ID
@@ -1668,3 +1680,69 @@ def test_collections_are_lazy_for_local_files_and_cloud(sdk, tmp_path, run_scrip
     assert result.code == 0, result.err
     assert result.out == "MAIN\n"
     assert requests == []
+
+
+def test_local_device_and_mailbox_share_default_url(sdk, core, monkeypatch, run_script):
+    responses, requests = sdk
+    monkeypatch.delenv("MOBILERUN_BASE_URL")
+    responses.append((200, mailbox_response()))
+    result = run_script(
+        source("device: AsyncDevice\nmailbox: Mailbox", "print(ctx.mailbox.address)"),
+        bindings={"mailbox": MAILBOX_ID}, extra_args=["--device-id", "dev-1"],
+    )
+    assert result.code == 0, result.err
+    assert core.clients == [{"bearer": "test-key", "base_url": "https://api.mobilerun.ai/v1"}]
+    assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
+
+
+def test_device_error_precedes_earlier_mailbox(sdk, core, run_script):
+    _, requests = sdk
+    result = run_script(
+        source("mailbox: Mailbox\ndevice: AsyncDevice", 'print("MAIN")'),
+        bindings={"mailbox": MAILBOX_ID}, extra_args=["--cloud"],
+    )
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.device is not available: this run has no device"
+    )
+    assert requests == []
+    assert result.out == ""
+
+
+def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
+    from mobilerun_functions import NotAvailableError
+
+    class DisplayError(NotAvailableError):
+        def __str__(self):
+            return "different display text"
+
+    async def unavailable(self, id):
+        raise DisplayError("mailbox", "resource is unavailable")
+
+    monkeypatch.setattr(
+        "mobilerun_functions._internal.mailboxes.cloud.MailboxesAdapter.get", unavailable
+    )
+    result = run_script(
+        source("signup: Mailbox", 'print("MAIN")'), bindings={"signup": MAILBOX_ID},
+    )
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.signup resource is unavailable"
+    )
+    assert result.out == ""
+
+
+@pytest.mark.parametrize("segment", ["", ".", ".."])
+def test_api_path_refuses_non_resource_segments(segment):
+    from mobilerun_functions import NotAvailableError
+    from mobilerun_functions._internal.common import api_path
+
+    with pytest.raises(
+        NotAvailableError, match="ctx.tasks run or task id is not a valid path segment"
+    ):
+        api_path("/tasks/{id}", member="tasks", what="run or task id", id=segment)
+
+
+def test_api_path_escapes_slashes():
+    from mobilerun_functions._internal.common import api_path
+
+    path = api_path("/tasks/{id}", member="tasks", what="run or task id", id="a/b")
+    assert path == "/tasks/a%2Fb"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 import warnings
 from typing import Any
 from unittest.mock import AsyncMock, call
@@ -30,8 +31,12 @@ from native_core import (
 from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._adapters.credentials import CredentialAdapter, CredentialsAdapter
-from mobilerun_functions._adapters.owner import LoopOwner
+from mobilerun_functions._internal.common import LoopOwner
+from mobilerun_functions._internal.credentials.adapter import (
+    CloudSource,
+    CredentialAdapter,
+    CredentialsAdapter,
+)
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
 NOT_FOREGROUND = "the bound package is not in the foreground; open it first"
@@ -187,8 +192,7 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 def adapter(device: Any = None, value: str = PASSWORD) -> CredentialAdapter:
     client = AsyncMock()
     client.get.return_value = {"data": [credential(value=value)]}
-    store = CredentialsAdapter(PACKAGE, client, LoopOwner())
-    store.run_device = device
+    store = CredentialsAdapter(PACKAGE, CloudSource(PACKAGE, client, LoopOwner()), device)
     return CredentialAdapter(store, "work", ["password"])
 
 
@@ -225,9 +229,9 @@ def test_foreground_change_during_fetch_prevents_typing():
         device.observe.return_value = changed
         return {"data": [credential(value=PASSWORD)]}
 
-    login._store._client.get.side_effect = fetch
+    login._store._source._client.get.side_effect = fetch
     assert refusal(login, device) == f"ctx.credentials {NOT_FOREGROUND}"
-    login._store._client.get.assert_awaited_once()
+    login._store._source._client.get.assert_awaited_once()
     device.type_secret.assert_not_awaited()
 
 
@@ -237,14 +241,11 @@ def test_failed_typing_traceback_has_no_plaintext():
     with pytest.raises(NotAvailableError, match=REJECTED) as refused:
         asyncio.run(adapter(device).type_field(device, "password"))
     device.type_secret.assert_awaited_once()
-    traceback = refused.value.__traceback__
-    while traceback is not None:
-        leaked = any(
-            isinstance(value, str) and value == PASSWORD
-            for value in traceback.tb_frame.f_locals.values()
-        )
-        assert not leaked
-        traceback = traceback.tb_next
+    frame = refused.value.__traceback__
+    while frame is not None:
+        assert PASSWORD not in repr(frame.tb_frame.f_locals)
+        frame = frame.tb_next
+    assert PASSWORD not in "".join(traceback.format_exception(refused.value))
 
 
 def test_the_adapter_refuses_another_device_even_with_valid_focus():
@@ -375,7 +376,9 @@ def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, r
     assert result.code == 0, result.err
     assert result.out == (
         "device.delete_file\n"
-        "not allowed in Functions runs; only tap_element is approved\n"
+        "not allowed in Functions runs; only tap_element and "
+        "installs by app identifier (AppIdentity) without reinstall from the device owner's "
+        "app library or the Mobilerun store are approved\n"
     )
     assert [method for method, _, _ in cloud_phone.requests] == ["GET", "GET"]  # connect only
 

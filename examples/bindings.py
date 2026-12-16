@@ -1,17 +1,13 @@
-"""Choose the login and signup mailbox in the bindings file for each run.
+"""Combined device, credential, mailbox, proxy, Tasks and AI demonstration.
 
-For a local login, use this structure in the private credentials file (mode 600):
+python -m mobilerun_functions inspect examples/bindings.py
+python -m mobilerun_functions run examples/bindings.py \
+  --input-file in.json --result-file out.json \
+  --cloud --device-id YOUR_DEVICE_ID --bindings-file examples/bindings/bindings.yaml
 
-com.example.app:
-  work:
-    password: example-only
-
-Since 0.2.1, flat entries are refused.
-
-With collection slots named store and inboxes, read metadata by attribute:
-
-    accounts = [(info.name, info.fields) for info in await ctx.store.list()]
-    mailbox_ids = [box.id for box in await ctx.inboxes.list()]
+Bindings: examples/bindings/bindings.yaml. Replace its account name and mailbox ID
+with existing resources. Without --cloud, Tasks is unavailable.
+For focused demonstrations, see the other examples in this directory.
 """
 
 from mobilerun_core import AsyncDevice
@@ -23,6 +19,7 @@ from mobilerun_functions import (
     Credential,
     Mailbox,
     Proxy,
+    ScriptError,
     Tasks,
     binding,
     script,
@@ -53,12 +50,17 @@ class Ctx(Context):
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     await ctx.device.start_app(input.package)
-    await ctx.tasks.run("Focus the password field", device=ctx.device, max_steps=5)
+    screen = await ctx.device.observe(screenshot=False)
+    matches = screen.find_nodes(text="Password")
+    if not matches:
+        raise ScriptError("field_missing", "No Password field is visible")
+    await ctx.device.tap_element(matches[0])
     await ctx.credentials.type_field(ctx.device, "password")
-    reply = await ctx.ai.openai().chat.completions.create(
-        model="openai/gpt-4o",
-        messages=[{"role": "user", "content": "Say hello in one word"}],
-    )
+    async with ctx.ai.openai() as client:
+        reply = await client.chat.completions.create(
+            model="openai/gpt-4o",
+            messages=[{"role": "user", "content": "Say hello in one word"}],
+        )
     ctx.log.info(reply.choices[0].message.content)
     code = await ctx.mailbox.wait_for_code()
     await ctx.device.type(code)

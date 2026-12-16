@@ -4,7 +4,7 @@ import pytest
 from pydantic import BaseModel
 
 from mobilerun_functions import Context, EntryPointError, script
-from mobilerun_functions.entry import take
+from mobilerun_functions._internal.script.entry import take
 
 
 class In(BaseModel):

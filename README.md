@@ -16,6 +16,44 @@ pip install mobilerun-functions
 
 For device control add the extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[ai]` (`openai>=3,<4`).
 
+Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
+`mobilerun_functions._internal` is private and may change without notice.
+
+## Examples
+
+Run these scripts from the repository root. Start with `hello.py`; each file's docstring
+has its `inspect` and `run` commands. Create `in.json` containing `{}` to use the defaults.
+Cloud devices need an existing device, `MOBILERUN_API_KEY`, and the `[device]` extra.
+Local devices use `--device-target local` with the `[local]` extra; AI needs `[ai]`.
+Mailbox examples need `[device]` for the cloud adapter, an API key, and existing mailboxes.
+Tasks also needs `--cloud`; resource resolution never buys a device or mailbox.
+
+| Example | What it shows | Bindings file |
+| --- | --- | --- |
+| [hello.py](examples/hello.py) | Input → output; no context or bindings | None |
+| [device_read_screen.py](examples/device_read_screen.py) | Open an app and read screen text | None |
+| [ai_classify.py](examples/ai_classify.py) | AI classification; no device | None |
+| [tasks_step.py](examples/tasks_step.py) | One declared agent step with typed output | None |
+| [login_credential.py](examples/login_credential.py) | Type username and password per field | [login_credential.yaml](examples/bindings/login_credential.yaml) |
+| [signup_mailbox.py](examples/signup_mailbox.py) | Address and code-arrival status; no code in output | [signup_mailbox.yaml](examples/bindings/signup_mailbox.yaml) |
+| [many_accounts.py](examples/many_accounts.py) | Lists of selected credentials and mailboxes | [many_accounts.yaml](examples/bindings/many_accounts.yaml) |
+| [list_collections.py](examples/list_collections.py) | List metadata, then choose at runtime | [list_collections.yaml](examples/bindings/list_collections.yaml) |
+| [bindings.py](examples/bindings.py) | Combined ports demonstration | [bindings.yaml](examples/bindings/bindings.yaml) |
+
+For examples using local credentials, copy [credentials.example.yaml](examples/credentials.example.yaml)
+to a private file before editing it:
+
+```sh
+(umask 077; cp examples/credentials.example.yaml examples/credentials.yaml)
+```
+
+Keep this private file out of version control. The YAML is package → account name → fields;
+only the declared package is visible to each slot. Paths in the bindings files are relative to
+those files, so `../credentials.yaml` points to this copy. Replace sample mailbox IDs with
+mailboxes you already own. To use cloud credentials, replace `{file: ..., account: work}` with
+`work`, or `{file: ..., accounts: [work, shop]}` with `[work, shop]`; omit the local `store`
+entry for cloud collections. With `--cloud`, local file references are refused.
+
 ## Hello
 
 Create a working script and inspect its contract:
@@ -97,7 +135,7 @@ scripts. Direct calls do not run the CLI's input/output validation or size check
 
 Every member a script declares in its `Ctx` is a port that the runner fills with the local or
 the cloud adapter. A test fills it with a fake instead, with no network, device or credentials.
-`mobilerun_functions.testing` has a fake for the non-device ports and works after a bare
+`mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeMailbox` (returns the queued `codes`),
 `FakeProxy`, `FakeCredential(package, name, fields)` (records
 `(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
@@ -151,41 +189,24 @@ envelope = run_script(
 assert envelope["ok"] is True
 ```
 
-A script that uses every port runs the same way, with only the adapters swapped:
+For a complete offline example with lists of credentials and mailboxes:
 
 ```python
-from unittest.mock import AsyncMock
+from mobilerun_functions.testing import FakeCredential, FakeMailbox, run_script
 
-from mobilerun_core import AsyncDevice
-
-from mobilerun_functions.testing import (
-    FakeAI,
-    FakeCredential,
-    FakeMailbox,
-    FakeProxy,
-    FakeTasks,
-    run_script,
-)
-
-device, credentials, tasks = (
-    AsyncMock(spec=AsyncDevice),
-    FakeCredential("com.example.app", "login", ["user", "password"]),
-    FakeTasks(answer="signed in", output={"confirmed": True}),
-)
 envelope = run_script(
-    "signup.py",
-    {"name": "Ada"},
-    device=device,
-    credentials=credentials,
-    mailbox=FakeMailbox(codes=["123456"]),
-    proxy=FakeProxy({"connected": True}),
-    tasks=tasks,
-    ai=FakeAI(),
+    "examples/many_accounts.py",
+    {},
+    accounts=[FakeCredential("com.example.app", "work", ["username", "password"])],
+    pool=[FakeMailbox("signup@example.test")],
 )
 assert envelope["ok"] is True
-assert credentials.typed == [("com.example.app", "login", "password")]
-assert tasks.calls[0]["task"] == "Check the confirmation"
+assert envelope["result"] == {"accounts": ["work"], "addresses": ["signup@example.test"]}
 ```
+
+`FakeAI` supplies placeholder settings; it does not simulate model responses. Stub its
+`openai()` client in tests that call completions. There is no bundled `Mailboxes` collection
+fake: implement its public `list()` / `get(id)` interface with `MailboxInfo` and `FakeMailbox`.
 
 A name that is not a binding of the script raises `TypeError` (`Context`) or `RunnerFault`
 (`run_script`). Bindings you leave out are resolved as in a normal run, so pass every binding
@@ -264,7 +285,7 @@ this run wrote. Without it, `result` holds `{"items": [...]}` with pushed items 
 then returned items. Returning `None` for `Dataset[Item]` publishes the pushed items,
 including an empty dataset when nothing was pushed. This also applies to `Dataset[Item] | None`.
 Static checking accepts models and dictionaries for `push`; the precise `Item` shape is checked
-at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions.dataset`
+at runtime. For direct tests, pass `DatasetSink(item_type=Item)` from `mobilerun_functions`
 to `Context(..., dataset=...)`.
 
 Instead of pushing, return the items together:
@@ -319,7 +340,7 @@ partial result, and use `ctx.state` to carry data to the next run.
 
 ## Context reference
 
-### Bindings contract (0.2.1rc1)
+### Bindings contract
 
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
@@ -372,10 +393,13 @@ only selects the run's device, connects it and closes it.
 #### Gated Core actions in Functions
 
 Core asks an approval gate before some device actions. Functions gives every factory it builds
-one fixed gate: `tap_element` is approved; install and uninstall, `stop_app(clear_data=True)`,
-`delete_file`, setting or clearing the proxy, location, locale and timezone changes, and Portal
-maintenance are refused with mobilerun-core's `HitlDenied` before any request reaches the
-device. There is no option to widen the gate.
+one fixed gate: `tap_element` and installs by app identifier with `install_app(AppIdentity(...))`
+without `reinstall` are approved. The identifier is resolved against the device owner's app
+library or the Mobilerun store. Local APK installs, `reinstall=True`, uninstall,
+`stop_app(clear_data=True)`, `delete_file`, setting or clearing the proxy, location, locale and
+timezone changes, and Portal maintenance are refused with mobilerun-core's `HitlDenied`.
+The gate stops accidental device changes in Function code; the run key's scopes decide what
+the run may do on the server. There is no option to widen the gate.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
@@ -408,7 +432,7 @@ Supply a YAML or JSON mapping with `--bindings-file`. For the example above, a c
 could look like this.
 
 ```yaml
-signup: 93cc0861-3359-440c-8807-581a0d31cd95
+signup: 00000000-0000-0000-0000-000000000001
 inbox_pool: []
 sender: work
 accounts: [work, shop]
@@ -443,15 +467,13 @@ python -m mobilerun_functions run function.py --input-file in.json --result-file
   --bindings-file bindings.yaml
 ```
 
-Mailbox and cloud credential access use `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
-(default `https://api.mobilerun.ai/v1` for CLI runs). The runner captures these before importing
-the function. Both `--cloud` and the platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud
-adapters and accept only cloud references. Select a device separately with `--device-id`.
+Every cloud call in a local run uses `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
+(default `https://api.mobilerun.ai/v1`): mailbox, credentials, a `--device-target cloud` device,
+Tasks and AI. The runner captures these before importing the function. Both `--cloud` and the
+platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud adapters and accept only cloud references. Select a device separately with `--device-id`.
 
 The local credentials file follows the cloud structure of package → credential name → fields.
-Each slot sees only the package declared in its binding. Since 0.2.1, flat entries are refused.
-Move each account under its package and name each field explicitly. Use `chmod 600` to keep
-the file private.
+Each slot sees only the package declared in its binding. Use `chmod 600` to keep the file private.
 
 ```yaml
 com.example.app:
@@ -482,11 +504,13 @@ secret from the script itself. The typing call
 raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value.
 Fetch and driver failures are reported without the value.
 
-To migrate from 0.2, replace `binding(label=...)` with a bare `Mailbox` field and select its ID
+From 0.2.0: replace `binding(label=...)` with a bare `Mailbox` field and select its ID
 in the mapping. Change a bound `Credentials` to `Credential` and put its account name there.
-Replace `--credentials-file` with `--bindings-file` pointing at the mapping.
+Replace `--credentials-file` with `--bindings-file` pointing at the mapping. Flat credentials
+entries are refused: move each account under its package and name each field explicitly.
 
-`Mailbox.address` is the resolved address.
+`Mailbox.address` is the resolved address (or `None` when the owner has none).
+Treat OTPs as secrets: type them when needed, never log or return them.
 `await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
 when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
@@ -499,7 +523,7 @@ I/O of a synchronous `main` (one without a device) runs on the runner's event lo
 `--device-target cloud`) and never connects or changes a proxy. No resource is bought,
 created, or deleted during resolution.
 
-Declaring `ai: AI` (`binding()` only, at most one) gives an OpenAI-compatible client for the
+Declaring `ai: AI` (no default, or `binding()` without options; at most one) gives an OpenAI-compatible client for the
 platform AI: `ctx.ai.base_url` (the API base URL plus `/ai`, for example `https://api.mobilerun.ai/v1/ai`), `ctx.ai.api_key` (a bearer for that base URL
 only) and `ctx.ai.openai()`, a new `openai.AsyncOpenAI` for it (needs `mobilerun-functions[ai]`,
 else `NotAvailableError("ai", "install mobilerun-functions[ai]")`). `ai` is the one binding
@@ -510,10 +534,10 @@ API keys are refused by the gateway, and usage is billed to the run's organizati
 the function author. A missing key fails the run before `main`.
 
 ```python
-client = ctx.ai.openai()
-reply = await client.chat.completions.create(
-    model="openai/gpt-4o", messages=[{"role": "user", "content": "Hello"}],
-)
+async with ctx.ai.openai() as client:
+    reply = await client.chat.completions.create(
+        model="openai/gpt-4o", messages=[{"role": "user", "content": "Hello"}],
+    )
 ```
 
 The device is core's `AsyncDevice`; its methods, arguments and results are documented in the
@@ -542,7 +566,8 @@ lease to the task and take it back when the task ends. Refusals surface as
 `NotAvailableError("tasks", code)` with the code `device_lease_not_held`, `tasks_not_declared`,
 `run_not_active` or `device_not_in_run`. With `--cloud` the public tasks API is used with your
 own key. Local execution without `--cloud` fails before `main` with
-`NotAvailableError("tasks", "needs --cloud")`. See `examples/bindings.py` for a full declaration.
+`NotAvailableError("tasks", "needs --cloud")`. See [tasks_step.py](examples/tasks_step.py) for one explicit agent step.
+Tasks appears as `requires.tasks: true`; prefer deterministic device calls where possible.
 
 No ctx method buys, creates, or deletes resources. Tasks consume usage like any task.
 
@@ -599,14 +624,15 @@ async def main(input: Input, ctx: Context) -> Output:
 - The run's key never goes to the storage address, and redirects from it are not followed.
 
 Outside a hosted run (`run` without the platform, also with `--cloud`) nothing reaches the
-platform. `ctx.files` and `ctx.artifacts` are local sinks that record what the script does:
+platform. Uploads record every call, even when an idempotency key is repeated. `ctx.files`
+and `ctx.artifacts` are local sinks that record what the script does:
 `ctx.files.uploads` holds each `RecordedUpload(file, data, path)` and `ctx.artifacts.added`
 the `ArtifactRef`s. Their File ids are `local-1`, `local-2`, ... and never look like platform
 ids; `ctx.artifacts.add` records any id you give it without checking it. `--files-dir DIR`
 also writes each upload to `DIR/<id>-<name>` (the folder must exist). A `Context(RunInfo())`
 you build in your own tests has the same sinks.
 
-### Legacy Context
+### Context members
 
 
 | Member | Behaviour |
@@ -787,7 +813,8 @@ only (`{"path": "items.0.name", "message": "string_type"}`), never input values.
 
 Both envelopes also carry `"input"`: the input the entry point received, after validation and
 defaults (`model_dump(mode="json", by_alias=True)` of the `Input` model, so a field left out of
-the input file shows its default, and keys are the names `inputSchema` lists). It is there
+the input file shows its default). Echoed keys use serialization aliases; `inputSchema`
+uses validation aliases, which may differ. It is there
 whenever the input validated: also for a failed or cancelled run, never for `input_invalid` and
 never when there is no result file. It can contain the values the platform passed in.
 `input` is omitted when it is larger than 64 KiB or not representable as JSON; the run itself is
@@ -829,4 +856,6 @@ enforces it. Resource bindings apply their own OTP and task timeouts; the runner
 
 ## Development
 
-Develop with `uv sync --frozen && uv run ruff check && uv run pytest`.
+Develop with `uv sync --frozen`,
+`uvx --from mypy==1.11.2 mypy --python-executable .venv/bin/python`,
+`uv run ruff check`, and `uv run pytest`.

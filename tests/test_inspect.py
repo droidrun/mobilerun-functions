@@ -5,7 +5,8 @@ import pytest
 from pydantic import BaseModel
 from script_source import script_source
 
-from mobilerun_functions import cli, key_field
+from mobilerun_functions import key_field
+from mobilerun_functions._internal import cli
 
 SAMPLE = script_source(
     "return Out(greeting=input.name)",
@@ -31,7 +32,7 @@ def test_inspect_sample(inspect_source):
     assert doc["warnings"] == []
     assert doc["ok"] is True and doc["datasetKey"] is None
     assert doc["entrypoint"] == "main" and doc["async"] is False
-    assert doc["sdkVersion"] == "0.2.1rc1" and doc["outputKind"] == "value"
+    assert doc["sdkVersion"] == "0.2.1rc2" and doc["outputKind"] == "value"
     assert doc["inputSchema"] == {
         "type": "object",
         "properties": {

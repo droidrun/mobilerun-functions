@@ -7,23 +7,24 @@ import json
 import sys
 import types
 from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import mobilerun_core
 import pytest
-from mobilerun_core import AsyncDevice
+from mobilerun_core import AppIdentity, AsyncDevice, HitlDenied
+from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstallsResponse
+from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
 
-from mobilerun_functions import Context, EntryPointError, NotAvailableError
-from mobilerun_functions._connection import _cloud_connection
-from mobilerun_functions.context import RunInfo
-from mobilerun_functions.device import (
-    API_BASE_URL_ENV,
-    API_KEY_ENV,
+from mobilerun_functions import Context, EntryPointError, NotAvailableError, RunInfo
+from mobilerun_functions._internal.device import (
     connect_device,
     device_gate,
 )
+from mobilerun_functions._internal.run.connection import API_BASE_URL_ENV, API_KEY_ENV, Connection
 from mobilerun_functions.testing import run_script as run_with_ports
 
 SECRET = "sk-placeholder-secret-value"
@@ -31,6 +32,84 @@ BASE_URL = "https://api.example.test"
 LOCAL_GESTURES = {"humanize": False}
 CLOUD_UUID = "11111111-2222-3333-4444-555555555555"
 DEVICE_SCRIPT = source("device: AsyncDevice", "await ctx.device.tap(3, 7)")
+
+
+def test_gate_approves_tap_element() -> None:
+    assert device_gate("device.tap_element", {}) is None
+
+
+def test_gate_approves_store_install() -> None:
+    assert device_gate("device.install_app", {
+        "device_id": "dev-1", "source": AppIdentity("com.example.app"),
+        "reinstall": False, "grant_permissions": True,
+    }) is None
+
+
+@pytest.mark.parametrize("reinstall", [True, 0, 1, None, "false"])
+def test_gate_denies_store_install_unless_reinstall_is_false(reinstall: Any) -> None:
+    with pytest.raises(HitlDenied):
+        device_gate("device.install_app", {
+            "source": AppIdentity("com.example.app"), "reinstall": reinstall,
+        })
+
+
+@pytest.mark.parametrize("args", [
+    {"source": "/tmp/app.apk", "reinstall": False},
+    {"source": Path("/tmp/app.apk"), "reinstall": False},
+    {"source": types.SimpleNamespace(
+        app_id="com.example.app", version_code=None, version_name=None,
+    ), "reinstall": False},
+    {"reinstall": False},
+    {"source": AppIdentity("com.example.app")},
+])
+def test_gate_denies_local_or_incomplete_install(args: dict[str, Any]) -> None:
+    with pytest.raises(HitlDenied):
+        device_gate("device.install_app", args)
+
+
+@pytest.mark.parametrize("action", [
+    "device.uninstall_app", "device.set_proxy", "device.delete_file",
+])
+def test_gate_denies_other_actions(action: str) -> None:
+    with pytest.raises(HitlDenied):
+        device_gate(action, {"source": AppIdentity("com.example.app"), "reinstall": False})
+
+
+def test_identifier_install_sends_package_name_without_apk_url(
+    cloud_phone, run_script, monkeypatch
+):
+    installed = AppListResponseItem.model_validate({
+        "packageName": "com.example.app", "label": "Example", "isSystemApp": False,
+        "versionCode": 7, "versionName": "1.2",
+    })
+    installs = iter([
+        AppListInstallsResponse.model_validate({"installs": []}),
+        AppListInstallsResponse.model_validate({"installs": [{
+            "appId": "com.example.app", "platform": "android", "status": "succeeded",
+            "startedAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:01Z",
+        }]}),
+    ])
+    original_handle = cloud_phone.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = original_handle(request)
+        if request.url.path.endswith("/apps/installs"):
+            return httpx.Response(200, json=next(installs).model_dump(mode="json", by_alias=True))
+        if request.method == "GET" and request.url.path.endswith("/apps"):
+            return httpx.Response(200, json=[installed.model_dump(mode="json", by_alias=True)])
+        return response
+
+    monkeypatch.setattr(cloud_phone, "handle", handle)
+    result = run_script(source("device: AsyncDevice", '''
+from mobilerun_core import AppIdentity
+app = await ctx.device.install_app(AppIdentity("com.example.app"))
+print(app.identity.app_id)
+'''.strip().replace("\n", "\n    ")), extra_args=["--device-id", "dev-1"])
+    assert result.code == 0, result.err
+    assert result.out == "com.example.app\n"
+    assert cloud_phone.actions("POST", "/apps") == [{
+        "background": True, "packageName": "com.example.app",
+    }]
 
 
 class FakeCore:
@@ -88,7 +167,7 @@ def connect(
     platform: str | None = None,
     url: str | None = None,
 ) -> AsyncDevice:
-    connection = _cloud_connection()  # what `Connection.capture` reads from the environment
+    connection = Connection.capture(False)
 
     async def go() -> AsyncDevice:
         async with AsyncExitStack() as stack:
@@ -111,6 +190,7 @@ def test_no_device_id_raises(fake_core: FakeCore) -> None:
 def test_missing_env_names_the_variable(
     fake_core: FakeCore, monkeypatch: pytest.MonkeyPatch, missing: str, empty: bool
 ) -> None:
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
     if empty:
         monkeypatch.setenv(missing, "")
     else:
@@ -502,3 +582,24 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
     assert result.code == 0, result.err
     assert [name for name, _ in fake_core.events] == ["enter", "connect", "exit"]
     assert len({id(loop) for _, loop in fake_core.events}) == 1
+
+
+def test_credential_file_and_completed_future_repr_hide_values(tmp_path):
+    from mobilerun_functions._internal.credentials.file import read_file
+
+    path = tmp_path / "credentials.yaml"
+    value = "synthetic-credential-for-repr-check"
+    path.write_text(json.dumps({"app": {"work": {"password": value}}}))
+    path.chmod(0o600)
+    entries = read_file(path, "app")
+    assert entries["work"]["password"] == value
+    assert value not in repr(entries)
+
+    async def read_in_thread():
+        future = asyncio.create_task(asyncio.to_thread(read_file, path, "app"))
+        result = await future
+        assert result["work"]["password"] == value
+        assert value not in repr(result)
+        assert value not in repr(future)
+
+    asyncio.run(read_in_thread())
