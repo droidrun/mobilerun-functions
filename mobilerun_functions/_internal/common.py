@@ -11,6 +11,7 @@ from .api.errors import NotAvailableError
 
 T = TypeVar("T")
 POLL_INTERVAL = 2.0
+NOT_THE_RUN_DEVICE = "device is not the run's device"
 
 
 class LoopOwner:

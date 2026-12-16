@@ -14,14 +14,13 @@ from pydantic import BaseModel, ValidationError
 
 from ..api.errors import NotAvailableError
 from ..api.results import ExecutionResult
-from ..common import POLL_INTERVAL, api_path
+from ..common import NOT_THE_RUN_DEVICE, POLL_INTERVAL, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice
 
 T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
-NOT_THE_RUN_DEVICE = "device is not the run's device"
 HOSTED_RESOURCES_REASON = "hosted run tasks do not take resources yet"
 HOSTED_OPTIONS_REASON = "hosted run tasks do not take task options"
 TASK_START_TIMEOUT = 30.0

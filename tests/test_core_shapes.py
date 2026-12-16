@@ -121,7 +121,7 @@ def test_a_credential_list_has_field_names_only(cloud_phone, run_script, credent
     result = run_script(
         type_script("print(ctx.vault.fields)"), extra_args=[*CLI, *credentials_file]
     )
-    assert result.out == "('password',)\n"
+    assert result.out == "['password']\n"
 
 
 # E2-focus: core's tree evidence decides, whatever the phone state claims
@@ -228,7 +228,7 @@ def refusal(guard: BoundCredential, device: Any) -> str:
 def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
     device = mock_device()
     asyncio.run(adapter(device).type_field(device, "password"))
-    assert device.observe.await_args_list == [call(screenshot=False)] * 2
+    assert device.observe.await_args_list == [call(screenshot=False)] * 3
     (secret,), kwargs = device.type_secret.await_args
     assert isinstance(secret, Secret) and secret.reveal() == PASSWORD and kwargs == {}
     device.type.assert_not_awaited()

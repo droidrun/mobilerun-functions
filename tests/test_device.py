@@ -601,5 +601,5 @@ def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
         return await store.get("work")
 
     login = asyncio.run(open_credential())
-    assert login.fields == ("password",)
+    assert login.fields == ["password"]
     assert value not in repr(login) + repr(vars(login)) + repr(vars(login._credential))

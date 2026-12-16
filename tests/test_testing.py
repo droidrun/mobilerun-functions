@@ -200,6 +200,7 @@ def test_fake_credentials_list_fields_without_values_and_record_typing():
 
     assert asyncio.run(credentials.list()) == [CredentialInfo("main", ["user", "password"])]
     selected = asyncio.run(credentials.get("main"))
+    assert asyncio.run(credentials.get(name="main")) is selected
     assert asyncio.run(selected.type_field(spec_device(), "password")) is None
     assert login.typed == [("com.a", "main", "password")]
 
@@ -225,9 +226,19 @@ def test_fake_tasks_honour_the_output_model_and_record_calls():
     assert result.output == Confirmation(confirmed=True)
     assert tasks.calls == [
         {
-            "task": "check", "device": device, "resources": [], "output": Confirmation,
-            "max_steps": 5, "timeout": None, "options": {},
+            "task": "check", "device": device, "output": Confirmation,
+            "max_steps": 5, "timeout": None,
         }
+    ]
+
+
+def test_fake_tasks_accept_a_plain_spec_mock_of_the_device():
+    device = AsyncMock(spec=AsyncDevice)  # no kind, no reference stub
+    tasks = FakeTasks()
+    result = asyncio.run(tasks.run("check", device=device))
+    assert result.success is True
+    assert tasks.calls == [
+        {"task": "check", "device": device, "output": None, "max_steps": None, "timeout": None}
     ]
 
 
@@ -369,7 +380,7 @@ def test_fake_tasks_record_resources_as_references_never_values():
     login = FakeCredential("com.a", "main", ["password"])
     tasks = FakeTasks()
     asyncio.run(tasks.run("sign in", device=spec_device(), resources=[login]))
-    assert tasks.calls[0]["resources"] == [ResourceRef("credential", "com.a/main")]
+    assert tasks.records[0]["resources"] == [ResourceRef("credential", "com.a/main")]
 
 
 def test_the_core_fake_device_runs_in_a_script_through_run_script(tmp_path):

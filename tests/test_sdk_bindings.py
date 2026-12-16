@@ -21,6 +21,10 @@ import mobilerun_core
 import pytest
 from mobilerun_core import Secret
 from mobilerun_core.domains import CloudTasks, ResourceRef
+from mobilerun_core.domains import CredentialInfo as CoreCredentialInfo
+from mobilerun_core.testing import FakeCredential as CoreFakeCredential
+from mobilerun_core.testing import FakeCredentials as CoreFakeCredentials
+from mobilerun_core.testing import FakeDevice
 from mobilerun_sdk import AsyncMobilerun as SDKClient
 from native_core import (
     CREDENTIAL_ID,
@@ -35,6 +39,9 @@ from script_source import script_source
 from test_bindings import source
 from test_device import FakeCore
 
+from mobilerun_functions import NotAvailableError
+from mobilerun_functions._internal.common import LoopOwner
+from mobilerun_functions._internal.credentials.bound import BoundCredentials
 from mobilerun_functions._internal.tasks.cloud import BoundTasks
 
 
@@ -903,13 +910,11 @@ def test_tasks_route_by_the_native_device_id_not_the_observation_id(
 ):
     responses, requests = platform
     responses.extend(replies)
-    focus_device(core)
-    core.device.device_id = "routed-7"  # the observation says "dev-1"
-    core.device.ref = MagicMock(return_value=ResourceRef("device", "routed-7"))
+    core.device = FakeDevice.build("routed-7")  # its observation carries another id
     result = run_script(source(
         "device: AsyncDevice\ntasks: Tasks",
         "observation = await ctx.device.observe()\n"
-        '    assert observation.device_id == "dev-1"\n'
+        '    assert observation.device_id != "routed-7"\n'
         '    await ctx.tasks.run("read screen", device=ctx.device)',
     ), extra_args=extra_args)
     assert result.code == 0, result.err
@@ -1622,14 +1627,17 @@ def test_platform_mailbox_denied_before_main(sdk, monkeypatch, run_script, many,
     assert {r.headers["authorization"] for r in requests} == {"Bearer test-key"}
 
 
-@pytest.mark.parametrize("many", [False, True])
-@pytest.mark.parametrize("status", [200, 403, 503])
+@pytest.mark.parametrize("many,status", [
+    (False, 200), (False, 403), (False, 503), (True, 200),
+])
 def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, many, status):
     responses, requests = sdk
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
-    if many:
+    if many:  # one listing serves every ref of the slot: the second ref is simply not in it
         responses.extend([(200, {"data": [credential()]}), (200, credential_by_id(credential()))])
-    responses.append((status, {"data": []} if status == 200 else {"detail": "unavailable"}))
+    else:
+        body = {"data": []} if status == 200 else {"detail": "unavailable"}
+        responses.append((status, body))
     selected = ["work", "absent"] if many else "absent"
     kind = "list[Credential]" if many else "Credential"
     field = f'accounts: {kind} = binding(package="com.example")'
@@ -1641,8 +1649,7 @@ def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, ma
     assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.accounts {reason}"
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
-        *([id_read(), ("GET", "/v1/credentials/packages/com.example", {"values": "false"})]
-          if many else []),
+        *([id_read()] if many else []),
     ]
     assert requests[0].headers["authorization"] == "Bearer test-key"
 
@@ -1764,9 +1771,10 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
 def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, {"data": [credential_row(CREDENTIAL_ID, "work")]}),
+        (200, {"data": [
+            credential_row(CREDENTIAL_ID, "work"), credential_row(SECOND_CREDENTIAL_ID, "shop"),
+        ]}),
         (200, credential_by_id(credential_row(CREDENTIAL_ID, "work"))),
-        (200, {"data": [credential_row(SECOND_CREDENTIAL_ID, "shop")]}),
         (200, credential_by_id(credential_row(SECOND_CREDENTIAL_ID, "shop"))),
     ])
     result = run_script(source(
@@ -1778,7 +1786,6 @@ def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         id_read(),
-        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         id_read(SECOND_CREDENTIAL_ID),
     ]
 
@@ -1808,8 +1815,9 @@ def test_an_id_the_owner_does_not_list_for_the_package_is_refused_before_main(
 
 def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_script):
     responses, requests = sdk
-    listed = credential_row(CREDENTIAL_ID, "work", "com-example")
-    responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
+    listed = credential_row(CREDENTIAL_ID, "work", "com.example")  # the caller's spelling
+    stored = credential_row(CREDENTIAL_ID, "work", "com-example")  # the id route's stored form
+    responses.extend([(200, {"data": [listed]}), (200, credential_by_id(stored))])
     result = run_script(
         source(VAULT, 'print(ctx.vault.package)'),
         bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
@@ -1860,6 +1868,182 @@ def test_a_local_file_id_of_another_package_is_refused(tmp_path, run_script):
     )
 
 
+# round 1: ids are exact for local files, a file credential has no cloud reference, field-route
+# failures are sanitized, and the slot's package gates every typing
+
+LOCAL_TWO = 'app:\n  work:\n    password: "one"\nAPP:\n  work:\n    password: "two"\n'
+LOCAL_SLOT = 'vault: Credential = binding(package="app")'
+
+
+def local_file(tmp_path, text=LOCAL_TWO):
+    path = tmp_path / "credentials.yaml"
+    path.write_text(text)
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.parametrize("account,package", [
+    ({"id": "app/work"}, "app"), ("work", "app"),
+], ids=["exact-id", "name"])
+def test_a_local_slot_opens_only_its_own_package(tmp_path, run_script, account, package):
+    path = local_file(tmp_path)
+    result = run_script(
+        source(LOCAL_SLOT, 'print(ctx.vault.id, ctx.vault.package)'),
+        bindings={"vault": {"file": str(path), "account": account}},
+    )
+    assert result.code == 0, result.err
+    assert result.out == f"app/work {package}\n"
+
+
+def test_a_local_id_of_another_case_is_refused_before_main(tmp_path, run_script):
+    path = local_file(tmp_path)
+    result = run_script(
+        source(LOCAL_SLOT, 'print("MAIN")'),
+        bindings={"vault": {"file": str(path), "account": {"id": "APP/work"}}},
+    )
+    assert result.code == 1
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.vault credential not found for the declared package"
+    )
+
+
+class ListedButOtherPackage(CoreFakeCredentials):
+    """A source whose listing names `app/work` but whose `get` opens a package `APP` login."""
+
+    async def list(self, *, package=None):
+        return [CoreCredentialInfo("app/work", "app", "work", ("password",))]
+
+
+@pytest.mark.parametrize("by_id", [False, True], ids=["name", "id"])
+def test_a_local_credential_of_another_package_is_refused_after_opening(by_id):
+    other = CoreFakeCredential("APP", "work", ["password"], id="app/work")
+    store = BoundCredentials(
+        "app", ListedButOtherPackage([other]), LoopOwner(), None, local=True
+    )
+
+    async def open_it():
+        return await (store.get_by_id("app/work") if by_id else store.get("work"))
+
+    with pytest.raises(NotAvailableError, match="credential not found for the declared package"):
+        asyncio.run(open_it())
+
+
+def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
+    from mobilerun_core.domains import FileCredentials, NotCloudResolvable
+
+    path = local_file(tmp_path, 'app:\n  work:\n    password: "file-secret-value"\n')
+    client = AsyncMock()  # the recorder: any SDK request lands here
+    device = spec_device()
+
+    async def attempt():
+        store = BoundCredentials("app", FileCredentials(path), LoopOwner(), device, local=True)
+        login = await store.get("work")
+        tasks = BoundTasks(CloudTasks(client=client), device)
+        with pytest.raises(NotCloudResolvable):
+            login.ref()
+        with pytest.raises(NotCloudResolvable):
+            await tasks.run("sign in", device=device, resources=[login])
+
+    asyncio.run(attempt())
+    assert client.mock_calls == []
+
+
+def test_a_cloud_credential_ref_is_the_owners_reference():
+    from mobilerun_core.domains import CloudCredentials
+
+    row = credential()
+
+    async def get(path, **kwargs):
+        return {"data": [row]} if path.startswith("/credentials/packages/") else {"data": row}
+
+    client = AsyncMock()
+    client.get.side_effect = get
+    store = BoundCredentials("com.example", CloudCredentials(client=client), LoopOwner(), None)
+    login = asyncio.run(store.get("work"))
+    assert login.ref() == ResourceRef("credential", CREDENTIAL_ID)
+
+
+TYPE_ONCE = (
+    f"device: AsyncDevice\n{VAULT}",
+    'await ctx.vault.type_field(ctx.device, "password")',
+)
+NAME_READS = [(200, {"data": [credential()]}), (200, credential_by_id(credential()))]
+
+
+def foreground_device(core, package):
+    observation = real_observation(local_payload(phone_state(package=package), FOCUSED_FIELD))
+    core.device.observe.return_value = observation
+
+
+def test_the_slots_package_gates_typing_before_any_value_read(sdk, core, run_script):
+    responses, requests = sdk
+    responses.extend(NAME_READS)
+    foreground_device(core, "com.other")  # an all-apps credential would apply to this app
+    result = run_script(
+        source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.credentials the credential's package is not in the "
+        "foreground; open it first"
+    )
+    assert not any("/fields/" in request.url.path for request in requests)
+    core.device.type_secret.assert_not_awaited()
+
+
+def test_an_owner_refusal_of_the_foreground_app_types_nothing(sdk, core, run_script):
+    responses, requests = sdk
+    responses.extend([*NAME_READS, (409, {"code": "credential_app_mismatch"})])
+    focus_device(core)
+    result = run_script(
+        source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.credentials the credential does not apply to the foreground app"
+    )
+    assert package_reads(requests)[-1] == field_read()
+    core.device.type_secret.assert_not_awaited()
+
+
+def test_a_missing_field_after_metadata_is_a_sanitized_refusal(sdk, core, run_script):
+    responses, requests = sdk
+    responses.extend([*NAME_READS, (404, {"detail": "private-backend-detail"})])
+    focus_device(core)
+    result = run_script(
+        source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.credentials credential field not found for this account"
+    )
+    assert "private-backend-detail" not in result.out + result.err + json.dumps(result.envelope)
+    assert package_reads(requests)[-1] == field_read()
+    core.device.type_secret.assert_not_awaited()
+    core.device.type.assert_not_awaited()
+
+
+def test_a_sync_runner_called_from_a_running_loop_fails_without_io(sdk, run_script):
+    responses, requests = sdk
+    responses.append((200, mailbox_response()))
+    inner = (
+        "async def inner():\n        wait = ctx.email.wait_for_code()\n        try:\n"
+        "            asyncio.run(wait)\n        except RuntimeError as exc:\n"
+        "            wait.close()\n            print('refused', exc)\n"
+        "    asyncio.run(inner())"
+    )
+    result = run_script(
+        source("email: Mailbox", inner, before="\nimport asyncio\n").replace(
+            "async def main", "def main"
+        ),
+        bindings={"email": MAILBOX_ID},
+    )
+    assert result.code == 0, result.err
+    assert result.out == "refused asyncio.run() cannot be called from a running event loop\n"
+    assert [request.url.path for request in requests] == [f"/v1/mailboxes/{MAILBOX_ID}"]
+
+
 # tasks take resources by reference
 
 RESOURCE_TASK = (
@@ -1886,9 +2070,11 @@ def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
     assert result.out == "RAN\n"
     (post,) = [request for request in requests if request.method == "POST"]
     body = json.loads(post.content)
-    assert body["credentialIds"] == [CREDENTIAL_ID]
-    assert body["deviceId"] == "dev-1"
+    assert body == {
+        "task": "log in", "deviceId": "dev-1", "credentialIds": [CREDENTIAL_ID],
+    }
     assert "never-sent" not in post.content.decode()
+    assert not any("/fields/" in request.url.path for request in requests)
 
 
 TASK_DONE = [
@@ -2019,7 +2205,8 @@ class Ctx(Context):
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     code = await ctx.mailbox.wait_for_code(sender="no-reply@example.test", timeout=5)
-    return Output(code=code, login=ctx.login.name, fields=list(ctx.login.fields))
+    assert ctx.login.fields == ["password"]
+    return Output(code=code, login=ctx.login.name, fields=ctx.login.fields)
 '''
 
 

@@ -96,7 +96,9 @@ async def _resolve(
                     FileCredentials(selection.file) if selection.file
                     else CloudCredentials(client=client)
                 )
-                store = BoundCredentials(package, source, owner, device)
+                store = BoundCredentials(
+                    package, source, owner, device, local=selection.file is not None
+                )
                 value: Any = store
                 if item.many and not selection.refs:
                     # Even an empty local list validates its credentials file.

@@ -276,7 +276,11 @@ def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, a
     assert result.code == 3 and result.envelope is None
 
 
-def test_core_domain_types_are_accepted_and_core_implementations_are_not_slots(inspect_source):
+def test_core_domain_interfaces_are_slot_annotations_but_concrete_implementations_are_not(
+    inspect_source,
+):
+    """Interfaces (Mailbox, Tasks, ...) declare slots; a concrete core class such as
+    CloudMailbox is rejected as a slot annotation with the implementation hint."""
     code, out, err = inspect_source(source(
         'phone: AsyncDevice\ntasks: Tasks\nemail: Mailbox\ninboxes: Mailboxes\n'
         'login: Credential = binding(package="app")',
@@ -362,7 +366,7 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
     )
     result = run_script(script, extra_args=["--bindings-file", str(config)])
     assert result.code == 0, result.err
-    assert result.out == "app one ['two', 'one'] []\n('user',)\n"
+    assert result.out == "app one ['two', 'one'] []\n['user']\n"
 
 
 @pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
