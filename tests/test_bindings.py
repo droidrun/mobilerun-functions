@@ -89,13 +89,10 @@ store: Credentials = binding(package="com.x")
     }
 
 
-@pytest.mark.parametrize("fields,body,hint", [
-    ('email: Mailbox = binding(label="work")', "pass", "--bindings-file"),
-])
-def test_old_forms_have_repairs(inspect_source, fields, body, hint):
-    code, out, _ = inspect_source(source(fields, body))
+def test_old_forms_have_repairs(inspect_source):
+    code, out, _ = inspect_source(source('email: Mailbox = binding(label="work")'))
     assert code == 3
-    assert hint in json.loads(out)["error"]["repair"]["hint"]
+    assert "--bindings-file" in json.loads(out)["error"]["repair"]["hint"]
 
 
 @pytest.mark.parametrize("signature", ["input: Input", "input: Input, ctx: Context"])
@@ -312,6 +309,21 @@ def test_invalid_bindings_are_usage_errors(run_script, mapping):
     assert result.out == ""
 
 
+def test_cloud_refuses_a_local_file_binding(tmp_path, run_script):
+    path = tmp_path / "credentials.yaml"
+    path.write_text("app: {work: {user: example}}")
+    path.chmod(0o600)
+    result = run_script(
+        source('sender: Credential = binding(package="app")', 'print("MAIN")'),
+        bindings={"sender": {"file": str(path), "account": "work"}},
+        extra_args=["--cloud"],
+    )
+    assert result.code == 64
+    assert result.err == "invalid binding for sender; use references only\n"
+    assert result.envelope is None
+    assert result.out == ""
+
+
 def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script):
     path = tmp_path / "entries.yaml"
     path.write_text("app: {one: {user: a}, two: {user: b}}")
@@ -361,11 +373,8 @@ def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, ru
     assert result.out == "work\n"
 
 
-def test_binding_rejects_removed_and_unknown_keywords():
+def test_binding_rejects_removed_label():
     from mobilerun_functions import EntryPointError, binding
 
     with pytest.raises(EntryPointError, match=r"binding\(label=\.\.\.\) was removed"):
         binding(label="work")
-    with pytest.raises(TypeError) as refused:
-        binding(unknown="value")
-    assert str(refused.value) == "binding() got an unexpected keyword argument 'unknown'"

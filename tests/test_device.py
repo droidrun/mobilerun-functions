@@ -591,18 +591,15 @@ def test_credential_file_and_completed_future_repr_hide_values(tmp_path):
     value = "synthetic-credential-for-repr-check"
     path.write_text(json.dumps({"app": {"work": {"password": value}}}))
     path.chmod(0o600)
-    try:
-        entries = read_file(path, "app")
-        assert entries["work"]["password"] == value
-        assert value not in repr(entries)
+    entries = read_file(path, "app")
+    assert entries["work"]["password"] == value
+    assert value not in repr(entries)
 
-        async def read_in_thread():
-            future = asyncio.create_task(asyncio.to_thread(read_file, path, "app"))
-            result = await future
-            assert result["work"]["password"] == value
-            assert value not in repr(result)
-            assert value not in repr(future)
+    async def read_in_thread():
+        future = asyncio.create_task(asyncio.to_thread(read_file, path, "app"))
+        result = await future
+        assert result["work"]["password"] == value
+        assert value not in repr(result)
+        assert value not in repr(future)
 
-        asyncio.run(read_in_thread())
-    finally:
-        path.unlink()
+    asyncio.run(read_in_thread())
