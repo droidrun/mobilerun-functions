@@ -455,7 +455,7 @@ is valid. A plain string is a credential **name**. To select a credential by its
 `{id: "<credential id>"}` (also as a list item, such as `accounts: [work, {id: "..."}]`); an ID
 is never tried as a name and a name never as an ID. The ID must be one the credential owner
 lists for the slot's package, otherwise the run fails before `main`. A script gets the selected
-credential with `ctx.sender.id`, and `ctx.tasks.run(..., resources=[ctx.sender])` sends its ID
+credential with `ctx.sender.id`, and `ctx.tasks.run(task, device=ctx.device, resources=[ctx.sender])` sends its ID
 to the task, never its values; hosted run tasks do not take `resources` yet. Locally, a missing role or list fails before `main` with the missing line.
 Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
 against its package’s metadata using the run key. If any selection is missing or inaccessible,
@@ -502,24 +502,37 @@ com.example.app:
 ```
 
 `Credential` exposes the app package, account name and field names through `package`, `name`
-and `fields`. Each `await credential.type_field(device, field)` fetches just that field in the
-cloud and types it without returning or caching the value. Cloud reads use
-`GET /v1/credentials/packages/{packageName}`. Metadata requests set `values=false` and include
-`credentialName` when checking a selected account. Each typing request sets both
-`credentialName` and `fieldType`. Linked 1Password and wallet accounts have empty field lists.
-It accepts only the run's own bound device. It observes the screen and refuses to type unless
-the bound package is the foreground app, as reported by `Observation.phone_state.package_name`;
-an unknown foreground app, the system UI, or a package that differs is refused. The runtime
-checks the foreground app before fetching the field and again immediately before typing
-through mobilerun-core's protected input (`type_secret`), which checks again, on a fresh read of
-the screen, that an editable field is focused and types without humanization. When the device or
-its backend cannot confirm a focused field (for example a legacy tree), the call is refused; there
-is no fallback to plain typing. The check of the package and core's focus check are two successive
-reads, so the foreground can still change between them. These guards stop a trusted script from
-typing into the wrong app or field when the device's screen is hostile; they do not protect a
-secret from the script itself. The typing call
-raises the SDK loggers to at least `INFO`, so `MOBILERUN_LOG=debug` never writes the value.
-Fetch and driver failures are reported without the value.
+and `fields` (a list of field names; values are never exposed). Cloud credentials are read in
+three steps, all through mobilerun-core:
+
+- The package listing, `GET /v1/credentials/packages/{packageName}` with `values=false`, shows
+  which credentials the owner lists for the slot's package. A selection by name or by ID must
+  appear in it; the package spelling is the owner's, so the runtime never compares package
+  strings itself.
+- The credential's metadata, `GET /v1/credentials/{id}` (no values), is read once the selection
+  is made.
+- Each `await credential.type_field(device, field)` reads that one field with
+  `GET /v1/credentials/{id}/fields/{field}?app=<foreground package>` and types it without
+  returning or caching the value. The owner decides whether the credential applies to that app
+  (including credentials for all apps). It refuses card and linked-vault sources on this route:
+  they have no readable value, so typing them fails with `credential field not found` or `the
+  credential does not apply to the foreground app`, never with details from the response.
+
+The credential types only into the run's own bound device. The runtime observes the screen and
+refuses to type unless the foreground app, as reported by `Observation.phone_state.package_name`,
+equals the package the slot declares with `binding(package=...)` (plain equality on the
+Android package name). An unknown foreground app, the system UI, or another package is refused
+before any value is read. Core then checks the foreground again before reading the field and a
+second time after the read, immediately before it types through its protected input
+(`type_secret`), which also checks on a fresh read of the screen that an editable field is
+focused and types without humanization. When the device or its backend cannot confirm a focused
+field (for example a legacy tree), the call is refused; there is no fallback to plain typing.
+The checks are successive reads, so the foreground can still change between them. These guards
+stop a trusted script from typing into the wrong app or field when the device's screen is
+hostile; they do not protect a secret from the script itself. While a field is read and typed,
+core installs logging filters so that `MOBILERUN_LOG=debug` and handlers added mid-run do not
+write the value; logger levels are not changed. Fetch and driver failures are reported with a
+fixed message and without the value.
 
 From 0.2.0: replace `binding(label=...)` with a bare `Mailbox` field and select its ID
 in the mapping. Change a bound `Credentials` to `Credential` and put its account name there.
@@ -562,12 +575,14 @@ The device is core's `AsyncDevice`; its methods, arguments and results are docum
 `type`, `key`, `start_app`, `list_apps`, `push_file`, `pull_file`).
 
 Declaring `tasks: Tasks` provides `await ctx.tasks.run(task, device=ctx.device, output=Model,
-max_steps=..., timeout=...)`. It runs a natural-language task on the context's device, spends
+max_steps=..., timeout=..., **options)`. It runs a natural-language task on the context's device, spends
 normal task usage, and buys nothing. `device` must be the context's `AsyncDevice`; any other object
 raises `NotAvailableError("tasks", "device is not the run's device")` before a call is made.
 `timeout` is in seconds (default 1800). The result is an `ExecutionResult[T]` (success, answer,
 typed output, steps, task_id, trajectory_path, device); an output that does not match `Model`
-sets `success` to false.
+sets `success` to false. With `--cloud`, `options` are the public tasks API's own task
+fields (for example `vision=True`), checked by core; an unknown option raises `ValueError`. The
+platform's run tasks take no options and refuse any before a request is made.
 
 ```python
 class Login(BaseModel):
@@ -671,8 +686,8 @@ you build in your own tests has the same sinks.
 
 ### Control the device
 
-Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). The device is an
-needs the `[device]` extra for local backends. A run without a device or without the platform's
+Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). The device is core's
+`AsyncDevice`; it needs the `[device]` extra for local backends. A run without a device or without the platform's
 environment raises `NotAvailableError` before `main`
 is called; scripts never build a client or read the environment. The platform handles the
 credentials and sets the API base URL in `MOBILERUN_BASE_URL`.
