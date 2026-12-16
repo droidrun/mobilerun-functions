@@ -19,6 +19,7 @@ from mobilerun_functions import (
     Credential,
     Mailbox,
     Proxy,
+    ScriptError,
     Tasks,
     binding,
     script,
@@ -49,12 +50,17 @@ class Ctx(Context):
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     await ctx.device.start_app(input.package)
-    await ctx.tasks.run("Focus the password field", device=ctx.device, max_steps=5)
+    screen = await ctx.device.observe(screenshot=False)
+    matches = screen.find_nodes(text="Password")
+    if not matches:
+        raise ScriptError("field_missing", "No Password field is visible")
+    await ctx.device.tap_element(matches[0])
     await ctx.credentials.type_field(ctx.device, "password")
-    reply = await ctx.ai.openai().chat.completions.create(
-        model="openai/gpt-4o",
-        messages=[{"role": "user", "content": "Say hello in one word"}],
-    )
+    async with ctx.ai.openai() as client:
+        reply = await client.chat.completions.create(
+            model="openai/gpt-4o",
+            messages=[{"role": "user", "content": "Say hello in one word"}],
+        )
     ctx.log.info(reply.choices[0].message.content)
     code = await ctx.mailbox.wait_for_code()
     await ctx.device.type(code)
