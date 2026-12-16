@@ -10,11 +10,11 @@ with existing resources. Without --cloud, Tasks is unavailable.
 For focused demonstrations, see the other examples in this directory.
 """
 
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
 from mobilerun_functions import (
     AI,
+    AsyncDevice,
     Context,
     Credential,
     Mailbox,

@@ -90,19 +90,23 @@ class BoundCredentials:
     async def get(self, name: str) -> BoundCredential:
         for row in await self._rows():
             if row.name == name:
-                return await self.get_by_id(row.id)
+                return await self._open(row.id)
         raise NotAvailableError("credentials", NOT_FOUND)
 
     async def get_by_id(self, id: str) -> BoundCredential:
-        """Open the credential with this id; one of another package is refused as not found."""
+        """Open the credential with this id if the package listing of its owner includes it."""
+        listed = {row.id.casefold() for row in await self._rows()}
+        if id.casefold() not in listed:
+            raise NotAvailableError("credentials", NOT_FOUND)
+        return await self._open(id)
+
+    async def _open(self, id: str) -> BoundCredential:
         try:
             credential = await self._owner.run(self._credentials.get(id))
         except ResourceNotFound:
             raise NotAvailableError("credentials", NOT_FOUND) from None
         except LocalValidationError as exc:
             raise NotAvailableError("credentials", str(exc)) from None
-        if credential.package != self.package:
-            raise NotAvailableError("credentials", NOT_FOUND)
         return BoundCredential(credential, self._owner, self._run_device)
 
     async def _rows(self) -> Sequence[CoreCredentialInfo]:

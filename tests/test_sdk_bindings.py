@@ -1703,6 +1703,7 @@ def credential_row(credential_id, name="work", package="com.example"):
 def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
     responses, requests = sdk
     responses.extend([
+        (200, {"data": [credential()]}),
         (200, credential_page(credential())),
         (200, {"data": [credential(value="id-canary")]}),
     ])
@@ -1715,6 +1716,7 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
     assert result.code == 0, result.err
     assert result.out == f"work {CREDENTIAL_ID}\n"
     assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         id_read(),
         ("GET", "/v1/credentials/packages/com.example",
          {"credentialId": CREDENTIAL_ID, "fieldType": "password"}),
@@ -1727,6 +1729,7 @@ def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
     responses.extend([
         (200, {"data": [credential_row(CREDENTIAL_ID, "work")]}),
         (200, credential_page(credential_row(CREDENTIAL_ID, "work"))),
+        (200, {"data": [credential_row(SECOND_CREDENTIAL_ID, "shop")]}),
         (200, credential_page(credential_row(SECOND_CREDENTIAL_ID, "shop"))),
     ])
     result = run_script(source(
@@ -1738,20 +1741,21 @@ def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         id_read(),
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         ("GET", "/v1/credentials",
          {"credentialId": SECOND_CREDENTIAL_ID, "values": "false", "page": "1"}),
     ]
 
 
-@pytest.mark.parametrize("page_rows", [
+@pytest.mark.parametrize("listed", [
     [],
-    [credential_row(CREDENTIAL_ID, "work", "com.other")],
-], ids=["unknown-id", "another-package"])
-def test_an_id_that_is_not_in_the_declared_package_is_refused_before_main(
-    sdk, run_script, page_rows
+    [credential_row(SECOND_CREDENTIAL_ID, "work")],
+], ids=["empty-listing", "another-id-listed"])
+def test_an_id_the_owner_does_not_list_for_the_package_is_refused_before_main(
+    sdk, run_script, listed
 ):
     responses, requests = sdk
-    responses.append((200, credential_page(*page_rows)))
+    responses.append((200, {"data": listed}))
     result = run_script(
         source(VAULT, 'print("MAIN")'),
         bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
@@ -1761,7 +1765,21 @@ def test_an_id_that_is_not_in_the_declared_package_is_refused_before_main(
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault credential not found for the declared package"
     )
-    assert package_reads(requests) == [id_read()]
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+    ]
+
+
+def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_script):
+    responses, requests = sdk
+    listed = credential_row(CREDENTIAL_ID, "work", "com-example")
+    responses.extend([(200, {"data": [listed]}), (200, credential_page(listed))])
+    result = run_script(
+        source(VAULT, 'print(ctx.vault.package)'),
+        bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
+    )
+    assert result.code == 0, result.err
+    assert result.out == "com-example\n"
 
 
 def test_a_plain_string_that_looks_like_an_id_stays_a_name(sdk, run_script):

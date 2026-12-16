@@ -11,10 +11,9 @@ python -m mobilerun_functions run examples/device_read_screen.py \
 Bindings: none.
 """
 
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
-from mobilerun_functions import Context, script
+from mobilerun_functions import AsyncDevice, Context, script
 
 
 class Input(BaseModel):

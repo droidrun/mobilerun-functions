@@ -15,10 +15,9 @@ python -m mobilerun_functions run examples/login_credential.py \
 Bindings: examples/bindings/login_credential.yaml.
 """
 
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
-from mobilerun_functions import Context, Credential, ScriptError, binding, script
+from mobilerun_functions import AsyncDevice, Context, Credential, ScriptError, binding, script
 
 
 class Input(BaseModel):

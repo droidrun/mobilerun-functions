@@ -15,10 +15,9 @@ python -m mobilerun_functions run examples/tasks_step.py \
 Bindings: none.
 """
 
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
-from mobilerun_functions import Context, Tasks, script
+from mobilerun_functions import AsyncDevice, Context, Tasks, script
 
 
 class Input(BaseModel):
