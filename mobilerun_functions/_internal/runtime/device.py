@@ -50,7 +50,7 @@ def device_gate(action: str, args: dict[str, Any]) -> None:
         return
     if _is_store_install(action, args):
         return
-    from mobilerun_core.hitl import HitlDenied
+    from mobilerun_core import HitlDenied
 
     raise HitlDenied(action, reason=GATE_DENIAL)
 
