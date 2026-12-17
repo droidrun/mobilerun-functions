@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
@@ -16,7 +15,7 @@ from mobilerun_core.domains import (
 )
 from mobilerun_core.errors.cloud import CloudRequestError
 from mobilerun_core.errors.phones import CloudLifecycleError
-from mobilerun_sdk import NotFoundError
+from mobilerun_sdk import APIStatusError, NotFoundError
 from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncTaskManager
 from pydantic import BaseModel
 
@@ -175,20 +174,12 @@ async def _device(
     )
 
 
-def _status_code(exc: Exception) -> int | None:
-    """The HTTP status of an SDK status error or of core's detached cloud error."""
-    status_error = getattr(sys.modules.get("mobilerun_sdk"), "APIStatusError", ())
-    if isinstance(exc, (status_error, CloudRequestError, CloudLifecycleError)):
-        return getattr(exc, "status_code", None)
-    return None
-
-
 def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
     if isinstance(exc, (ResourceNotFound, NotFoundError)):
         return NOT_FOUND_REASON
-    status = _status_code(exc)
-    if status is not None:
-        return f"API returned {status}"
+    if isinstance(exc, (APIStatusError, CloudRequestError, CloudLifecycleError)):
+        if exc.status_code is not None:
+            return f"API returned {exc.status_code}"
     if reading_credentials:
         return "binding could not be resolved"
     return type(exc).__name__

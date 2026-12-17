@@ -19,9 +19,6 @@ _LOCAL_HINT = (
     "is not available: the local device backend is not installed "
     "(install mobilerun-functions[local])"
 )
-_CORE_HINT = (
-    "is not available: mobilerun-core is not installed (install mobilerun-functions[device])"
-)
 
 
 def _missing(reason: str) -> NotAvailableError:
@@ -84,7 +81,6 @@ async def _connect_local(
     stack: AsyncExitStack, device_id: str | None, platform: str | None, url: str | None
 ) -> Device:
     try:
-        importlib.import_module("mobilerun_core")
         importlib.import_module("mobilerun_core_local")
     except ImportError:
         raise _missing(_LOCAL_HINT) from None
@@ -110,19 +106,12 @@ async def _connect_cloud(
 ) -> Device:
     if not device_id:
         raise _missing("is not available: this run has no device")
-    try:
-        importlib.import_module("mobilerun_core")
-    except ImportError:
-        raise _missing(_CORE_HINT) from None
+    from mobilerun_core.domains import CloudDevices
+    from mobilerun_sdk import AsyncMobilerun
+
     base_url, api_key = connection.require_cloud("device")
-    client = await stack.enter_async_context(
-        importlib.import_module("mobilerun_sdk").AsyncMobilerun(api_key=api_key, base_url=base_url)
-    )
-    device: Device = (
-        await importlib.import_module("mobilerun_core.domains")
-        .CloudDevices(client=client, hitl_gate=device_gate)
-        .get(device_id)
-    )
+    client = await stack.enter_async_context(AsyncMobilerun(api_key=api_key, base_url=base_url))
+    device = await CloudDevices(client=client, hitl_gate=device_gate).get(device_id)
     stack.push_async_callback(device.aclose)
     await device.observe(screenshot=False)
     return device

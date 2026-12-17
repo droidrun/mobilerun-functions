@@ -1888,21 +1888,23 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
     assert [item for item in client.mock_calls if item[0] != "with_options"] == []
 
 
-def test_a_cloud_credential_ref_is_the_owners_reference():
+def test_a_cloud_credential_ref_is_the_owners_reference(sdk):
+    import mobilerun_sdk
     from mobilerun_core.domains import interface_of
     from mobilerun_core.domains import ref as core_ref
 
-    row = credential()
+    responses, requests = sdk
+    responses.extend([(200, {"data": [credential()]}), (200, credential_by_id(credential()))])
 
-    async def get(path, **kwargs):
-        return {"data": [row]} if path.startswith("/credentials/packages/") else {"data": row}
+    async def open_login():
+        async with mobilerun_sdk.AsyncMobilerun(base_url="https://api.example.test/v1") as client:
+            return await credential_store(client, "com.example").get(CREDENTIAL_ID)
 
-    client = AsyncMock()
-    client.get.side_effect = get
-    from mobilerun_sdk.types.credentials.package_list_response import PackageListResponse
-    client.credentials.packages.list.return_value = PackageListResponse.construct(**{"data": [row]})
-    store = credential_store(client, "com.example")
-    login = asyncio.run(store.get(CREDENTIAL_ID))
+    login = asyncio.run(open_login())
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+        id_read(),
+    ]
     assert login.id == "work"
     assert core_ref(login) == ref(login) == ResourceRef("credential", CREDENTIAL_ID)
     assert interface_of(login).cls is Credential

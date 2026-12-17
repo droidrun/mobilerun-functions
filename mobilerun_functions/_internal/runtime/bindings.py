@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
 from types import MethodType, SimpleNamespace
@@ -51,9 +51,12 @@ class Slot:
     listing: list[Any] | None = field(default=None, repr=False)
     stack: AsyncExitStack | None = None
 
+    async def drain(self, source: Callable[[], AsyncIterable[Any]]) -> list[Any]:
+        """Create and consume the iterator on its owner's loop."""
+        async def work() -> list[Any]:
+            return [row async for row in source()]
 
-def _raw(resource: Any) -> Any:
-    return resource._resource if isinstance(resource, _Bound) else resource
+        return await self.owner.run(work())
 
 
 async def type_credential(device: Device, credential: Any, field: str) -> None:
@@ -73,7 +76,8 @@ async def type_credential(device: Device, credential: Any, field: str) -> None:
                 raise
             except Exception:  # the driver's message may carry a secret
                 raise SecretInputRejected(REJECTED) from None
-        await core_type_credential(_raw(device), _raw(credential), field)
+        resource = credential.__wrapped__ if isinstance(credential, _Bound) else credential
+        await core_type_credential(device, resource, field)
 
     refusal = None
     try:
@@ -88,8 +92,10 @@ async def type_credential(device: Device, credential: Any, field: str) -> None:
 class _Bound:
     """One generic interface proxy for resources and started tasks."""
 
+    # copy probes for __setstate__ before restoring instance attributes.
+    _interface: Interface | None = None
+
     def __init__(self, resource: Any, slot: Slot, interface: Interface | None = None) -> None:
-        self._resource = resource
         self.__wrapped__ = resource
         self._slot = slot
         self._interface = interface
@@ -104,7 +110,7 @@ class _Bound:
         if name in interface.properties:
             if name == "messages":
                 return SimpleNamespace(list=functools.partial(_message_metadata, self))
-            return getattr(self._resource, name)
+            return getattr(self.__wrapped__, name)
         for method in interface.methods:
             if name == method.__name__:
                 return MethodType(_forward(method), self)
@@ -117,11 +123,11 @@ class _Bound:
 
     @property
     def id(self) -> str:
-        return str(self._resource.id)
+        return str(self.__wrapped__.id)
 
     @property
     def info(self) -> Any:
-        return self._resource.info
+        return self.__wrapped__.info
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__}>"
@@ -150,7 +156,7 @@ def _forward(original: Any) -> Any:
             if interface.cls is Tasks and name == "run":
                 if kwargs.get("device_id") != getattr(slot.run_device, "id", None):
                     raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
-            return await getattr(self._resource, name)(*args, **kwargs)
+            return await getattr(self.__wrapped__, name)(*args, **kwargs)
 
         try:
             result = await slot.owner.run(work())
@@ -173,18 +179,12 @@ def _forward(original: Any) -> Any:
 
 
 async def _iterate(self: _Bound, **options: Any) -> AsyncIterator[Any]:
-    async def work() -> list[Any]:
-        return [resource async for resource in self._resource.list(**options)]
-
-    for resource in await self._slot.owner.run(work()):
+    for resource in await self._slot.drain(lambda: self.__wrapped__.list(**options)):
         yield _bind(resource, self._slot)
 
 
 async def _message_metadata(self: _Bound) -> AsyncIterator[Any]:
-    async def work() -> list[Any]:
-        return [message async for message in self._resource.messages.list()]
-
-    for message in await self._slot.owner.run(work()):
+    for message in await self._slot.drain(lambda: self.__wrapped__.messages.list()):
         # The core message contract exposes metadata listing, not message I/O.
         yield _Bound(message, self._slot)
 
@@ -218,18 +218,15 @@ class BoundCollection:
     async def _rows(self, options: dict[str, Any]) -> list[Any]:
         slot = self._slot
 
-        async def work() -> list[Any]:
-            if self._interface is Credential:
-                if slot.local:
-                    source = self._collection.list(package_name=slot.package)
-                else:
-                    source = list_credentials(self._collection, package_name=slot.package)
-            else:
-                source = self._collection.list(**options)
-            return [resource async for resource in source]
+        def source() -> Any:
+            if self._interface is not Credential:
+                return self._collection.list(**options)
+            if slot.local:
+                return self._collection.list(package_name=slot.package)
+            return list_credentials(self._collection, package_name=slot.package)
 
         try:
-            return await slot.owner.run(work())
+            return await slot.drain(source)
         except LocalValidationError as exc:
             raise NotAvailableError(CREDENTIALS, str(exc)) from None
 

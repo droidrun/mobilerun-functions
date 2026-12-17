@@ -219,15 +219,6 @@ def test_missing_env_names_the_variable(
     assert fake_core.connects == []
 
 
-def test_missing_library(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "mobilerun_core", None)  # makes the import fail
-    monkeypatch.setenv(API_BASE_URL_ENV, BASE_URL)
-    monkeypatch.setenv(API_KEY_ENV, SECRET)
-    with pytest.raises(NotAvailableError, match="mobilerun-core is not installed") as info:
-        connect()
-    assert SECRET not in str(info.value)
-
-
 def test_cloud_connects_the_cloud_backend_without_humanizing(fake_core: FakeCore) -> None:
     assert connect("dev-42") is fake_core.device
     assert fake_core.clients == [{"api_key": SECRET, "base_url": BASE_URL}]
@@ -302,11 +293,10 @@ def test_local_core_value_error_is_one_line(fake_core: FakeCore, fake_local: Non
     assert "requires url=..." in str(info.value)
 
 
-@pytest.mark.parametrize("missing", ["mobilerun_core", "mobilerun_core_local"])
 def test_local_backend_missing_names_extra(
-    fake_core: FakeCore, fake_local: None, monkeypatch: pytest.MonkeyPatch, missing: str
+    fake_core: FakeCore, fake_local: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(sys.modules, missing, None)
+    monkeypatch.setitem(sys.modules, "mobilerun_core_local", None)
     with pytest.raises(NotAvailableError, match=r"mobilerun-functions\[local\]"):
         local_connect("x")
     assert fake_core.connects == []
@@ -627,7 +617,7 @@ def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
 
     login = asyncio.run(open_credential())
     assert tuple(f.field_type for f in login.info.fields) == ("password",)
-    assert value not in repr(login) + repr(vars(login)) + repr(vars(login._resource))
+    assert value not in repr(login) + repr(vars(login)) + repr(vars(login.__wrapped__))
 
 
 @pytest.mark.parametrize("target", ["cloud", "local"])

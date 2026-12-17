@@ -6,6 +6,7 @@ Core's own fakes are the resources; a recording subclass notes the loop each cal
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 import threading
 from collections.abc import Iterator
@@ -64,6 +65,28 @@ def device_showing(package: str) -> AsyncMock:
         local_payload(phone_state(package=package), FOCUSED_FIELD)
     )
     return device
+
+
+@pytest.mark.parametrize("clone", [copy.copy, copy.deepcopy])
+def test_copied_binding_keeps_method_bound_to_copy(clone):
+    original = bind(FakeMailbox(id="mailbox-1"), LoopOwner())
+    copied = clone(original)
+
+    assert copied is not original
+    assert copied.wait_for_otp.__self__ is copied
+    assert ref(copied) == ref(original)
+
+
+def test_foreign_wrapper_cannot_redirect_credential_input():
+    login = FakeCredential("com.example", "work", ["password"])
+    other = FakeCredential("com.example", "other", ["password"])
+    login.__wrapped__ = other
+    device = device_showing("com.example")
+
+    asyncio.run(type_credential(device, login, "password"))
+
+    assert login.typed == [("com.example", "work", "password")]
+    assert other.typed == []
 
 
 def test_selected_mailbox_method_keeps_its_owner_and_interface_signature():

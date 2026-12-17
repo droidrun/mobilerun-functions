@@ -1,4 +1,4 @@
-"""Functions on real mobilerun-core 2: native observations, protected credential typing.
+"""Functions on real mobilerun-core: native observations, protected credential typing.
 
 The device is the real `Device` core returns; only the platform's HTTP exchange is faked
 (`native_core.CloudPhone`). Core's own conversion and focus checks decide what the credential
@@ -188,35 +188,28 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 
 # The adapter alone, against a spec'd mock: only the named guard can fail in each row
 
-def sdk_client(value: str = PASSWORD) -> AsyncMock:
-    """An SDK double: the metadata reads carry no value, the per-field read carries `value`."""
-    client = AsyncMock()
-
-    async def get(path, **kwargs):
-        if "/fields/" in path:
-            return {"data": credential(value=value)}
-        if path.startswith("/credentials/packages/"):
-            return {"data": [credential()]}
-        return {"data": credential()}
-
-    client.get.side_effect = get
+def adapter(device: Any = None, value: str = PASSWORD) -> Any:
+    from mobilerun_sdk.types.credential_retrieve_field_response import (
+        CredentialRetrieveFieldResponse,
+    )
+    from mobilerun_sdk.types.credential_retrieve_response import CredentialRetrieveResponse
     from mobilerun_sdk.types.credentials.package_list_response import PackageListResponse
-    client.credentials.packages.list.return_value = PackageListResponse.construct(**{
-        "data": [credential()]
-    })
-    return client
 
-
-def adapter(device: Any = None, value: str = PASSWORD, client: Any = None) -> Any:
-
-    sdk = client if client is not None else sdk_client(value)
+    sdk = AsyncMock()
+    sdk.credentials.packages.list.return_value = PackageListResponse.model_validate(
+        {"data": [credential()]}
+    )
+    sdk.credentials.retrieve.return_value = CredentialRetrieveResponse.model_validate(
+        {"data": credential()}
+    )
+    sdk.credentials.retrieve_field.return_value = CredentialRetrieveFieldResponse.model_validate(
+        {"data": credential(value=value)}
+    )
     store = bind_collection(
         sdk, Credential, LoopOwner(), package=PACKAGE,
         run_device=device,
     )
-    login = asyncio.run(store.get(CREDENTIAL_ID))
-    sdk.get.reset_mock()
-    return login
+    return asyncio.run(store.get(CREDENTIAL_ID))
 
 
 def mock_device(**state: Any) -> AsyncMock:
@@ -283,7 +276,7 @@ def test_credentials_without_a_run_device_refuse(device):
 def test_an_empty_stored_field_is_refused_by_core_before_any_dispatch():
     device = mock_device()
     guard = adapter(device, "")
-    assert REJECTED in refusal(guard, device)
+    assert refusal(guard, device) == "ctx.credentials credential field could not be read"
     device.type_secret.assert_not_awaited()
     device.type.assert_not_awaited()
 
