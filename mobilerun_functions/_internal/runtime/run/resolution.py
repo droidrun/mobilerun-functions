@@ -10,13 +10,22 @@ from mobilerun_core.domains import (
     Credential,
     FileCredentials,
     Mailbox,
+    PhoneNumber,
+    PhoneNumbers,
+    Proxies,
     ResourceNotFound,
     Tasks,
 )
+from mobilerun_core.domains import Proxy as AccountProxy
 from mobilerun_core.errors.cloud import CloudRequestError
 from mobilerun_core.errors.phones import CloudLifecycleError
 from mobilerun_sdk import APIStatusError, NotFoundError
-from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncTaskManager
+from mobilerun_sdk.sdk import (
+    AsyncConnectProxyManager,
+    AsyncMailboxManager,
+    AsyncPhoneNumberManager,
+    AsyncTaskManager,
+)
 from pydantic import BaseModel
 
 from ..ai import AI, AIAdapter, ai_base_url
@@ -26,7 +35,7 @@ from ..bindings import bind, bind_collection
 from ..common import LoopOwner
 from ..device import connect_device
 from ..proxy import Proxy, ProxyAdapter
-from ..script.declarations import MAILBOX_KINDS, is_device
+from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
 from ..tasks import RunTasks
 from .bindings_file import Selection, check_bound
@@ -81,7 +90,7 @@ async def _resolve(
             setattr(ctx, member, [])
             continue
         try:
-            remote_resource = item.interface in (*MAILBOX_KINDS, Proxy, Tasks)
+            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Proxy, Tasks)
             remote_credentials = package is not None and selection.file is None
             needs_client = client is None and (remote_resource or remote_credentials)
             if needs_client:
@@ -106,6 +115,10 @@ async def _resolve(
                     [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
                 value = bind_collection(AsyncMailboxManager(client), Mailbox, owner)
+            elif item.interface in (AccountProxy, Proxies):
+                value = bind_collection(AsyncConnectProxyManager(client), AccountProxy, owner)
+            elif item.interface in (PhoneNumber, PhoneNumbers):
+                value = bind_collection(AsyncPhoneNumberManager(client), PhoneNumber, owner)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
@@ -135,6 +148,8 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
     run = ctx.run
     for item in entry.bindings:
         name = item.name
+        if connection.hosted and item.interface in LOCAL_DOMAINS:
+            raise NotAvailableError(name, "only available in local runs")
         if name in ctx._provided:
             continue
         if item.interface is Tasks and not connection.cloud:

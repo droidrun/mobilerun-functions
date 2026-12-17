@@ -14,8 +14,12 @@ from mobilerun_core.domains import (
     Device,
     Mailbox,
     Mailboxes,
+    PhoneNumber,
+    PhoneNumbers,
+    Proxies,
     Tasks,
 )
+from mobilerun_core.domains import Proxy as AccountProxy
 
 from ..ai import AI
 from ..api.binding import Binding
@@ -25,13 +29,14 @@ from ..proxy import Proxy
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
-SINGULAR = (Credential, Mailbox)
+SINGULAR = (Credential, Mailbox, AccountProxy, PhoneNumber)
+LOCAL_DOMAINS = (AccountProxy, Proxies, PhoneNumber, PhoneNumbers)
 MAILBOX_KINDS = (Mailbox, Mailboxes)
 KIND: dict[type, str] = {
     Mailbox: "mailbox", Credential: "credential",
     Mailboxes: "mailboxes", Credentials: "credentials",
 }
-SLOTS = tuple(KIND)
+SLOTS = (*KIND, *LOCAL_DOMAINS)
 INTERFACES = (*SLOTS, Proxy, Tasks, AI)
 CORE_DOMAINS_MODULE = "mobilerun_core.domains"
 _IMPLEMENTATION_HINT = (
@@ -141,7 +146,7 @@ def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     slots = []
     packages = set()
     for item in items:
-        if not item.slot:
+        if item.interface not in KIND:  # Only slots supported by the hosted runner.
             continue
         slot = {"name": item.name, "kind": KIND[item.interface], "many": item.many}
         if item.options.package is not None:

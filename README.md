@@ -425,6 +425,34 @@ backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they ac
 options. Declare at most one device, proxy, task client and AI client. Both `Proxy` and
 `Tasks` need a device. Resource choices are separate from the business input.
 
+#### Account proxies and phone numbers in local runs
+
+Keep using `mobilerun_functions.Proxy` for the run device's existing `await proxy.status()`
+binding. New device code can call `await ctx.device.proxy_status()`. To read an account
+proxy instead, declare `AccountProxy` (Core's `mobilerun_core.domains.Proxy`) and read
+its `status` property. A device declaration alone grants no account proxy or phone number.
+
+```python
+from mobilerun_functions import AccountProxy, Context, PhoneNumber
+
+class Ctx(Context):
+    route: AccountProxy
+    line: PhoneNumber
+```
+
+Select existing IDs in `--bindings-file`, for example
+`{"route": "PROXY_ID", "line": "PHONE_NUMBER_ID"}`. Use a list of IDs for
+`list[AccountProxy]` or `list[PhoneNumber]`. For account-wide access, explicitly declare
+`Proxies` or `PhoneNumbers` without a file entry. Each collection supports async iteration
+over `list()` and `await get(id)`. These reads use your local API key, including with
+`--cloud`. Hosted runs refuse these declarations before resolution, and `inspect` omits
+them from hosted slots.
+
+Account proxies expose `id`, `name` and `status`. Numbers expose `id`, `phone_number`,
+`state` and `messages`. Iterate `ctx.line.messages.list(direction="inbound")` with
+`async for` and optionally pass `since`. Each message has `id` and `info`. These bindings
+provide no purchase, send, update, delete or device connection operations.
+
 #### Selecting accounts and mailboxes
 
 Use a field name for each role. Every credential field requires a package. Several roles can

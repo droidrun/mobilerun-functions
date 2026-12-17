@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from mobilerun_core.domains import Mailbox
+from mobilerun_core.domains import interface_of
 
 from ..api.errors import NotAvailableError, RunnerFault
 from ..script.entry import EntryPoint
@@ -90,7 +90,7 @@ def check_bound(entry: EntryPoint, ports: frozenset[str], bindings: dict[str, Se
         skip = item.name in ports or not item.singular or item.name in bindings
         if skip:
             continue
-        ref = "MAILBOX_ID" if item.interface is Mailbox else "CREDENTIAL_ID"
+        ref = f"{interface_of(item.interface).kind.upper()}_ID"
         if item.many:
             ref = f"[{ref}]"
         raise NotAvailableError(item.name, f"add '{item.name}: {ref}' to --bindings-file")

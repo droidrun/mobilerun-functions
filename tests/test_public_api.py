@@ -9,6 +9,7 @@ import mobilerun_functions.testing
 
 ROOT_EXPORTS = [
     "AI",
+    "AccountProxy",
     "ALLOWED_FORMATS",
     "ArtifactFileExpiredError",
     "ArtifactFileNotEligibleError",
@@ -39,6 +40,9 @@ ROOT_EXPORTS = [
     "NotAvailableError",
     "NotCloudResolvable",
     "PendingUploadsLimitError",
+    "PhoneNumber",
+    "PhoneNumbers",
+    "Proxies",
     "Proxy",
     "RESERVED_ERROR_CODES",
     "RESULT_MAX_BYTES",
@@ -118,7 +122,10 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
     import mobilerun_core.domains as domains
     import mobilerun_core.testing as core_testing
 
-    for name in ("Device", "Devices", "Mailbox", "Mailboxes",
+    assert mobilerun_functions.AccountProxy is domains.Proxy
+    assert mobilerun_functions.Proxy is not domains.Proxy
+    for name in ("PhoneNumber", "PhoneNumbers", "Proxies",
+                 "Device", "Devices", "Mailbox", "Mailboxes",
                  "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable",
                  "ref", "interface_of"):
         assert getattr(mobilerun_functions, name) is getattr(domains, name), name

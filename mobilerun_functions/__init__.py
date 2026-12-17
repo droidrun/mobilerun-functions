@@ -8,6 +8,9 @@ from mobilerun_core.domains import (
     Mailbox,
     Mailboxes,
     NotCloudResolvable,
+    PhoneNumber,
+    PhoneNumbers,
+    Proxies,
     Resource,
     ResourceRef,
     Tasks,
@@ -15,6 +18,7 @@ from mobilerun_core.domains import (
     ref,
     wait_or_stop,
 )
+from mobilerun_core.domains import Proxy as AccountProxy
 
 from ._internal.runtime.ai import AI
 from ._internal.runtime.api.binding import binding
@@ -57,6 +61,7 @@ from ._version import SDK_VERSION as __version__
 
 __all__ = [
     "AI",
+    "AccountProxy",
     "ALLOWED_FORMATS",
     "ArtifactFileExpiredError",
     "ArtifactFileNotEligibleError",
@@ -87,6 +92,9 @@ __all__ = [
     "NotAvailableError",
     "NotCloudResolvable",
     "PendingUploadsLimitError",
+    "PhoneNumber",
+    "PhoneNumbers",
+    "Proxies",
     "Proxy",
     "RESERVED_ERROR_CODES",
     "RESULT_MAX_BYTES",

@@ -16,6 +16,8 @@ from mobilerun_core.domains import (
     Credential,
     CredentialFieldMissing,
     Interface,
+    PhoneNumber,
+    Proxy,
     ResourceNotFound,
     Task,
     Tasks,
@@ -127,6 +129,9 @@ class _Bound:
 
     @property
     def info(self) -> Any:
+        if self._interface is not None and self._interface.cls in (Proxy, PhoneNumber):
+            # SDK detail rows may contain proxy credentials and device binding data.
+            raise AttributeError("info")
         return self.__wrapped__.info
 
     def __repr__(self) -> str:
@@ -183,9 +188,12 @@ async def _iterate(self: _Bound, **options: Any) -> AsyncIterator[Any]:
         yield _bind(resource, self._slot)
 
 
-async def _message_metadata(self: _Bound) -> AsyncIterator[Any]:
-    for message in await self._slot.drain(lambda: self.__wrapped__.messages.list()):
-        # The core message contract exposes metadata listing, not message I/O.
+async def _message_metadata(self: _Bound, **options: Any) -> AsyncIterator[Any]:
+    if options and (self._interface is None or self._interface.cls is not PhoneNumber
+                    or options.keys() - {"direction", "since"}):
+        raise TypeError("unsupported message list options")
+    for message in await self._slot.drain(lambda: self.__wrapped__.messages.list(**options)):
+        # Only expose the listed row, never message I/O.
         yield _Bound(message, self._slot)
 
 
@@ -231,6 +239,8 @@ class BoundCollection:
             raise NotAvailableError(CREDENTIALS, str(exc)) from None
 
     async def list(self, **options: Any) -> Any:
+        if options and self._interface in (Proxy, PhoneNumber):
+            raise TypeError("list() takes no options")
         rows = await self._rows(options)
         if self._interface is Credential:
             self._slot.listing = rows

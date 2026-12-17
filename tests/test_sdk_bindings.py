@@ -2466,3 +2466,156 @@ def test_cancellation_during_task_cleanup_is_not_swallowed(hosted):
         asyncio.run(exercise())
     prefix = "/v1/compute/runs/run-1/tasks/run-task-1" if hosted else "/v1/tasks/task-1"
     assert requests[-1] == ("POST", prefix + "/cancel")
+
+
+LOCAL_IMPORTS = "from mobilerun_functions import AccountProxy, Proxies, PhoneNumber, PhoneNumbers"
+PROXY_ROW = {
+    "id": "p1", "country": "US", "createdAt": "2026-01-01T00:00:00Z",
+    "host": "proxy.example.test", "name": "work", "port": 8080, "status": "active",
+    "type": "residential", "username": "synthetic",
+}
+NUMBER_ROW = {
+    "id": "n1", "phoneNumber": "+12025550123", "state": "active",
+    "actions": {"bindDevice": True, "cancel": True, "send": True},
+    "lineCapabilities": {"sms": {"inbound": True, "outbound": True}},
+    "cancellable": True, "canSend": True, "cancelAtPeriodEnd": False,
+}
+
+
+def domain_page(row):
+    return {"items": [row], "pagination": {
+        "hasNext": False, "hasPrev": False, "page": 1, "pages": 1, "pageSize": 20, "total": 1,
+    }}
+
+
+def test_local_account_handles_are_read_only_and_keep_owner_loop(sdk, run_script):
+    from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveResponse
+    from mobilerun_sdk.types.number_retrieve_response import NumberRetrieveResponse
+    from mobilerun_sdk.types.numbers.message_list_response import MessageListResponse
+
+    responses, requests = sdk
+    proxy = {**PROXY_ROW, "password": "synthetic"}
+    number = {"data": NUMBER_ROW}
+    messages = domain_page({
+        "id": "m1", "direction": "inbound", "kind": "message", "body": "hello",
+        "status": "received", "createdAt": "2026-01-02T00:00:00Z",
+        "occurredAt": "2026-01-02T00:00:00Z",
+    })
+    ProxyRetrieveResponse.model_validate(proxy)
+    NumberRetrieveResponse.model_validate(number)
+    MessageListResponse.model_validate(messages)
+    responses.extend([(200, proxy), (200, number), (200, messages)])
+    before = LOCAL_IMPORTS + '''
+import asyncio
+async def read(ctx):
+    p, n = ctx.route, ctx.line
+    print(ref(p).kind, p.id, p.name, p.status)
+    print(ref(n).kind, n.id, n.phone_number, n.state)
+    for obj in (p, n):
+        assert not any(hasattr(obj, key) for key in ("api", "info", "update", "delete", "send"))
+    assert not hasattr(p, "password")
+    assert not hasattr(n.messages, "delete")
+    assert not hasattr(n.messages, "send")
+    rows = n.messages.list(direction="inbound", since="2026-01-01T00:00:00Z")
+    message, = [row async for row in rows]
+    assert not hasattr(message, "refresh")
+    print(message.id, message.info.body)
+'''
+    script = source("route: AccountProxy\nline: PhoneNumber", "asyncio.run(read(ctx))",
+                    before=before).replace("async def main", "def main")
+    result = run_script(script, bindings={"route": "p1", "line": "n1"})
+    assert result.code == 0, result.err
+    assert result.out.splitlines() == [
+        "proxy p1 work active", "phone_number n1 +12025550123 active", "m1 hello",
+    ]
+    assert package_reads(requests) == [
+        ("GET", "/v1/connect/proxies/p1", {}),
+        ("GET", "/v1/numbers/phones/n1", {}),
+        ("GET", "/v1/numbers/phones/n1/messages",
+         {"direction": "inbound", "since": "2026-01-01T00:00:00Z"}),
+    ]
+    assert len({r.extensions["loop"] for r in requests}) == 1
+
+
+def test_local_collections_only_list_and_open_existing_resources(sdk, run_script):
+    from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
+    from mobilerun_sdk.types.number_list_response import NumberListResponse
+
+    responses, requests = sdk
+    proxies, numbers = domain_page(PROXY_ROW), domain_page(NUMBER_ROW)
+    ProxyListResponse.model_validate(proxies)
+    NumberListResponse.model_validate(numbers)
+    responses.extend([
+        (200, proxies), (200, {**PROXY_ROW, "password": "synthetic"}),
+        (200, numbers), (200, {"data": NUMBER_ROW}),
+    ])
+    result = run_script(source(
+        "routes: Proxies\nlines: PhoneNumbers",
+        """for store in (ctx.routes, ctx.lines):
+        assert not hasattr(store, "create")
+        row, = [item async for item in store.list()]
+        opened = await store.get(row.id)
+        assert not hasattr(row, "info") and not hasattr(opened, "info")
+        print(row.kind, row.id, opened.id)""", before=LOCAL_IMPORTS,
+    ))
+    assert result.code == 0, result.err
+    assert result.out == "proxy p1 p1\nphone_number n1 n1\n"
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("GET", "/v1/connect/proxies"), ("GET", "/v1/connect/proxies/p1"),
+        ("GET", "/v1/numbers/phones"), ("GET", "/v1/numbers/phones/n1"),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["AccountProxy", "PhoneNumber", "Proxies", "PhoneNumbers"])
+@pytest.mark.parametrize("args", [[], ["--cloud"]])
+def test_hosted_local_domains_refused_before_any_io(kind, args, sdk, monkeypatch, run_script):
+    _, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    result = run_script(source(
+        f"email: Mailbox\nresource: {kind}", 'print("MAIN")', before=LOCAL_IMPORTS,
+    ), extra_args=args, bindings={"email": MAILBOX_ID})
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.resource only available in local runs"
+    )
+    assert result.out == "" and requests == []
+
+
+def test_local_domains_do_not_request_hosted_slots_or_device_proxy(inspect_source):
+    code, out, err = inspect_source(source(
+        "route: AccountProxy\nlines: PhoneNumbers\nline: PhoneNumber\nroutes: Proxies"
+        "\nbox: Mailbox",
+        before=LOCAL_IMPORTS,
+    ))
+    assert code == 0, err
+    requires = json.loads(out)["requires"]
+    assert requires["slots"] == [{"name": "box", "kind": "mailbox", "many": False}]
+    assert requires["proxy"] is False and requires["device"] is False
+
+
+def test_device_proxy_and_account_proxy_remain_distinct(sdk, core, run_script):
+    responses, requests = sdk
+    responses.extend([(200, {**PROXY_ROW, "password": "synthetic"}), (200, {"connected": False})])
+    result = run_script(source(
+        "device: Device\nproxy: Proxy\nroute: AccountProxy",
+        'print(ctx.route.status, (await ctx.proxy.status())["connected"])',
+        before=LOCAL_IMPORTS,
+    ), bindings={"route": "p1"}, extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == "active False\n"
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("GET", "/v1/connect/proxies/p1"), ("GET", "/v1/devices/dev-1/proxy"),
+    ]
+
+
+@pytest.mark.parametrize(("kind", "hint"), [
+    ("AccountProxy", "PROXY_ID"), ("PhoneNumber", "PHONE_NUMBER_ID"),
+])
+def test_local_handle_needs_explicit_selection(kind, hint, sdk, run_script):
+    _, requests = sdk
+    result = run_script(source(f"item: {kind}", before=LOCAL_IMPORTS))
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        f"NotAvailableError: ctx.item add 'item: {hint}' to --bindings-file"
+    )
+    assert requests == []
