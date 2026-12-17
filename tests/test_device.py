@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from mobilerun_core import AppIdentity, Device, HitlDenied
+from mobilerun_core.domains import Credential
 from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstallsResponse
 from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
@@ -620,10 +621,28 @@ def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
 
     async def open_credential():
         store = bind_collection(
-            FileCredentials(path), "credential", LoopOwner(), package="app", local=True
+            FileCredentials(path), Credential, LoopOwner(), package="app", local=True
         )
         return await store.get("app/work")
 
     login = asyncio.run(open_credential())
     assert tuple(f.field_type for f in login.info.fields) == ("password",)
     assert value not in repr(login) + repr(vars(login)) + repr(vars(login._resource))
+
+
+@pytest.mark.parametrize("target", ["cloud", "local"])
+def test_an_unreachable_device_fails_before_main_and_closes(
+    fake_core, fake_local, run_script, target,
+):
+    fake_core.device.observe.side_effect = RuntimeError("device unreachable")
+    result = run_script(source("device: Device", 'print("MAIN")'), extra_args=[
+        "--device-id", "dev-1", "--device-target", target,
+    ])
+    assert result.code == 1
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == "NotAvailableError: ctx.device RuntimeError"
+    fake_core.device.observe.assert_awaited_once_with(screenshot=False)
+    fake_core.device.aclose.assert_awaited_once()
+    assert [name for name, _ in fake_core.events][-1] == (
+        "exit" if target == "cloud" else "device-exit"
+    )

@@ -101,6 +101,7 @@ async def _connect_local(
     except ValueError as exc:
         raise _missing(f"is not available: {' '.join(str(exc).split())}") from None
     stack.push_async_callback(device.aclose)
+    await device.observe(screenshot=False)
     return device
 
 
@@ -123,4 +124,5 @@ async def _connect_cloud(
         .get(device_id)
     )
     stack.push_async_callback(device.aclose)
+    await device.observe(screenshot=False)
     return device

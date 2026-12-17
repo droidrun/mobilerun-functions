@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from mobilerun_core import Secret
-from mobilerun_core.domains import ResourceRef
+from mobilerun_core.domains import Credential, ResourceRef
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 from mobilerun_core.testing import FakeCredentials as CoreFakeCredentials
 from mobilerun_core.testing import FakeDevice
@@ -136,7 +136,7 @@ def field_read(credential_id=CREDENTIAL_ID, field="password", app="com.example")
 def credential_store(source, package, device=None, *, local=False):
 
     return bind_collection(
-        source, "credential", LoopOwner(), package=package, run_device=device, local=local
+        source, Credential, LoopOwner(), package=package, run_device=device, local=local
     )
 
 
@@ -2227,5 +2227,183 @@ def test_hosted_task_wait_failure_uses_the_sdk_exception_and_status():
             assert isinstance(failed.value.response, TaskGetStatusResponse)
             assert failed.value.response.status == "failed"
             assert failed.value.response.message == "failed safely"
+            assert started.id == "run-task-1"
 
     asyncio.run(exercise())
+
+
+def test_a_listed_credential_uuid_is_canonicalized_before_selection(sdk, run_script):
+    responses, requests = sdk
+    row = credential_row(CREDENTIAL_ID.upper())
+    responses.extend([(200, {"data": [row]}), (200, credential_by_id(row))])
+    result = run_script(source(VAULT, 'print(ref(ctx.vault).id.lower())'),
+                        bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud"])
+    assert result.code == 0, result.err
+    assert result.out == f"{CREDENTIAL_ID}\n"
+    assert package_reads(requests)[-1] == id_read()
+
+
+@pytest.mark.parametrize("public_at_start", [False, True])
+@pytest.mark.parametrize("finish", ["wait", "stop"])
+def test_hosted_task_id_tracks_the_public_id_while_its_route_stays_private(
+    sdk, core, monkeypatch, run_script, public_at_start, finish,
+):
+    responses, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    responses.extend([
+        (202, run_task(taskId="task-public" if public_at_start else None)),
+        (200, run_task("completed", taskId="task-public", succeeded=True)),
+    ])
+    result = run_script(source(
+        "device: Device\ntasks: Tasks",
+        'task = await ctx.tasks.run(task="read screen", device_id=ctx.device.id)\n'
+        '    print(task.id)\n'
+        f'    await task.{finish}()\n'
+        '    print(task.id)',
+    ), extra_args=PLATFORM_ARGS)
+    assert result.code == 0, result.err
+    assert result.out.splitlines() == [
+        "task-public" if public_at_start else "run-task-1", "task-public",
+    ]
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("POST", "/v1/compute/runs/run-1/tasks"),
+        (("GET", "/v1/compute/runs/run-1/tasks/run-task-1") if finish == "wait" else
+         ("POST", "/v1/compute/runs/run-1/tasks/run-task-1/cancel")),
+    ]
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+@pytest.mark.parametrize("outcome", ["normal", "error", "cancelled"])
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_unfinished_tasks_stop_on_run_exit_without_replacing_the_outcome(
+    sdk, core, monkeypatch, run_script, hosted, outcome, cleanup_fails,
+):
+    responses, requests = sdk
+    if hosted:
+        monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    responses.append((202, run_task()) if hosted else
+                     (200, {"id": "task-1", "status": "queued"}))
+    body = 'task = await ctx.tasks.run(task="read screen", device_id=ctx.device.id)\n'
+    if outcome == "normal":
+        body += '    print("MAIN")'
+    elif outcome == "error":
+        body += '    raise RuntimeError("original error")'
+    else:
+        responses.append((200, run_task("running")) if hosted else
+                         (200, {"status": "running", "terminal": False}))
+        body += (
+            '    asyncio.get_running_loop().call_later(0.01, asyncio.current_task().cancel)\n'
+            '    await task.wait()'
+        )
+    if cleanup_fails:
+        responses.append((500, {"code": "cleanup_failed", "message": "cleanup error"}))
+    else:
+        responses.append((200, run_task("cancelling")) if hosted else
+                         (200, {"cancelled": True}))
+    result = run_script(source("device: Device\ntasks: Tasks", body,
+                               before="\nimport asyncio\n"),
+                        extra_args=PLATFORM_ARGS if hosted else CLOUD_DEVICE_ARGS)
+    assert result.code == (0 if outcome == "normal" else 1), result.err
+    if outcome == "error":
+        assert result.envelope["error"]["message"] == "RuntimeError: original error"
+    elif outcome == "cancelled":
+        assert result.envelope["error"]["code"] == "cancelled"
+    else:
+        assert result.out == "MAIN\n"
+    assert "cleanup error" not in result.err
+    prefix = "/v1/compute/runs/run-1/tasks/run-task-1" if hosted else "/v1/tasks/task-1"
+    assert [(r.method, r.url.path) for r in requests][-1] == ("POST", prefix + "/cancel")
+    assert sum(r.method == "POST" and r.url.path.endswith("/cancel") for r in requests) == 1
+    assert not responses
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+@pytest.mark.parametrize("hosted", [False, True])
+def test_terminal_tasks_are_not_stopped_again_at_run_exit(
+    sdk, core, monkeypatch, run_script, status, hosted,
+):
+    responses, requests = sdk
+    if hosted:
+        monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    responses.extend([
+        (202, run_task()) if hosted else (200, {"id": "task-1", "status": "queued"}),
+        (200, run_task(status)) if hosted else (200, {"status": status, "terminal": True}),
+    ])
+    result = run_script(source(
+        "device: Device\ntasks: Tasks",
+        'await wait_or_stop(await ctx.tasks.run(task="read screen", device_id=ctx.device.id))',
+    ), extra_args=PLATFORM_ARGS if hosted else CLOUD_DEVICE_ARGS)
+    assert result.code == 0, result.err
+    assert [r.method for r in requests] == ["POST", "GET"]
+    assert not responses
+
+
+def test_listed_message_metadata_has_no_io_or_get_on_another_loop(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([(200, mailbox_response()), (200, message_page("message-1"))])
+    result = run_script(source("email: Mailbox", "asyncio.run(read(ctx))", before='''
+import asyncio
+async def read(ctx):
+    message, = [m async for m in ctx.email.messages.list()]
+    print(message.id, message.info.subject)
+    for value, name in [(message, "refresh"), (ctx.email.messages, "get")]:
+        try:
+            getattr(value, name)
+        except AttributeError:
+            print("metadata only")
+''').replace("async def main", "def main"), bindings={"email": MAILBOX_ID})
+    assert result.code == 0, result.err
+    assert result.out == "message-1 code\nmetadata only\nmetadata only\n"
+    assert len(requests) == 2
+    assert len({r.extensions["loop"] for r in requests}) == 1
+
+
+def task_record():
+    return {
+        "id": "task-1", "deviceId": "dev-1", "displayId": 0, "llmModel": "test-model",
+        "ownerId": "org-1", "status": "completed", "task": "read screen", "terminal": True,
+        "tmpDevice": False, "userId": "user-1",
+    }
+
+
+def test_tasks_get_and_list_forward_the_core_collection_contract(sdk, core, run_script):
+    from mobilerun_sdk.types import TaskListResponse, TaskRetrieveResponse
+
+    responses, requests = sdk
+    record = task_record()
+    page = {"items": [record], "pagination": {
+        "hasNext": False, "hasPrev": False, "page": 1, "pages": 1, "pageSize": 20, "total": 1,
+    }}
+    TaskListResponse.model_validate(page)
+    TaskRetrieveResponse.model_validate({"task": record})
+    responses.extend([
+        (200, page), (200, {"task": record}),
+        (200, {"status": "completed", "terminal": True}),
+    ])
+    result = run_script(source("device: Device\ntasks: Tasks",
+                               'listed, = [t async for t in ctx.tasks.list()]\n'
+                               '    task = await ctx.tasks.get(listed.id)\n'
+                               '    print(task.id, (await task.wait()).status)'),
+                        extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 0, result.err
+    assert result.out == "task-1 completed\n"
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("GET", "/v1/tasks"), ("GET", "/v1/tasks/task-1"),
+        ("GET", "/v1/tasks/task-1/status"),
+    ]
+
+
+@pytest.mark.parametrize("method", ["get", "list"])
+def test_hosted_task_collection_methods_refuse_before_io(
+    sdk, core, monkeypatch, run_script, method,
+):
+    _, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    body = ('await ctx.tasks.get("task-1")' if method == "get" else
+            '[task async for task in ctx.tasks.list()]')
+    result = run_script(source("device: Device\ntasks: Tasks", body), extra_args=PLATFORM_ARGS)
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        f"NotAvailableError: ctx.tasks hosted run tasks do not support {method}"
+    )
+    assert requests == []

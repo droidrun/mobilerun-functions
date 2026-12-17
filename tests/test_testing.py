@@ -76,9 +76,9 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     async def tap(element):
         calls.append("tap")
 
-    async def type_password(field):
+    async def type_password(field, app=None):
         calls.append("type_field")
-        return await read_value(field)
+        return await read_value(field, app)
 
     device.tap_element.side_effect = tap
     credentials._read_value = type_password

@@ -8,11 +8,12 @@ from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 from mobilerun_core.domains import (
+    Credential,
     FileCredentials,
+    Mailbox,
     ResourceNotFound,
     Tasks,
 )
-from mobilerun_core.domains.interface import Interface
 from mobilerun_core.errors.cloud import CloudRequestError
 from mobilerun_core.errors.phones import CloudLifecycleError
 from mobilerun_sdk import NotFoundError
@@ -97,7 +98,7 @@ async def _resolve(
                     else client
                 )
                 store = bind_collection(
-                    source, "credential", owner, package=package, run_device=device,
+                    source, Credential, owner, package=package, run_device=device,
                     local=selection.file is not None,
                 )
                 value: Any = store
@@ -105,14 +106,14 @@ async def _resolve(
                     # Even an empty local list validates its credentials file.
                     [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
-                value = bind_collection(AsyncMailboxManager(client), "mailbox", owner)
+                value = bind_collection(AsyncMailboxManager(client), Mailbox, owner)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
                 value = ProxyAdapter(client, device_id)
             elif item.interface is Tasks:
                 assert device is not None
-                value = _tasks(client, device, ctx.run, connection)
+                value = _tasks(client, device, ctx.run, connection, owner=owner, stack=stack)
             elif item.interface is AI:
                 base_url, api_key = connection.require_cloud(member)
                 value = AIAdapter(ai_base_url(base_url), api_key)
@@ -148,12 +149,15 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
                 raise NotAvailableError(name, "this run has no device")
 
 
-def _tasks(client: Any, device: Device, run: RunInfo, connection: Connection) -> Any:
+def _tasks(
+    client: Any, device: Device, run: RunInfo, connection: Connection,
+    *, owner: LoopOwner | None = None, stack: AsyncExitStack | None = None,
+) -> Any:
     tasks = (
         RunTasks(client, device, run.run_id) if connection.platform else AsyncTaskManager(client)
     )
-    return bind(tasks, LoopOwner(asyncio.get_running_loop()),
-                run_device=device, interface=Interface(Tasks, "tasks", (vars(Tasks)["run"],), ()))
+    return bind(tasks, owner or LoopOwner(asyncio.get_running_loop()),
+                run_device=device, stack=stack)
 
 
 def _cloud_device(run: RunInfo, connection: Connection) -> bool:

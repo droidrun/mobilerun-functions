@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from mobilerun_core import Device
+from mobilerun_core.domains import Credential, Mailbox
 from mobilerun_core.testing import FakeCredential, FakeCredentials, FakeMailbox, FakeMailboxes
 from native_core import FOCUSED_FIELD, local_payload, phone_state, real_observation
 
@@ -49,9 +50,9 @@ class LoopMailbox(FakeMailbox):
 
 
 class LoopCredential(FakeCredential):
-    async def _read_value(self, field):
+    async def _read_value(self, field, app=None):
         self.loops.append(asyncio.get_running_loop())
-        return await super()._read_value(field)
+        return await super()._read_value(field, app)
 
 
 def device_showing(package: str) -> AsyncMock:
@@ -91,7 +92,7 @@ def test_a_bound_credential_call_runs_on_the_owner_loop_and_the_slot_package_rea
 
 def test_a_collection_get_returns_a_bound_resource_and_list_runs_on_the_owner_loop(runner_loop):
     mailbox = LoopMailbox("a@example.test", id="mailbox-1")
-    boxes = bind_collection(FakeMailboxes(mailbox), "mailbox", LoopOwner(runner_loop))
+    boxes = bind_collection(FakeMailboxes(mailbox), Mailbox, LoopOwner(runner_loop))
 
     async def use():
         rows = [row async for row in boxes.list()]
@@ -134,7 +135,7 @@ def test_a_credentials_collection_opens_only_ids_the_owner_lists_for_its_package
     mine = FakeCredential("com.example", "work", ["password"])
     theirs = FakeCredential("com.other", "work", ["password"])
     store = bind_collection(
-        FakeCredentials([mine, theirs]), "credential", LoopOwner(runner_loop),
+        FakeCredentials([mine, theirs]), Credential, LoopOwner(runner_loop),
         package="com.example", local=True,
     )
 

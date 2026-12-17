@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, call
 import pytest
 from mobilerun_core import Device, Secret
 from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
+from mobilerun_core.domains import Credential
 from native_core import (
     CREDENTIAL_ID,
     DEVICE_ID,
@@ -210,7 +211,7 @@ def adapter(device: Any = None, value: str = PASSWORD, client: Any = None) -> An
 
     sdk = client if client is not None else sdk_client(value)
     store = bind_collection(
-        sdk, "credential", LoopOwner(), package=PACKAGE,
+        sdk, Credential, LoopOwner(), package=PACKAGE,
         run_device=device,
     )
     login = asyncio.run(store.get(CREDENTIAL_ID))
@@ -419,7 +420,8 @@ def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, r
         "installs by app identifier (AppIdentity) without reinstall from the device owner's "
         "app library or the Mobilerun store are approved\n"
     )
-    assert [method for method, _, _ in cloud_phone.requests] == ["GET"]  # lazy cloud inventory only
+    # Eager inventory, capabilities and state; no write.
+    assert [method for method, _, _ in cloud_phone.requests] == ["GET"] * 3
 
 
 # B1: a real core handle whose backend has no protected input

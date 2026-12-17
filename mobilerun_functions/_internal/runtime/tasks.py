@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from mobilerun_core.domains import Task, Tasks
 from mobilerun_sdk.sdk import WaitFailureError
 from mobilerun_sdk.types.task_get_status_response import TaskGetStatusResponse
 from mobilerun_sdk.types.task_stop_response import TaskStopResponse
 from pydantic import BaseModel
 
 from .api.errors import NotAvailableError
-from .common import NOT_THE_RUN_DEVICE, api_path
+from .common import api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
@@ -29,7 +30,7 @@ RUN_TASK_REFUSALS = frozenset({
 })
 
 
-class RunTasks:
+class RunTasks(Tasks):
     """The SDK task contract over the run-owned start/read/cancel routes."""
 
     def __init__(self, client: Any, device: Device, run_id: str) -> None:
@@ -48,8 +49,6 @@ class RunTasks:
         execution_timeout: int | None = None,
         **options: Any,
     ) -> _RunTask:
-        if device_id != self._device.id:
-            raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
         if options:
             names = ", ".join(sorted(options))
             raise NotAvailableError("tasks", f"{HOSTED_OPTIONS_REASON}: {names}")
@@ -66,7 +65,13 @@ class RunTasks:
         started = await self._call(self._client.post(
             self._path, cast_to=object, body=body, options=request_options,
         ))
-        return _RunTask(self, started["id"])
+        return _RunTask(self, started)
+
+    def list(self) -> AsyncIterator[_RunTask]:
+        raise NotAvailableError("tasks", "hosted run tasks do not support list")
+
+    async def get(self, id: str) -> _RunTask:
+        raise NotAvailableError("tasks", "hosted run tasks do not support get")
 
     async def _call(self, request: Awaitable[Any]) -> dict[str, Any]:
         from mobilerun_sdk import APIStatusError
@@ -82,13 +87,18 @@ class RunTasks:
         return data
 
 
-class _RunTask:
+class _RunTask(Task):
     """One hosted task, with SDK status and wait/stop semantics."""
 
-    def __init__(self, tasks: RunTasks, id: str) -> None:
-        self.id = id
+    def __init__(self, tasks: RunTasks, state: dict[str, Any]) -> None:
+        self._run_task_id: str = state["id"]
+        self._public_id: str | None = state.get("taskId")
         self._tasks = tasks
-        self._path = tasks._api_path(RUN_TASK_PATH, task_id=id)
+        self._path = tasks._api_path(RUN_TASK_PATH, task_id=self._run_task_id)
+
+    @property
+    def id(self) -> str:
+        return self._public_id or self._run_task_id
 
     async def wait(
         self, *, timeout: float = 600, poll_interval: float = 1,
@@ -98,6 +108,7 @@ class _RunTask:
                 state = await self._tasks._call(
                     self._tasks._client.get(self._path, cast_to=object)
                 )
+                self._public_id = state.get("taskId") or self._public_id
                 if state["status"] in RUN_TASK_TERMINAL:
                     result = TaskGetStatusResponse.model_validate({
                         **{field.alias or name: state.get(field.alias or name)
@@ -111,5 +122,8 @@ class _RunTask:
                 await asyncio.sleep(poll_interval)
 
     async def stop(self) -> TaskStopResponse:
-        await self._tasks._call(self._tasks._client.post(f"{self._path}/cancel", cast_to=object))
+        state = await self._tasks._call(
+            self._tasks._client.post(f"{self._path}/cancel", cast_to=object)
+        )
+        self._public_id = state.get("taskId") or self._public_id
         return TaskStopResponse(cancelled=True)

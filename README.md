@@ -156,15 +156,15 @@ the cloud adapter. A test fills it with a fake instead, with no network, device 
 `FakeProxy`, `FakeCredential(package, name, fields)` (its `id` is `package/name`; it types only
 while its package is in the foreground and records `(package, name, field)` in `typed`),
 `FakeCredentials([login])` and `FakeMailboxes(...)` (collections listed and opened by id),
-`FakeTasks` (returns a configured result,
-validates `output` into the model a call asks for, records `calls` with the `resources` as
-references) and `FakeAI` (placeholder
+`FakeTasks` (starts a `FakeTask` with the configured status, message and output;
+records the keywords passed to `run` in `calls`; callers validate `status.output`) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
 methods works too.
 
 The device is core's `Device`. Use `FakeDevice.build()` from `mobilerun_functions.testing`
 (it records its actions in `calls`), or the standard library's `AsyncMock(spec=Device)`:
-set `device_id` and `ref()` (a spec'd mock supplies neither, and `Tasks` reads them) and give
+set `id` to the run device ID (a spec'd mock does not supply its value, and `Tasks` reads it),
+and give
 each method the result your script needs, with the real `Observation`, `Element` and
 `InstalledApp` values of mobilerun-core. Give the ports to the `Context` for a direct call:
 
@@ -180,6 +180,7 @@ from signup import Ctx, Input, main  # a script with `device: Device` and `mailb
 
 def test_signup_types_the_code() -> None:
     device = AsyncMock(spec=Device)
+    device.id = "dev-1"
     ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
     asyncio.run(main(Input(), ctx))
     device.type.assert_awaited_once_with("123456")
@@ -391,7 +392,8 @@ async def main(input: Input, ctx: Ctx) -> None:
 
 `ctx.device` is the connected `Device` of the run's existing device, connected on the
 runner's event loop with core's defaults (no humanization) and closed when the run ends,
-including after an error or cancellation. Observe the screen with `observe()`, which returns a
+including after an error or cancellation. Resolution checks device reachability before `main`.
+Observe the screen with `observe()`, which returns a
 typed `Observation` whose optional values stay `None` when the device does not report them:
 
 ```python
@@ -545,7 +547,9 @@ Treat OTPs as secrets: type them when needed, never log or return them.
 (read `.code` for the text) while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
 when you pass it, is returned. `mailbox.messages.list()` asynchronously iterates SDK message
-objects, with metadata in `.info`. No code yet (204) keeps polling; an unknown mailbox (404), a
+metadata views with `.id` and `.info`. Only metadata listing is supported: the message
+manager has no `get`, and listed messages expose no SDK I/O such as `refresh`.
+No code yet (204) keeps polling; an unknown mailbox (404), a
 conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`. Adapter
 I/O of a synchronous `main` (one without a device) runs on the runner's event loop, so
 `asyncio.run(ctx.email.wait_for_otp()).code` is safe there.
@@ -579,12 +583,16 @@ The device is core's `Device`; its methods, arguments and results are documented
 Declaring `tasks: Tasks` provides `await ctx.tasks.run(device_id=ctx.device.id, task=...,
 output_schema=Model, max_steps=..., **options)`. It starts a task on the run's device and returns
 a task object. Another device ID raises `NotAvailableError` before a request is made.
-`await task.wait()` uses SDK semantics. `await wait_or_stop(task, timeout=1800)` also stops the
+`await task.wait()` uses SDK semantics. Any task started by a binding is stopped when
+the run ends, including on an error or cancellation, unless its wait already reported a terminal status. `await wait_or_stop(task, timeout=1800)` also stops the
 task on deadline or cancellation and returns the SDK `TaskGetStatusResponse`, including failed
 or cancelled statuses. Read `status`, `succeeded`, `message`, `output` and `steps`. The caller
 validates structured `output`; Functions does not rewrite the owner's status on validation errors.
 Public tasks accept the SDK's own options (for example `vision=True` and `execution_timeout=`).
 Hosted tasks accept `output_schema`, `max_steps` and `execution_timeout`; other options are refused.
+`task.id` uses the public task ID once the owner reports it; until then a hosted task uses its
+run-task ID. Public task collections support `get(id)` and asynchronous `list()`; these
+collection reads are unavailable on hosted run tasks and fail explicitly before a request.
 
 ```python
 from mobilerun_functions import wait_or_stop
