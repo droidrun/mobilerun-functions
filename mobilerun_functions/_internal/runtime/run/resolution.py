@@ -34,7 +34,7 @@ from .bindings_file import Selection, check_bound
 from .connection import Connection
 
 if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
+    from mobilerun_core import Device
 
 LOCAL_TASKS_REASON = "needs --cloud"
 NOT_FOUND_REASON = "not found"
@@ -149,7 +149,7 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
                 raise NotAvailableError(name, "this run has no device")
 
 
-def _tasks(client: Any, device: AsyncDevice, run: RunInfo, connection: Connection) -> Any:
+def _tasks(client: Any, device: Device, run: RunInfo, connection: Connection) -> Any:
     if connection.platform:
         return RunTasks(client, device, run.run_id)
     return BoundTasks(CloudTasks(client=client), device)
@@ -161,7 +161,7 @@ def _cloud_device(run: RunInfo, connection: Connection) -> bool:
 
 async def _device(
     stack: AsyncExitStack, ctx: Context, connection: Connection
-) -> AsyncDevice:
+) -> Device:
     run = ctx.run
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
     return await connect_device(

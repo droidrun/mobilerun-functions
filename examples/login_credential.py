@@ -17,7 +17,7 @@ Bindings: examples/bindings/login_credential.yaml.
 
 from pydantic import BaseModel
 
-from mobilerun_functions import AsyncDevice, Context, Credential, ScriptError, binding, script
+from mobilerun_functions import Device, Context, Credential, ScriptError, binding, script
 
 
 class Input(BaseModel):
@@ -29,7 +29,7 @@ class Output(BaseModel):
 
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
     login: Credential = binding(package="com.example.app")
 
 

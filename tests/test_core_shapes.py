@@ -1,6 +1,6 @@
 """Functions on real mobilerun-core 2: native observations, protected credential typing.
 
-The device is the real `AsyncDevice` core returns; only the platform's HTTP exchange is faked
+The device is the real `Device` core returns; only the platform's HTTP exchange is faked
 (`native_core.CloudPhone`). Core's own conversion and focus checks decide what the credential
 binding sees; no case here recomputes them.
 """
@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, call
 
 import pytest
-from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core import Device, Secret
 from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
 from native_core import (
     CREDENTIAL_ID,
@@ -56,7 +56,7 @@ def credentials_file(tmp_path):
 
 def type_script(body: str = 'await ctx.vault.type_field(ctx.device, "password")') -> str:
     return source(
-        'device: AsyncDevice\nvault: Credential = binding(package="com.example")', body
+        'device: Device\nvault: Credential = binding(package="com.example")', body
     )
 
 
@@ -82,10 +82,10 @@ print(json.dumps({
 def test_the_script_gets_the_native_async_device_and_typed_values(cloud_phone, run_script):
     with warnings.catch_warnings():
         warnings.simplefilter("error", MobilerunCoreDeprecationWarning)
-        result = run_script(source("device: AsyncDevice", NATIVE_BODY), extra_args=CLI)
+        result = run_script(source("device: Device", NATIVE_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     report = json.loads(result.out)
-    assert report["type"] == "AsyncDevice"
+    assert report["type"] == "Device"
     assert report["package"] == PACKAGE
     assert report["geometry"] == [10, 10]
     assert report["device_id"] == DEVICE_ID
@@ -97,7 +97,7 @@ def test_the_script_gets_the_native_async_device_and_typed_values(cloud_phone, r
 
 
 def test_a_cloud_device_is_connected_without_humanization(cloud_phone, run_script):
-    result = run_script(source("device: AsyncDevice", "await ctx.device.tap(1, 2)"), extra_args=CLI)
+    result = run_script(source("device: Device", "await ctx.device.tap(1, 2)"), extra_args=CLI)
     assert result.code == 0, result.err
     assert cloud_phone.actions("POST", "/tap") == [{"x": 1, "y": 2}]  # no `humanize` in the body
 
@@ -215,7 +215,7 @@ def adapter(device: Any = None, value: str = PASSWORD, client: Any = None) -> An
 
 
 def mock_device(**state: Any) -> AsyncMock:
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     device.observe.return_value = real_observation(
         local_payload(phone_state(**state), FOCUSED_FIELD)
     )
@@ -261,7 +261,7 @@ def test_the_adapter_refuses_another_device_even_with_valid_focus():
 
 
 def test_the_adapter_refuses_an_observation_without_phone_state():
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     device.observe.return_value = real_observation({"a11y_tree": FOCUSED_FIELD})
     assert UNKNOWN_FOREGROUND in refusal(adapter(device), device)
     device.type_secret.assert_not_awaited()
@@ -400,14 +400,14 @@ except HitlDenied as denied:
 
 
 def test_tap_element_is_approved_through_the_functions_built_factory(cloud_phone, run_script):
-    result = run_script(source("device: AsyncDevice", TAP_ELEMENT_BODY), extra_args=CLI)
+    result = run_script(source("device: Device", TAP_ELEMENT_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     assert result.out == "(5, 5)\n"
     assert cloud_phone.actions("POST", "/tap") == [{"x": 5, "y": 5}]
 
 
 def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, run_script):
-    result = run_script(source("device: AsyncDevice", GATED_BODY), extra_args=CLI)
+    result = run_script(source("device: Device", GATED_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     assert result.out == (
         "device.delete_file\n"
@@ -442,7 +442,7 @@ class RawDriver:
 
 def test_a_backend_without_protected_input_is_refused_with_zero_raw_writes():
     driver = RawDriver()
-    device = AsyncDevice.from_driver(driver, platform_hint="android")
+    device = Device.from_driver(driver, platform_hint="android")
     guard = adapter(device)
 
     async def attempt() -> None:

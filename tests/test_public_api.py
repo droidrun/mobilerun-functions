@@ -16,7 +16,7 @@ ROOT_EXPORTS = [
     "ArtifactFileNotReadyError",
     "ArtifactLimitReachedError",
     "ArtifactRef",
-    "AsyncDevice",
+    "Device",
     "Context",
     "Credential",
     "CredentialInfo",
@@ -118,10 +118,10 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
     import mobilerun_core.domains as domains
     import mobilerun_core.testing as core_testing
 
-    for name in ("AsyncDevice", "Devices", "Mailbox", "Mailboxes", "MailboxInfo", "MailboxMessage",
+    for name in ("Device", "Devices", "Mailbox", "Mailboxes", "MailboxInfo", "MailboxMessage",
                  "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable"):
         assert getattr(mobilerun_functions, name) is getattr(domains, name), name
-    assert mobilerun_functions.AsyncDevice is mobilerun_core.AsyncDevice
+    assert mobilerun_functions.Device is mobilerun_core.Device
     assert mobilerun_functions.ExecutionResult is domains.TaskResult
     for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeMailboxes"):
         assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name

@@ -6,7 +6,7 @@ import pytest
 
 PRELUDE = '''
 from pydantic import BaseModel
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from mobilerun_functions import (
     Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxy, Tasks, binding, script,
 )
@@ -26,7 +26,7 @@ def source(fields, body="pass", *, before=""):
 
 def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
     code, out, err = inspect_source(source(
-        'phone: AsyncDevice\ntasks: Tasks = binding()\n'
+        'phone: Device\ntasks: Tasks = binding()\n'
         'netflix: Credentials = binding(package="com.netflix.mediaclient")\n'
         'gmail: Credentials = binding(package="com.google.android.gm")\n'
         'email: Mailbox\nproxy: Proxy\n'
@@ -55,10 +55,10 @@ def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
 
 
 def test_optionless_binding_equals_bare_annotation(inspect_source):
-    code, bare, err = inspect_source(source("phone: AsyncDevice\nemail: Mailbox\nproxy: Proxy"))
+    code, bare, err = inspect_source(source("phone: Device\nemail: Mailbox\nproxy: Proxy"))
     assert code == 0, err
     code, explicit, err = inspect_source(source(
-        "phone: AsyncDevice = binding()\nemail: Mailbox = binding()\nproxy: Proxy = binding()"
+        "phone: Device = binding()\nemail: Mailbox = binding()\nproxy: Proxy = binding()"
     ))
     assert code == 0, err
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
@@ -108,8 +108,8 @@ def test_legacy_and_no_context_require_nothing(inspect_source, signature):
 
 
 @pytest.mark.parametrize("field", [
-    "phone: dict", "phone: Concrete", "phone: AsyncDevice = Concrete()",
-    'phone: AsyncDevice = "cloud"', 'phone: AsyncDevice = {}', "phone: list[AsyncDevice]",
+    "phone: dict", "phone: Concrete", "phone: Device = Concrete()",
+    'phone: Device = "cloud"', 'phone: Device = {}', "phone: list[Device]",
 ])
 def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     code, out, err = inspect_source(source(field, before="\nclass Concrete:\n    pass\n"))
@@ -122,10 +122,10 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
 
 
 @pytest.mark.parametrize("fields,message", [
-    ("phone: AsyncDevice\nsecond: AsyncDevice", "at most one AsyncDevice"),
-    ("phone: AsyncDevice\na: Tasks\nb: Tasks", "at most one Tasks"),
+    ("phone: Device\nsecond: Device", "at most one Device"),
+    ("phone: Device\na: Tasks\nb: Tasks", "at most one Tasks"),
     ("a: Mailbox\na: Mailbox", "duplicate slot"),
-    ("phone: AsyncDevice\na: Proxy\nb: Proxy", "at most one Proxy"),
+    ("phone: Device\na: Proxy\nb: Proxy", "at most one Proxy"),
     ("a: AI\nb: AI", "at most one AI"),
     ("ai: AI = binding(package='pkg')", "accepts only binding()"),
     ("email: Mailbox = binding(package='pkg')", "accepts only binding()"),
@@ -133,14 +133,14 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     ("store: list[Credentials]", "declare the interface"),
     ("login: Credential", "requires binding"),
     ("pool: list[Credential]", "requires binding"),
-    ("phone: AsyncDevice\nproxy: Proxy = binding(package='pkg')",
+    ("phone: Device\nproxy: Proxy = binding(package='pkg')",
      "proxy: Proxy accepts only binding()"),
-    ("tasks: Tasks", "tasks: requires an AsyncDevice binding"),
+    ("tasks: Tasks", "tasks: requires an Device binding"),
     ("vault: Credentials", 'Credentials requires binding(package="...")'),
-    ('phone: AsyncDevice = binding(package="pkg")', "accepts only binding()"),
-    ('phone: AsyncDevice\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
-    ("proxy: Proxy", "proxy: requires an AsyncDevice binding"),
-    ("email: Mailbox\nproxy: Proxy", "proxy: requires an AsyncDevice binding"),
+    ('phone: Device = binding(package="pkg")', "accepts only binding()"),
+    ('phone: Device\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
+    ("proxy: Proxy", "proxy: requires an Device binding"),
+    ("email: Mailbox\nproxy: Proxy", "proxy: requires an Device binding"),
 ])
 def test_invalid_declarations_fail_at_inspect_and_run(inspect_source, run_script, fields, message):
     script = source(fields)
@@ -156,8 +156,8 @@ def test_invalid_declarations_fail_at_inspect_and_run(inspect_source, run_script
 
 @pytest.mark.parametrize("field", [
     'email: Mailbox = binding(input="mailbox_id")',
-    'phone: AsyncDevice\nproxy: Proxy = binding(input="proxy_id")',
-    'phone: AsyncDevice = binding(input="x")',
+    'phone: Device\nproxy: Proxy = binding(input="proxy_id")',
+    'phone: Device = binding(input="x")',
 ])
 def test_input_bound_declarations_are_refused_at_inspect_and_run(inspect_source, run_script, field):
     script = source(field, 'raise AssertionError("main was called")')
@@ -177,7 +177,7 @@ def test_business_fields_named_like_resources_stay_in_the_schema(inspect_source)
 
 
 def test_subclass_inherits_declarations(inspect_source):
-    script = source("pass", before="\nclass Parent(Context):\n    phone: AsyncDevice\n")
+    script = source("pass", before="\nclass Parent(Context):\n    phone: Device\n")
     script = script.replace("class Ctx(Context)", "class Ctx(Parent)")
     code, out, _ = inspect_source(script)
     assert code == 0
@@ -185,7 +185,7 @@ def test_subclass_inherits_declarations(inspect_source):
 
 
 def test_missing_device_fails_before_main(run_script):
-    result = run_script(source("device: AsyncDevice", 'raise AssertionError("main was called")'))
+    result = run_script(source("device: Device", 'raise AssertionError("main was called")'))
     assert result.code == 1
     assert result.envelope["error"] == {
         "code": "script_error",
@@ -196,7 +196,7 @@ def test_missing_device_fails_before_main(run_script):
 
 
 def test_local_tasks_fail_before_main(run_script):
-    result = run_script(source("device: AsyncDevice\ntasks: Tasks", 'print("MAIN")'))
+    result = run_script(source("device: Device\ntasks: Tasks", 'print("MAIN")'))
     assert result.code == 1
     assert result.envelope["error"]["message"] == "NotAvailableError: ctx.tasks needs --cloud"
     assert result.out == ""
@@ -217,7 +217,7 @@ def test_sync_empty_context_can_run_its_own_event_loop(run_script):
     "_private", "_device", "__dict__",
 ])
 def test_reserved_context_binding_names_are_rejected(inspect_source, run_script, name):
-    script = source(f"{name}: AsyncDevice")
+    script = source(f"{name}: Device")
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["message"] == (
@@ -230,7 +230,7 @@ def test_reserved_context_binding_names_are_rejected(inspect_source, run_script,
 
 
 def test_postponed_annotations_declare_the_same_device(inspect_source):
-    script = "from __future__ import annotations\n" + source("any_name: AsyncDevice")
+    script = "from __future__ import annotations\n" + source("any_name: Device")
     code, out, err = inspect_source(script)
     assert code == 0, err
     assert json.loads(out)["requires"] == {
@@ -240,7 +240,7 @@ def test_postponed_annotations_declare_the_same_device(inspect_source):
 
 
 def test_a_subclass_of_the_core_device_is_not_a_device_binding(inspect_source):
-    script = source("phone: Sub", before="\nclass Sub(AsyncDevice):\n    pass\n")
+    script = source("phone: Sub", before="\nclass Sub(Device):\n    pass\n")
     code, out, _ = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["message"].startswith("phone: the implementation belongs")
@@ -248,18 +248,18 @@ def test_a_subclass_of_the_core_device_is_not_a_device_binding(inspect_source):
 
 @pytest.mark.parametrize("extra", ["", "\ntasks: Tasks", "\nproxy: Proxy"])
 def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script, extra):
-    script = source("phone: AsyncDevice" + extra).replace("async def main", "def main")
+    script = source("phone: Device" + extra).replace("async def main", "def main")
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["code"] == "entry_point_invalid"
-    assert "an AsyncDevice binding needs an async entry point" in err
+    assert "an Device binding needs an async entry point" in err
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
 
 
 @pytest.mark.parametrize("annotation", [
-    "mobilerun_core.Device", "AsyncCloudDevice", "AsyncDevice | None",
+    "mobilerun_core.Device", "AsyncCloudDevice", "Device | None",
 ])
 def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, annotation):
     script = source(
@@ -270,7 +270,7 @@ def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, a
     assert code == 3
     document = json.loads(out)["error"]
     assert document["code"] == "entry_point_invalid"
-    assert document["message"] == "phone: declare the device as mobilerun_core.AsyncDevice"
+    assert document["message"] == "phone: declare the device as mobilerun_core.Device"
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
@@ -282,9 +282,9 @@ def test_core_domain_interfaces_are_slot_annotations_but_concrete_implementation
     """Interfaces (Mailbox, Tasks, ...) declare slots; a concrete core class such as
     CloudMailbox is rejected as a slot annotation with the implementation hint."""
     code, out, err = inspect_source(source(
-        'phone: AsyncDevice\ntasks: Tasks\nemail: Mailbox\ninboxes: Mailboxes\n'
+        'phone: Device\ntasks: Tasks\nemail: Mailbox\ninboxes: Mailboxes\n'
         'login: Credential = binding(package="app")',
-        before="\nfrom mobilerun_core.domains import AsyncDevice, Credential, Mailbox, Tasks\n",
+        before="\nfrom mobilerun_core.domains import Device, Credential, Mailbox, Tasks\n",
     ))
     assert code == 0, err
     document = json.loads(out)

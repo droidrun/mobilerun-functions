@@ -1,4 +1,4 @@
-"""The device binding is Core's own `AsyncDevice`, connected and closed on the runner loop."""
+"""The device binding is Core's own `Device`, connected and closed on the runner loop."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import httpx
 import mobilerun_core
 import pytest
-from mobilerun_core import AppIdentity, AsyncDevice, HitlDenied
+from mobilerun_core import AppIdentity, Device, HitlDenied
 from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstallsResponse
 from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
@@ -35,7 +35,7 @@ SECRET = "sk-placeholder-secret-value"
 BASE_URL = "https://api.example.test"
 LOCAL_GESTURES = {"humanize": False}
 CLOUD_UUID = "11111111-2222-3333-4444-555555555555"
-DEVICE_SCRIPT = source("device: AsyncDevice", "await ctx.device.tap(3, 7)")
+DEVICE_SCRIPT = source("device: Device", "await ctx.device.tap(3, 7)")
 
 
 def test_gate_approves_tap_element() -> None:
@@ -104,7 +104,7 @@ def test_identifier_install_sends_package_name_without_apk_url(
         return response
 
     monkeypatch.setattr(cloud_phone, "handle", handle)
-    result = run_script(source("device: AsyncDevice", '''
+    result = run_script(source("device: Device", '''
 from mobilerun_core import AppIdentity
 app = await ctx.device.install_app(AppIdentity("com.example.app"))
 print(app.identity.app_id)
@@ -124,7 +124,7 @@ class FakeCore:
         self.gates: list[Any] = []
         self.connects: list[tuple[str | None, dict[str, Any]]] = []
         self.events: list[tuple[str, asyncio.AbstractEventLoop]] = []
-        self.device = AsyncMock(spec=AsyncDevice)
+        self.device = AsyncMock(spec=Device)
         core = self
 
         class AsyncMobilerun:
@@ -142,7 +142,7 @@ class FakeCore:
             async def __aexit__(self, *exc_info: object) -> None:
                 core.events.append(("exit", asyncio.get_running_loop()))
 
-            async def connect(self, device_id: str | None, **kwargs: Any) -> AsyncDevice:
+            async def connect(self, device_id: str | None, **kwargs: Any) -> Device:
                 core.events.append(("connect", asyncio.get_running_loop()))
                 core.connects.append((device_id, kwargs))
                 return core.device
@@ -170,10 +170,10 @@ def connect(
     target: str = "cloud",
     platform: str | None = None,
     url: str | None = None,
-) -> AsyncDevice:
+) -> Device:
     connection = Connection.capture(False)
 
-    async def go() -> AsyncDevice:
+    async def go() -> Device:
         async with AsyncExitStack() as stack:
             return await connect_device(
                 stack, device_id, target=target, platform=platform, url=url,  # type: ignore[arg-type]
@@ -221,7 +221,7 @@ def test_cloud_connects_the_cloud_backend_without_humanizing(fake_core: FakeCore
     assert fake_core.connects == [("dev-42", {"backend": "cloud", "humanize": False})]
 
 
-def local_connect(device_id: str | None = None, **kwargs: Any) -> AsyncDevice:
+def local_connect(device_id: str | None = None, **kwargs: Any) -> Device:
     return connect(device_id, target="local", **kwargs)
 
 
@@ -349,7 +349,7 @@ def test_binding_cloud_ignores_local_flags_and_import_environment_changes(
         "--device-id", "dev-1", "--device-target", "local", "--device-url", "http://local",
         *cloud_flags,
     ]
-    script = source("device: AsyncDevice", 'await ctx.device.tap(3, 7)', before='''
+    script = source("device: Device", 'await ctx.device.tap(3, 7)', before='''
 import os
 os.environ["MOBILERUN_FUNCTIONS_ENV"] = "local"
 os.environ["MOBILERUN_API_KEY"] = "changed-by-script"
@@ -374,7 +374,7 @@ def test_binding_local_flags_and_file_credentials(fake_core, fake_local, tmp_pat
     path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
     path.chmod(0o600)
     script = source(
-        'device: AsyncDevice\nvault: Credentials = binding(package="com.example")',
+        'device: Device\nvault: Credentials = binding(package="com.example")',
         'print(await ctx.vault.list())',
     )
     result = run_script(script, extra_args=[
@@ -406,7 +406,7 @@ def test_the_factory_runs_and_closes_on_the_runner_loop_on_every_exit(
         ),
     }[outcome]
     args = ["--device-id", "dev-1"]
-    declarations = "device: AsyncDevice"
+    declarations = "device: Device"
     if outcome == "late-binding-failure":
         args.extend(file_args(tmp_path / "missing.yaml", account="work"))
         declarations += '\nvault: Credential = binding(package="com.example")'
@@ -434,7 +434,7 @@ def test_every_run_connects_a_fresh_session(fake_core, run_script):
 
 
 def test_an_injected_device_is_borrowed_and_nothing_is_connected(fake_core, write_script):
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     envelope = run_with_ports(write_script(DEVICE_SCRIPT), {}, device=device)
     assert envelope["ok"] is True, envelope
     device.tap.assert_awaited_once_with(3, 7)
@@ -443,9 +443,9 @@ def test_an_injected_device_is_borrowed_and_nothing_is_connected(fake_core, writ
 
 
 def test_a_sync_entry_point_with_a_supplied_mock_device_fails_early(write_script):
-    script = write_script(source("device: AsyncDevice").replace("async def main", "def main"))
+    script = write_script(source("device: Device").replace("async def main", "def main"))
     with pytest.raises(EntryPointError, match="needs an async entry point"):
-        run_with_ports(script, {}, device=AsyncMock(spec=AsyncDevice))
+        run_with_ports(script, {}, device=AsyncMock(spec=Device))
 
 
 def test_undeclared_bindings_are_plain_missing_attributes() -> None:
@@ -565,7 +565,7 @@ def test_file_credentials_never_type_another_packages_entry(
     path.write_text("com.other:\n  leak:\n    password: other-secret-value\n")
     path.chmod(0o600)
     result = run_script(source(
-        'device: AsyncDevice\nvault: Credential = binding(package="com.example")', 'print("MAIN")',
+        'device: Device\nvault: Credential = binding(package="com.example")', 'print("MAIN")',
     ), extra_args=[
         "--device-id", "serial", "--device-target", "local", *file_args(path, account="leak"),
     ])
@@ -581,7 +581,7 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
     fake_core, fake_local, run_script
 ):
     result = run_script(
-        source("device: AsyncDevice", "await ctx.device.tap(1, 2)"),
+        source("device: Device", "await ctx.device.tap(1, 2)"),
         extra_args=["--device-target", "local", "--device-id", "emulator-5554"],
     )
     assert result.code == 0, result.err

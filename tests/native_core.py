@@ -1,6 +1,6 @@
 """Real mobilerun-core 2 over a faked cloud HTTP transport.
 
-The device under test is the real `AsyncDevice` that `AsyncMobilerun.connect` returns; only the
+The device under test is the real `Device` that `AsyncMobilerun.connect` returns; only the
 HTTP exchange with the platform is faked. Payloads are the cloud JSON as sent and are checked
 against the generated SDK models, so the fake cannot drift from the contract.
 """
@@ -25,10 +25,10 @@ def spec_device(device_id=DEVICE_ID):
     """A spec'd mock of core's device that a task run can name: it has a kind and a reference."""
     from unittest.mock import AsyncMock, MagicMock
 
-    from mobilerun_core import AsyncDevice
+    from mobilerun_core import Device
     from mobilerun_core.domains import ResourceRef
 
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     device.kind = "device"
     device.device_id = device_id
     device.ref = MagicMock(return_value=ResourceRef("device", device_id))

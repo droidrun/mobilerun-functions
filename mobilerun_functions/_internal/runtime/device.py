@@ -1,4 +1,4 @@
-"""Device access: connect the run's `mobilerun-core` `AsyncDevice` on the runner loop."""
+"""Device access: connect the run's `mobilerun-core` `Device` on the runner loop."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .api.errors import NotAvailableError
 from .run.connection import Connection
 
 if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
+    from mobilerun_core import Device
 
     from .api.context import DevicePlatform, DeviceTarget
 
@@ -63,7 +63,7 @@ async def connect_device(
     platform: DevicePlatform | None,
     url: str | None,
     connection: Connection,
-) -> AsyncDevice:
+) -> Device:
     """Connect to the run's existing device and return the `mobilerun_core` device unchanged.
 
     The factory is entered on `stack`, so leaving the stack closes the device and its client.
@@ -81,7 +81,7 @@ def _local_backend(platform: str | None, url: str | None) -> str:
 
 async def _connect_local(
     stack: AsyncExitStack, device_id: str | None, platform: str | None, url: str | None
-) -> AsyncDevice:
+) -> Device:
     try:
         core = importlib.import_module("mobilerun_core")
         importlib.import_module("mobilerun_core_local")
@@ -92,7 +92,7 @@ async def _connect_local(
     client = await stack.enter_async_context(core.AsyncMobilerun(hitl_gate=device_gate))
     backend = _local_backend(platform, url)
     try:
-        device: AsyncDevice = await client.connect(
+        device: Device = await client.connect(
             device_id, backend=backend, url=url, humanize=False
         )
     except ValueError as exc:
@@ -102,7 +102,7 @@ async def _connect_local(
 
 async def _connect_cloud(
     stack: AsyncExitStack, device_id: str | None, connection: Connection
-) -> AsyncDevice:
+) -> Device:
     if not device_id:
         raise _missing("is not available: this run has no device")
     try:
@@ -113,5 +113,5 @@ async def _connect_cloud(
     client = await stack.enter_async_context(
         core.AsyncMobilerun(bearer=api_key, base_url=base_url, hitl_gate=device_gate)
     )
-    device: AsyncDevice = await client.connect(device_id, backend="cloud", humanize=False)
+    device: Device = await client.connect(device_id, backend="cloud", humanize=False)
     return device

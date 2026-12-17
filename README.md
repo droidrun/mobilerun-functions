@@ -21,8 +21,8 @@ extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[
 
 Functions runs on mobilerun-core's domain layer and re-exports it, so a script imports
 everything from `mobilerun_functions`, for example
-`from mobilerun_functions import AsyncDevice, Mailbox, Credentials, Tasks, Context, script`.
-`AsyncDevice`, `Devices`, `Mailbox`, `Mailboxes`, `MailboxInfo`, `Credential`, `Credentials`,
+`from mobilerun_functions import Device, Mailbox, Credentials, Tasks, Context, script`.
+`Device`, `Devices`, `Mailbox`, `Mailboxes`, `MailboxInfo`, `Credential`, `Credentials`,
 `CredentialInfo`, `Tasks` and `ExecutionResult` (core's `TaskResult`) are the same objects as in
 `mobilerun_core.domains`; `mobilerun_functions.testing` exports core's fakes, also the same
 objects: `FakeDevice`, `FakeDevices`, `FakeMailbox`, `FakeMailboxes`, `FakeCredential`,
@@ -163,8 +163,8 @@ references) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
 methods works too.
 
-The device is core's `AsyncDevice`. Use `FakeDevice.build()` from `mobilerun_functions.testing`
-(it records its actions in `calls`), or the standard library's `AsyncMock(spec=AsyncDevice)`:
+The device is core's `Device`. Use `FakeDevice.build()` from `mobilerun_functions.testing`
+(it records its actions in `calls`), or the standard library's `AsyncMock(spec=Device)`:
 set `device_id` and `ref()` (a spec'd mock supplies neither, and `Tasks` reads them) and give
 each method the result your script needs, with the real `Observation`, `Element` and
 `InstalledApp` values of mobilerun-core. Give the ports to the `Context` for a direct call:
@@ -173,14 +173,14 @@ each method the result your script needs, with the real `Observation`, `Element`
 import asyncio
 from unittest.mock import AsyncMock
 
-from mobilerun_functions import AsyncDevice, RunInfo
+from mobilerun_functions import Device, RunInfo
 from mobilerun_functions.testing import FakeMailbox
 
-from signup import Ctx, Input, main  # a script with `device: AsyncDevice` and `mailbox: Mailbox`
+from signup import Ctx, Input, main  # a script with `device: Device` and `mailbox: Mailbox`
 
 
 def test_signup_types_the_code() -> None:
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
     asyncio.run(main(Input(), ctx))
     device.type.assert_awaited_once_with("123456")
@@ -192,13 +192,13 @@ result envelope:
 ```python
 from unittest.mock import AsyncMock
 
-from mobilerun_functions import AsyncDevice
+from mobilerun_functions import Device
 from mobilerun_functions.testing import FakeMailbox, run_script
 
 envelope = run_script(
     "signup.py",
     {"name": "Ada"},
-    device=AsyncMock(spec=AsyncDevice),
+    device=AsyncMock(spec=Device),
     mailbox=FakeMailbox(codes=["123456"]),
 )
 assert envelope["ok"] is True
@@ -358,8 +358,8 @@ partial result, and use `ctx.state` to carry data to the next run.
 
 Declare what the function needs using interface types in a `Context` subclass. The runner
 provides implementations before `main`; the function file stays the same locally and in the
-cloud. The device is mobilerun-core's own `AsyncDevice`, returned unchanged: import it from
-`mobilerun_functions` (the same object as `mobilerun_core.AsyncDevice`) and see mobilerun-core
+cloud. The device is mobilerun-core's own `Device`, returned unchanged: import it from
+`mobilerun_functions` (the same object as `mobilerun_core.Device`) and see mobilerun-core
 for every method and result type.
 `Credential`, `Credentials`, `Mailboxes`,
 `Mailbox`, `Proxy`, `Tasks`, and `AI` are structural Python Protocols. A script that declares a
@@ -368,14 +368,14 @@ device needs an `async def` entry point; `inspect` and `run` refuse a synchronou
 ```python
 from pydantic import BaseModel
 from mobilerun_functions import (
-    AI, AsyncDevice, Context, Credential, Mailbox, Proxy, Tasks, binding, script,
+    AI, Device, Context, Credential, Mailbox, Proxy, Tasks, binding, script,
 )
 
 class Input(BaseModel):
     package: str = "com.example.app"
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
     account: Credential = binding(package="com.example.app")
     email: Mailbox
     proxy: Proxy
@@ -388,7 +388,7 @@ async def main(input: Input, ctx: Ctx) -> None:
     await ctx.account.type_field(ctx.device, "password")
 ```
 
-`ctx.device` is the connected `AsyncDevice` of the run's existing device, connected on the
+`ctx.device` is the connected `Device` of the run's existing device, connected on the
 runner's event loop with core's defaults (no humanization) and closed when the run ends,
 including after an error or cancellation. Observe the screen with `observe()`, which returns a
 typed `Observation` whose optional values stay `None` when the device does not report them:
@@ -418,7 +418,7 @@ The gate stops accidental device changes in Function code; the run key's scopes 
 the run may do on the server. There is no option to widen the gate.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
-backends. `AsyncDevice`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
+backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
 options. Declare at most one device, proxy, task client and AI client. Both `Proxy` and
 `Tasks` need a device. Resource choices are separate from the business input.
 
@@ -547,7 +547,7 @@ I/O of a synchronous `main` (one without a device) runs on the runner's event lo
 `asyncio.run(ctx.email.wait_for_code())` is safe there.
 
 `Proxy` is the proxy of the run's device: `await proxy.status()` reads
-`GET /devices/{id}/proxy`. It needs an `AsyncDevice` binding on a cloud device (`--cloud` or
+`GET /devices/{id}/proxy`. It needs an `Device` binding on a cloud device (`--cloud` or
 `--device-target cloud`) and never connects or changes a proxy. No resource is bought,
 created, or deleted during resolution.
 
@@ -568,13 +568,13 @@ async with ctx.ai.openai() as client:
     )
 ```
 
-The device is core's `AsyncDevice`; its methods, arguments and results are documented in the
+The device is core's `Device`; its methods, arguments and results are documented in the
 [mobilerun-core README and API docs](https://pypi.org/project/mobilerun-core/) (for example `observe`, `tap_element`, `swipe` with `ms`, `screenshot_bytes`,
 `type`, `key`, `start_app`, `list_apps`, `push_file`, `pull_file`).
 
 Declaring `tasks: Tasks` provides `await ctx.tasks.run(task, device=ctx.device, output=Model,
 max_steps=..., timeout=..., **options)`. It runs a natural-language task on the context's device, spends
-normal task usage, and buys nothing. `device` must be the context's `AsyncDevice`; any other object
+normal task usage, and buys nothing. `device` must be the context's `Device`; any other object
 raises `NotAvailableError("tasks", "device is not the run's device")` before a call is made.
 `timeout` is in seconds (default 1800). The result is an `ExecutionResult[T]` (success, answer,
 typed output, steps, task_id, trajectory_path, device); an output that does not match `Model`
@@ -684,8 +684,8 @@ you build in your own tests has the same sinks.
 
 ### Control the device
 
-Declare `device: AsyncDevice` in your `Ctx` (see the bindings contract above). The device is core's
-`AsyncDevice`; it needs the `[device]` extra for local backends. A run without a device or without the platform's
+Declare `device: Device` in your `Ctx` (see the bindings contract above). The device is core's
+`Device`; it needs the `[device]` extra for local backends. A run without a device or without the platform's
 environment raises `NotAvailableError` before `main`
 is called; scripts never build a client or read the environment. The platform handles the
 credentials and sets the API base URL in `MOBILERUN_BASE_URL`.

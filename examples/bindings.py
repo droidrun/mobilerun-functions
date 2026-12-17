@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from mobilerun_functions import (
     AI,
-    AsyncDevice,
+    Device,
     Context,
     Credential,
     Mailbox,
@@ -39,7 +39,7 @@ class Confirmation(BaseModel):
 
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
     credentials: Credential = binding(package="com.example.app")
     mailbox: Mailbox
     proxy: Proxy

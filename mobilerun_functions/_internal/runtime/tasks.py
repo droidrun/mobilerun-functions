@@ -17,7 +17,7 @@ from .api.results import ExecutionResult
 from .common import NOT_THE_RUN_DEVICE, POLL_INTERVAL, api_path
 
 if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
+    from mobilerun_core import Device
 
 T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
@@ -37,7 +37,7 @@ RUN_TASK_REFUSALS = frozenset({
 class BoundTasks(Tasks):
     """Core's public tasks for the run's device only: any other device is refused."""
 
-    def __init__(self, tasks: Tasks, device: AsyncDevice) -> None:
+    def __init__(self, tasks: Tasks, device: Device) -> None:
         self._tasks = tasks
         self._device = device
 
@@ -45,7 +45,7 @@ class BoundTasks(Tasks):
         self,
         task: str,
         *,
-        device: AsyncDevice,
+        device: Device,
         resources: Sequence[Resource] = (),
         output: type[T] | None = None,
         max_steps: int | None = None,
@@ -63,7 +63,7 @@ class BoundTasks(Tasks):
 class RunTasks(Tasks):
     """The run's own task routes: the platform holds the device lease for the run."""
 
-    def __init__(self, client: Any, device: AsyncDevice, run_id: str) -> None:
+    def __init__(self, client: Any, device: Device, run_id: str) -> None:
         self._client = client
         self._device = device
         self._api_path = partial(api_path, member="tasks", what="run or task id", run_id=run_id)
@@ -73,7 +73,7 @@ class RunTasks(Tasks):
         self,
         task: str,
         *,
-        device: AsyncDevice,
+        device: Device,
         resources: Sequence[Resource] = (),
         output: type[T] | None = None,
         max_steps: int | None = None,
@@ -115,7 +115,7 @@ class RunTasks(Tasks):
             state.get("output"), state.get("steps"),
         )
 
-    def _device_id(self, device: AsyncDevice) -> str:
+    def _device_id(self, device: Device) -> str:
         device_id = device.device_id if device is self._device else None
         if device_id is None:
             raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)

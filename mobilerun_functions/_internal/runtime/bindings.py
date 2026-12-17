@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from mobilerun_core import SecretInputRejected
-from mobilerun_core.clients.cloud.helpers.resource_id import canonical_uuid
+from mobilerun_core.utils.cloud.resource_id import canonical_uuid
 from mobilerun_core.domains import (
     Credential,
     CredentialFieldMissing,
@@ -30,7 +30,7 @@ from .api.errors import NotAvailableError
 from .common import NOT_THE_RUN_DEVICE, LoopOwner
 
 if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
+    from mobilerun_core import Device
     from mobilerun_core.domains.interface import Interface
 
 CREDENTIALS = "credentials"
@@ -43,7 +43,7 @@ class Slot:
 
     owner: LoopOwner
     package: str | None = None
-    run_device: AsyncDevice | None = None
+    run_device: Device | None = None
     local: bool = False
     listing: Sequence[CredentialInfo] | None = field(default=None, repr=False)
 
@@ -222,7 +222,7 @@ def bind(
     owner: LoopOwner,
     *,
     package: str | None = None,
-    run_device: AsyncDevice | None = None,
+    run_device: Device | None = None,
     local: bool = False,
 ) -> Any:
     """Bind one core resource; its interface comes from core."""
@@ -261,7 +261,7 @@ def bind_collection(
     owner: LoopOwner,
     *,
     package: str | None = None,
-    run_device: AsyncDevice | None = None,
+    run_device: Device | None = None,
     local: bool = False,
 ) -> BoundCollection:
     """Bind a core collection of resources of `kind`."""

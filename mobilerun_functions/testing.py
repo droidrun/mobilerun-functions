@@ -1,7 +1,7 @@
 """Run a script against fake adapters, without network, a device or credentials.
 
 Every `Context` member a script declares is a port; the runner fills it with the local or the
-cloud adapter. A test fills it with a fake instead. The device is Core's own `AsyncDevice`; a
+cloud adapter. A test fills it with a fake instead. The device is Core's own `Device`; a
 test passes Core's `FakeDevice` (re-exported here) or a stdlib mock of that class::
 
     device = FakeDevice.build("fake-1")

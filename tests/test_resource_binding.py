@@ -12,7 +12,7 @@ from typing import ClassVar, Protocol
 from unittest.mock import AsyncMock
 
 import pytest
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from mobilerun_core.domains import Credential, Mailbox
 from mobilerun_core.testing import FakeCredential, FakeCredentials, FakeMailbox, FakeMailboxes
 from native_core import FOCUSED_FIELD, local_payload, phone_state, real_observation
@@ -60,7 +60,7 @@ class LoopCredential(FakeCredential):
 
 
 def device_showing(package: str) -> AsyncMock:
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     device.observe.return_value = real_observation(
         local_payload(phone_state(package=package), FOCUSED_FIELD)
     )

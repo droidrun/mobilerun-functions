@@ -1,7 +1,7 @@
 """Script interface for Mobilerun routine scripts."""
 
 from mobilerun_core.domains import (
-    AsyncDevice,
+    Device,
     Credential,
     CredentialInfo,
     Credentials,
@@ -64,7 +64,7 @@ __all__ = [
     "ArtifactFileNotReadyError",
     "ArtifactLimitReachedError",
     "ArtifactRef",
-    "AsyncDevice",
+    "Device",
     "Context",
     "Credential",
     "CredentialInfo",

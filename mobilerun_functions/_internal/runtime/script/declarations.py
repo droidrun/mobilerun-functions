@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, get_type_hints
 
 from mobilerun_core.domains import (
-    AsyncDevice,
+    Device,
     Credential,
     Credentials,
     Mailbox,
@@ -41,8 +41,8 @@ _IMPLEMENTATION_HINT = (
 
 
 def is_device(interface: object) -> bool:
-    """Whether `interface` is Core's `AsyncDevice`."""
-    return interface is AsyncDevice
+    """Whether `interface` is Core's `Device`."""
+    return interface is Device
 
 
 def declares_device(interfaces: Iterable[object]) -> bool:
@@ -104,7 +104,7 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
             interface = args[0]
         default = getattr(ctx, name, Binding())
         if _is_other_core_device_type(interface):
-            raise EntryPointError(f"{name}: declare the device as mobilerun_core.AsyncDevice")
+            raise EntryPointError(f"{name}: declare the device as mobilerun_core.Device")
         known = interface in INTERFACES or is_device(interface)
         valid = known and isinstance(default, Binding)
         if not valid:
@@ -117,9 +117,9 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         result.append(Declaration(name, interface, default, many))
     has_device = declares_device(seen)
     if Tasks in seen and not has_device:
-        raise EntryPointError("tasks: requires an AsyncDevice binding")
+        raise EntryPointError("tasks: requires an Device binding")
     if Proxy in seen and not has_device:
-        raise EntryPointError("proxy: requires an AsyncDevice binding")
+        raise EntryPointError("proxy: requires an Device binding")
     return tuple(result)
 
 

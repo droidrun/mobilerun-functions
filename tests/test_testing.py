@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, call
 
 import pytest
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from native_core import real_observation, spec_device
 from pydantic import BaseModel, ValidationError
 
@@ -134,7 +134,7 @@ def test_the_example_main_awaits_every_fake_when_called_directly(password_screen
 
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
     mailbox: Mailbox
     proxy: Proxy
 
@@ -160,10 +160,10 @@ def test_run_script_refuses_a_port_the_script_does_not_declare(tmp_path):
     script_file = tmp_path / "device_only.py"
     script_file.write_text(
         "from pydantic import BaseModel\n"
-        "from mobilerun_core import AsyncDevice\n"
+        "from mobilerun_core import Device\n"
         "from mobilerun_functions import Context, script\n"
         "class Input(BaseModel):\n    pass\n"
-        "class Ctx(Context):\n    device: AsyncDevice\n"
+        "class Ctx(Context):\n    device: Device\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
     )
     with pytest.raises(RunnerFault, match=r"\['mailbox'\]"):
@@ -181,10 +181,10 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
     script_file = tmp_path / "partial.py"
     script_file.write_text(
         "from pydantic import BaseModel\n"
-        "from mobilerun_core import AsyncDevice\n"
+        "from mobilerun_core import Device\n"
         "from mobilerun_functions import Context, Mailbox, Proxy, script\n"
         "class Input(BaseModel):\n    pass\n"
-        "class Ctx(Context):\n    device: AsyncDevice\n    mailbox: Mailbox\n"
+        "class Ctx(Context):\n    device: Device\n    mailbox: Mailbox\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
     )
     envelope = run_script(script_file, {}, mailbox=FakeMailbox())
@@ -277,7 +277,7 @@ assert envelope["ok"] is True, envelope
 
 
 OBSERVE_SCRIPT = """
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from pydantic import BaseModel
 from mobilerun_functions import Context, script
 class Input(BaseModel):
@@ -285,7 +285,7 @@ class Input(BaseModel):
 class Output(BaseModel):
     tapped: str
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     observation = await ctx.device.observe(screenshot=False)
@@ -334,11 +334,11 @@ def test_the_core_fake_device_runs_in_a_script_through_run_script(tmp_path):
 
     script_file = tmp_path / "tap.py"
     script_file.write_text(
-        "from mobilerun_core import AsyncDevice\n"
+        "from mobilerun_core import Device\n"
         "from pydantic import BaseModel\n"
         "from mobilerun_functions import Context, script\n"
         "class Input(BaseModel):\n    pass\n"
-        "class Ctx(Context):\n    device: AsyncDevice\n"
+        "class Ctx(Context):\n    device: Device\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n"
         "    await ctx.device.tap(1, 2)\n"
     )

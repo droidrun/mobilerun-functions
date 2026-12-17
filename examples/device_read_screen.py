@@ -13,7 +13,7 @@ Bindings: none.
 
 from pydantic import BaseModel
 
-from mobilerun_functions import AsyncDevice, Context, script
+from mobilerun_functions import Device, Context, script
 
 
 class Input(BaseModel):
@@ -25,7 +25,7 @@ class Output(BaseModel):
 
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
 
 
 @script
