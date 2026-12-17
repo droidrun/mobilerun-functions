@@ -12,17 +12,16 @@ from typing import Any
 from unittest.mock import AsyncMock, call
 
 import pytest
-from mobilerun_core import Device
+from mobilerun_core import Device, ProxyStatus
 from native_core import real_observation, spec_device
 from pydantic import BaseModel, ValidationError
 
-from mobilerun_functions import Context, Mailbox, NotAvailableError, Proxy, RunInfo, wait_or_stop
+from mobilerun_functions import Context, Mailbox, NotAvailableError, RunInfo, wait_or_stop
 from mobilerun_functions._internal.runtime.run.runner import RunnerFault
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredential,
     FakeMailbox,
-    FakeProxy,
     FakeTasks,
     run_script,
 )
@@ -85,7 +84,7 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
         EXAMPLE, {"package": "com.example.app"},
-        device=device, credentials=credentials, mailbox=mailbox, proxy=FakeProxy(),
+        device=device, credentials=credentials, mailbox=mailbox,
         tasks=tasks, ai=ChatFakeAI(),
     )
     assert envelope["ok"] is True, envelope
@@ -121,7 +120,7 @@ def test_the_example_main_awaits_every_fake_when_called_directly(password_screen
     mailbox = FakeMailbox(codes=["424242"])
     ctx = example.Ctx(
         RunInfo(), device=device, credentials=credentials, mailbox=mailbox,
-        proxy=FakeProxy(), tasks=tasks, ai=ChatFakeAI(),
+        tasks=tasks, ai=ChatFakeAI(),
     )
     output = asyncio.run(example.main(example.Input(), ctx))
     assert output == example.Output(success=True)
@@ -138,21 +137,22 @@ def test_the_example_main_awaits_every_fake_when_called_directly(password_screen
 class Ctx(Context):
     device: Device
     mailbox: Mailbox
-    proxy: Proxy
 
 
 def test_a_context_takes_ports_for_direct_calls():
-    mailbox, proxy = FakeMailbox("a@example.test", ["1234"]), FakeProxy({"connected": False})
-    ctx = Ctx(RunInfo(), device=spec_device(), mailbox=mailbox, proxy=proxy)
+    mailbox = FakeMailbox("a@example.test", ["1234"])
+    device = spec_device()
+    device.proxy_status.return_value = ProxyStatus(False, None, None)
+    ctx = Ctx(RunInfo(), device=device, mailbox=mailbox)
 
-    async def use() -> tuple[str | None, str, dict[str, Any]]:
+    async def use() -> tuple[str | None, str, bool]:
         return (
             ctx.mailbox.address,
             (await ctx.mailbox.wait_for_otp()).code,
-            await ctx.proxy.status(),
+            (await ctx.device.proxy_status()).connected,
         )
 
-    assert asyncio.run(use()) == ("a@example.test", "1234", {"connected": False})
+    assert asyncio.run(use()) == ("a@example.test", "1234", False)
 
 
 def test_a_context_refuses_a_port_it_does_not_declare():
@@ -188,7 +188,7 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
     script_file.write_text(
         "from pydantic import BaseModel\n"
         "from mobilerun_core import Device\n"
-        "from mobilerun_functions import wait_or_stop, Context, Mailbox, Proxy, script\n"
+        "from mobilerun_functions import wait_or_stop, Context, Mailbox, script\n"
         "class Input(BaseModel):\n    pass\n"
         "class Ctx(Context):\n    device: Device\n    mailbox: Mailbox\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
@@ -275,7 +275,7 @@ class Block(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError(name)
 sys.meta_path.insert(0, Block())
 from mobilerun_functions.testing import (
-    FakeAI, FakeCredential, FakeCredentials, FakeMailbox, FakeProxy, FakeTasks, run_script)
+    FakeAI, FakeCredential, FakeCredentials, FakeMailbox, FakeTasks, run_script)
 envelope = run_script(
     {str(BARE_SCRIPT)!r}, {{}}, mailbox=FakeMailbox(codes=["1"]),
     credentials=FakeCredentials([FakeCredential("com.a", "m", ["f"])]), ai=FakeAI())

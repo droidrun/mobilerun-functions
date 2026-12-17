@@ -9,7 +9,8 @@ from pydantic import BaseModel
 from mobilerun_core import Device
 from mobilerun_functions import (
     ref, type_credential, wait_or_stop,
-    Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxy, Tasks, binding, script,
+    Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxies, Proxy, Tasks,
+    binding, script,
 )
 
 class Input(BaseModel):
@@ -39,7 +40,7 @@ def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
         "device": True,
         "credentials": ["com.google.android.gm", "com.netflix.mediaclient"],
         "mailbox": True,
-        "proxy": True,
+        "proxy": False,
         "tasks": True,
         "ai": True,
         "slots": [
@@ -126,7 +127,7 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     ("phone: Device\nsecond: Device", "at most one Device"),
     ("phone: Device\na: Tasks\nb: Tasks", "at most one Tasks"),
     ("a: Mailbox\na: Mailbox", "duplicate slot"),
-    ("phone: Device\na: Proxy\nb: Proxy", "at most one Proxy"),
+    ("a: Proxy\na: Proxy", "duplicate slot"),
     ("a: AI\nb: AI", "at most one AI"),
     ("ai: AI = binding(package='pkg')", "accepts only binding()"),
     ("email: Mailbox = binding(package='pkg')", "accepts only binding()"),
@@ -140,8 +141,8 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     ("vault: Credentials", 'Credentials requires binding(package="...")'),
     ('phone: Device = binding(package="pkg")', "accepts only binding()"),
     ('phone: Device\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
-    ("proxy: Proxy", "proxy: requires a Device binding"),
-    ("email: Mailbox\nproxy: Proxy", "proxy: requires a Device binding"),
+    ("proxies: list[Proxies]", "declare the interface"),
+    ("pool: Proxies = binding(package='pkg')", "accepts only binding()"),
 ])
 def test_invalid_declarations_fail_at_inspect_and_run(inspect_source, run_script, fields, message):
     script = source(fields)

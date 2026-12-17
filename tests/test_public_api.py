@@ -9,7 +9,6 @@ import mobilerun_functions.testing
 
 ROOT_EXPORTS = [
     "AI",
-    "AccountProxy",
     "ALLOWED_FORMATS",
     "ArtifactFileExpiredError",
     "ArtifactFileNotEligibleError",
@@ -84,7 +83,6 @@ TESTING_EXPORTS = [
     "FakeDevices",
     "FakeMailbox",
     "FakeMailboxes",
-    "FakeProxy",
     "FakeTasks",
     "RunnerFault",
     "input_schema",
@@ -122,8 +120,7 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
     import mobilerun_core.domains as domains
     import mobilerun_core.testing as core_testing
 
-    assert mobilerun_functions.AccountProxy is domains.Proxy
-    assert mobilerun_functions.Proxy is not domains.Proxy
+    assert mobilerun_functions.Proxy is domains.Proxy
     for name in ("PhoneNumber", "PhoneNumbers", "Proxies",
                  "Device", "Devices", "Mailbox", "Mailboxes",
                  "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable",

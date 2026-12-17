@@ -298,22 +298,16 @@ def test_local_mailbox_without_key_fails_before_main(sdk, monkeypatch, run_scrip
     assert requests == []
 
 
-def test_proxy_comes_from_the_device_alone(sdk, core, run_script):
-    responses, requests = sdk
-    responses.append((200, {"connected": True}))
+def test_proxy_comes_from_the_device_alone(cloud_phone, run_script, monkeypatch):
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    cloud_phone.proxy_connected = True
     result = run_script(source(
-        'device: Device\nproxy: Proxy',
-        'print(await ctx.proxy.status())',
-    ), extra_args=["--cloud", "--device-id", "dev-1"])
+        "device: Device", "print((await ctx.device.proxy_status()).connected)",
+    ), extra_args=["--device-id", "dev-1"])
     assert result.code == 0, result.err
-    assert result.out == (
-        "{'id': None, 'connected': True, 'name': None, 'protocol': None, 'source': None, "
-        "'$schema': None}\n"
-    )
-    assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/v1/devices/dev-1/proxy"),
-    ]
-    assert not responses
+    assert result.out == "True\n"
+    assert cloud_phone.actions("GET", "/devices/dev-1/proxy") == [None]
+    assert all("/connect/proxies" not in path for _, path, _ in cloud_phone.requests)
 
 
 def test_sync_main_mailbox_io_stays_on_the_runner_loop(sdk, run_script):
@@ -373,17 +367,15 @@ def test_mailbox_messages_are_read_on_the_runner_loop(sdk, run_script, through_c
 
 
 @pytest.mark.parametrize("mode", ["live", "dry_run", "verification"])
-def test_proxy_only_reads_in_every_mode(sdk, core, run_script, mode):
-    responses, requests = sdk
-    responses.append((200, {"connected": False}))
+def test_proxy_only_reads_in_every_mode(cloud_phone, run_script, mode):
+    cloud_phone.proxy_connected = False
     result = run_script(source(
-        'device: Device\nproxy: Proxy', 'print((await ctx.proxy.status())["connected"])',
+        "device: Device", "print((await ctx.device.proxy_status()).connected)",
     ), extra_args=["--cloud", "--device-id", "dev-1", "--mode", mode])
     assert result.code == 0, result.err
     assert result.out == "False\n"
-    assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/v1/devices/dev-1/proxy"),
-    ]
+    assert cloud_phone.actions("GET", "/devices/dev-1/proxy") == [None]
+    assert all(method == "GET" for method, _, _ in cloud_phone.requests)
 
 
 def test_cloud_flag_defaults_to_public_base_url(sdk, monkeypatch, run_script):
@@ -518,13 +510,12 @@ def test_local_proxy_fails_before_building_any_client(sdk, monkeypatch, run_scri
     built = []
     monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
     result = run_script(source(
-        'device: Device\nemail: Mailbox\n'
-        'proxy: Proxy',
+        'device: Device\nproxy: Proxy',
         'print("MAIN")',
     ), extra_args=["--device-target", "local", "--device-id", "emulator-5554"])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.proxy needs a cloud device (use --cloud or --device-target cloud)"
+        "NotAvailableError: ctx.proxy add 'proxy: PROXY_ID' to --bindings-file"
     )
     assert built == [] and requests == []
     assert result.out == ""
@@ -1016,7 +1007,7 @@ def test_resources_come_from_the_declaration_not_from_input(sdk, core, run_scrip
     decoy = "11111111-2222-4333-8444-555555555555"
     responses.append((200, mailbox_response()))
     result = run_script(
-        source("device: Device\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
+        source("device: Device\nemail: Mailbox", 'print("MAIN")'),
         {"mailbox_id": decoy, "proxy_id": decoy},
         bindings={"email": MAILBOX_ID}, extra_args=["--cloud", "--device-id", "dev-1"],
     )
@@ -1025,16 +1016,16 @@ def test_resources_come_from_the_declaration_not_from_input(sdk, core, run_scrip
     assert decoy not in "".join(str(request.url) + request.content.decode() for request in requests)
 
 
-def test_proxy_without_a_device_id_refuses_before_any_remote_call(sdk, monkeypatch, run_script):
+def test_old_proxy_declaration_cannot_infer_account_access(sdk, monkeypatch, run_script):
     _, requests = sdk
     built = []
     monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
     result = run_script(
         source("device: Device\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
-        extra_args=["--cloud"],
+        {"proxy_id": "p1"}, bindings={"email": MAILBOX_ID}, extra_args=CLOUD_DEVICE_ARGS,
     )
     assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.proxy this run has no device"
+        "NotAvailableError: ctx.proxy add 'proxy: PROXY_ID' to --bindings-file"
     )
     assert built == [] and requests == []
 
@@ -2468,7 +2459,7 @@ def test_cancellation_during_task_cleanup_is_not_swallowed(hosted):
     assert requests[-1] == ("POST", prefix + "/cancel")
 
 
-LOCAL_IMPORTS = "from mobilerun_functions import AccountProxy, Proxies, PhoneNumber, PhoneNumbers"
+LOCAL_IMPORTS = "from mobilerun_functions import PhoneNumber, PhoneNumbers"
 PROXY_ROW = {
     "id": "p1", "country": "US", "createdAt": "2026-01-01T00:00:00Z",
     "host": "proxy.example.test", "name": "work", "port": 8080, "status": "active",
@@ -2521,7 +2512,7 @@ async def read(ctx):
     assert not hasattr(message, "refresh")
     print(message.id, message.info.body)
 '''
-    script = source("route: AccountProxy\nline: PhoneNumber", "asyncio.run(read(ctx))",
+    script = source("route: Proxy\nline: PhoneNumber", "asyncio.run(read(ctx))",
                     before=before).replace("async def main", "def main")
     result = run_script(script, bindings={"route": "p1", "line": "n1"})
     assert result.code == 0, result.err
@@ -2566,7 +2557,7 @@ def test_local_collections_only_list_and_open_existing_resources(sdk, run_script
     ]
 
 
-@pytest.mark.parametrize("kind", ["AccountProxy", "PhoneNumber", "Proxies", "PhoneNumbers"])
+@pytest.mark.parametrize("kind", ["Proxy", "PhoneNumber", "Proxies", "PhoneNumbers"])
 @pytest.mark.parametrize("args", [[], ["--cloud"]])
 def test_hosted_local_domains_refused_before_any_io(kind, args, sdk, monkeypatch, run_script):
     _, requests = sdk
@@ -2583,7 +2574,7 @@ def test_hosted_local_domains_refused_before_any_io(kind, args, sdk, monkeypatch
 
 def test_local_domains_do_not_request_hosted_slots_or_device_proxy(inspect_source):
     code, out, err = inspect_source(source(
-        "route: AccountProxy\nlines: PhoneNumbers\nline: PhoneNumber\nroutes: Proxies"
+        "route: Proxy\nlines: PhoneNumbers\nline: PhoneNumber\nroutes: Proxies"
         "\nbox: Mailbox",
         before=LOCAL_IMPORTS,
     ))
@@ -2594,22 +2585,23 @@ def test_local_domains_do_not_request_hosted_slots_or_device_proxy(inspect_sourc
 
 
 def test_device_proxy_and_account_proxy_remain_distinct(sdk, core, run_script):
+    from mobilerun_core import ProxyStatus
+
     responses, requests = sdk
-    responses.extend([(200, {**PROXY_ROW, "password": "synthetic"}), (200, {"connected": False})])
+    responses.append((200, {**PROXY_ROW, "password": "synthetic"}))
+    core.device.proxy_status.return_value = ProxyStatus(False, None, None)
     result = run_script(source(
-        "device: Device\nproxy: Proxy\nroute: AccountProxy",
-        'print(ctx.route.status, (await ctx.proxy.status())["connected"])',
-        before=LOCAL_IMPORTS,
+        "device: Device\nroute: Proxy",
+        "print(ctx.route.status, (await ctx.device.proxy_status()).connected)",
     ), bindings={"route": "p1"}, extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 0, result.err
     assert result.out == "active False\n"
-    assert [(r.method, r.url.path) for r in requests] == [
-        ("GET", "/v1/connect/proxies/p1"), ("GET", "/v1/devices/dev-1/proxy"),
-    ]
+    core.device.proxy_status.assert_awaited_once_with()
+    assert [(r.method, r.url.path) for r in requests] == [("GET", "/v1/connect/proxies/p1")]
 
 
 @pytest.mark.parametrize(("kind", "hint"), [
-    ("AccountProxy", "PROXY_ID"), ("PhoneNumber", "PHONE_NUMBER_ID"),
+    ("Proxy", "PROXY_ID"), ("PhoneNumber", "PHONE_NUMBER_ID"),
 ])
 def test_local_handle_needs_explicit_selection(kind, hint, sdk, run_script):
     _, requests = sdk

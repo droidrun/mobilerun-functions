@@ -38,7 +38,6 @@ from ._internal.runtime.api.context import RunInfo
 from ._internal.runtime.api.errors import RunnerFault as RunnerFault
 from ._internal.runtime.api.schema import input_schema as input_schema
 from ._internal.runtime.api.schema import output_schema as output_schema
-from ._internal.runtime.proxy import FakeProxy
 from ._internal.runtime.run.runner import RunOptions, run
 
 __all__ = [
@@ -49,7 +48,6 @@ __all__ = [
     "FakeDevices",
     "FakeMailbox",
     "FakeMailboxes",
-    "FakeProxy",
     "FakeTasks",
     "RunnerFault",
     "input_schema",

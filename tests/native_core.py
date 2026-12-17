@@ -151,6 +151,7 @@ class CloudPhone:
         self.platform = platform
         self.requests: list[tuple[str, str, Any]] = []  # method, path?query, JSON body
         self.keyboard_status = 200
+        self.proxy_connected: bool | None = None
         AppListResponseItem.model_validate(APP_ROW)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -162,8 +163,13 @@ class CloudPhone:
             record = {"id": DEVICE_ID, "platform": self.platform, "state": "ready"}
             return httpx.Response(200, json=record)
         if path.endswith("/capabilities"):
-            capabilities = {"capabilities": {"proxy": False}, "deviceType": "emulated"}
+            capabilities = {
+                "capabilities": {"proxy": self.proxy_connected is not None},
+                "deviceType": "emulated",
+            }
             return httpx.Response(200, json=capabilities)
+        if path.endswith("/proxy") and self.proxy_connected is not None:
+            return httpx.Response(200, json={"connected": self.proxy_connected})
         if path.endswith("/ui-state"):
             return httpx.Response(200, json=self.payload)
         if path.endswith("/screenshots"):

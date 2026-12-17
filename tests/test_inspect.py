@@ -426,4 +426,4 @@ def test_inspect_bare_resources_reads_no_run_flag_and_needs_no_network(inspect_s
     assert code == 0, err
     document = json.loads(out)
     assert set(document["inputSchema"]["properties"]) == {"note"}
-    assert document["requires"]["mailbox"] is True and document["requires"]["proxy"] is True
+    assert document["requires"]["mailbox"] is True and document["requires"]["proxy"] is False

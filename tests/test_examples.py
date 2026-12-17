@@ -122,7 +122,7 @@ EXPECTED_REQUIRES = {
             },
             {"name": "mailbox", "kind": "mailbox", "many": False},
         ],
-        "proxy": True,
+        "proxy": False,
         "tasks": True,
         "ai": True,
     },

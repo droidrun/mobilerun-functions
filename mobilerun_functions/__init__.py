@@ -11,6 +11,7 @@ from mobilerun_core.domains import (
     PhoneNumber,
     PhoneNumbers,
     Proxies,
+    Proxy,
     Resource,
     ResourceRef,
     Tasks,
@@ -18,7 +19,6 @@ from mobilerun_core.domains import (
     ref,
     wait_or_stop,
 )
-from mobilerun_core.domains import Proxy as AccountProxy
 
 from ._internal.runtime.ai import AI
 from ._internal.runtime.api.binding import binding
@@ -55,13 +55,11 @@ from ._internal.runtime.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYT
 from ._internal.runtime.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
 from ._internal.runtime.files.local import LocalArtifacts, LocalFiles, RecordedUpload
 from ._internal.runtime.files.port import ArtifactRef, File, RunArtifacts, RunFiles
-from ._internal.runtime.proxy import Proxy
 from ._internal.runtime.script.entry import script
 from ._version import SDK_VERSION as __version__
 
 __all__ = [
     "AI",
-    "AccountProxy",
     "ALLOWED_FORMATS",
     "ArtifactFileExpiredError",
     "ArtifactFileNotEligibleError",

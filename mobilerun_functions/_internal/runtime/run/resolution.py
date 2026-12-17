@@ -13,10 +13,10 @@ from mobilerun_core.domains import (
     PhoneNumber,
     PhoneNumbers,
     Proxies,
+    Proxy,
     ResourceNotFound,
     Tasks,
 )
-from mobilerun_core.domains import Proxy as AccountProxy
 from mobilerun_core.errors.cloud import CloudRequestError
 from mobilerun_core.errors.phones import CloudLifecycleError
 from mobilerun_sdk import APIStatusError, NotFoundError
@@ -34,7 +34,6 @@ from ..api.errors import NotAvailableError
 from ..bindings import bind, bind_collection
 from ..common import LoopOwner
 from ..device import connect_device
-from ..proxy import Proxy, ProxyAdapter
 from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
 from ..tasks import RunTasks
@@ -90,7 +89,7 @@ async def _resolve(
             setattr(ctx, member, [])
             continue
         try:
-            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Proxy, Tasks)
+            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Tasks)
             remote_credentials = package is not None and selection.file is None
             needs_client = client is None and (remote_resource or remote_credentials)
             if needs_client:
@@ -115,14 +114,10 @@ async def _resolve(
                     [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
                 value = bind_collection(AsyncMailboxManager(client), Mailbox, owner)
-            elif item.interface in (AccountProxy, Proxies):
-                value = bind_collection(AsyncConnectProxyManager(client), AccountProxy, owner)
+            elif item.interface in (Proxy, Proxies):
+                value = bind_collection(AsyncConnectProxyManager(client), Proxy, owner)
             elif item.interface in (PhoneNumber, PhoneNumbers):
                 value = bind_collection(AsyncPhoneNumberManager(client), PhoneNumber, owner)
-            elif item.interface is Proxy:
-                device_id = ctx.run.device_id
-                assert device_id is not None
-                value = ProxyAdapter(client, device_id)
             elif item.interface is Tasks:
                 assert device is not None
                 value = _tasks(client, device, ctx.run, connection, owner=owner, stack=stack)
@@ -145,7 +140,6 @@ async def _resolve(
 
 def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> None:
     """Refuse a binding the run cannot satisfy before any remote call, whatever the order."""
-    run = ctx.run
     for item in entry.bindings:
         name = item.name
         if connection.hosted and item.interface in LOCAL_DOMAINS:
@@ -154,13 +148,6 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
             continue
         if item.interface is Tasks and not connection.cloud:
             raise NotAvailableError(name, LOCAL_TASKS_REASON)
-        if item.interface is Proxy:
-            if not _cloud_device(run, connection):
-                raise NotAvailableError(
-                    name, "needs a cloud device (use --cloud or --device-target cloud)"
-                )
-            if not run.device_id:
-                raise NotAvailableError(name, "this run has no device")
 
 
 def _tasks(

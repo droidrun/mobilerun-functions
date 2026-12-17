@@ -1,4 +1,4 @@
-"""Combined device, credential, mailbox, proxy, Tasks and AI demonstration.
+"""Combined device, credential, mailbox, Tasks and AI demonstration.
 
 python -m mobilerun_functions inspect examples/bindings.py
 python -m mobilerun_functions run examples/bindings.py \
@@ -18,7 +18,6 @@ from mobilerun_functions import (
     Credential,
     Device,
     Mailbox,
-    Proxy,
     ScriptError,
     Tasks,
     binding,
@@ -44,7 +43,6 @@ class Ctx(Context):
     device: Device
     credentials: Credential = binding(package="com.example.app")
     mailbox: Mailbox
-    proxy: Proxy
     tasks: Tasks
     ai: AI
 

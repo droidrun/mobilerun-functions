@@ -153,7 +153,7 @@ the cloud adapter. A test fills it with a fake instead, with no network, device 
 `mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeDevice` (core's in-memory device),
 `FakeMailbox` (returns the queued `codes`),
-`FakeProxy`, `FakeCredential(package, name, fields)` (its `id` is `package/name`; it types only
+`FakeCredential(package, name, fields)` (its `id` is `package/name`; it types only
 while its package is in the foreground and records `(package, name, field)` in `typed`),
 `FakeCredentials([login])` and `FakeMailboxes(...)` (collections listed and opened by id),
 `FakeTasks` (starts a `FakeTask` with the configured status, message and output;
@@ -368,7 +368,7 @@ device needs an `async def` entry point; `inspect` and `run` refuse a synchronou
 ```python
 from pydantic import BaseModel
 from mobilerun_functions import (
-    AI, Device, Context, Credential, Mailbox, Proxy, Tasks, binding, script, type_credential, wait_or_stop,
+    AI, Device, Context, Credential, Mailbox, Tasks, binding, script, type_credential, wait_or_stop,
 )
 
 class Input(BaseModel):
@@ -378,7 +378,6 @@ class Ctx(Context):
     device: Device
     account: Credential = binding(package="com.example.app")
     email: Mailbox
-    proxy: Proxy
     tasks: Tasks
     ai: AI
 
@@ -422,27 +421,34 @@ the run may do on the server. There is no option to widen the gate.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
-options. Declare at most one device, proxy, task client and AI client. Both `Proxy` and
-`Tasks` need a device. Resource choices are separate from the business input.
+options. Declare at most one device, task client and AI client. Only `Tasks` requires
+a device. Resource choices are separate from the business input.
+
+#### Migrating device proxy status
+
+Remove the old `proxy: Proxy` declaration when checking the run device. Replace
+`await ctx.proxy.status()` with `await ctx.device.proxy_status()` and read the returned
+`ProxyStatus` attributes, for example `(await ctx.device.proxy_status()).connected`.
+In tests, configure the device's `proxy_status()` result directly. The hosted
+`requires.proxy` field remains `false`. A device grants no account proxy access.
 
 #### Account proxies and phone numbers in local runs
 
-Keep using `mobilerun_functions.Proxy` for the run device's existing `await proxy.status()`
-binding. New device code can call `await ctx.device.proxy_status()`. To read an account
-proxy instead, declare `AccountProxy` (Core's `mobilerun_core.domains.Proxy`) and read
-its `status` property. A device declaration alone grants no account proxy or phone number.
+`mobilerun_functions.Proxy` now exports Core's account proxy directly. Replace the
+preview name `AccountProxy` with `Proxy`. Its `status` property describes the account
+resource. An old proxy declaration without an explicit ID fails before any lookup.
 
 ```python
-from mobilerun_functions import AccountProxy, Context, PhoneNumber
+from mobilerun_functions import Context, PhoneNumber, Proxy
 
 class Ctx(Context):
-    route: AccountProxy
+    route: Proxy
     line: PhoneNumber
 ```
 
 Select existing IDs in `--bindings-file`, for example
 `{"route": "PROXY_ID", "line": "PHONE_NUMBER_ID"}`. Use a list of IDs for
-`list[AccountProxy]` or `list[PhoneNumber]`. For account-wide access, explicitly declare
+`list[Proxy]` or `list[PhoneNumber]`. For account-wide access, explicitly declare
 `Proxies` or `PhoneNumbers` without a file entry. Each collection supports async iteration
 over `list()` and `await get(id)`. These reads use your local API key, including with
 `--cloud`. Hosted runs refuse these declarations before resolution, and `inspect` omits
@@ -581,11 +587,6 @@ No code yet (204) keeps polling; an unknown mailbox (404), a
 conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`. Adapter
 I/O of a synchronous `main` (one without a device) runs on the runner's event loop, so
 `asyncio.run(ctx.email.wait_for_otp()).code` is safe there.
-
-`Proxy` is the proxy of the run's device: `await proxy.status()` reads
-`GET /devices/{id}/proxy`. It needs a `Device` binding on a cloud device (`--cloud` or
-`--device-target cloud`) and never connects or changes a proxy. No resource is bought,
-created, or deleted during resolution.
 
 Declaring `ai: AI` (no default, or `binding()` without options; at most one) gives an OpenAI-compatible client for the
 platform AI: `ctx.ai.base_url` (the API base URL plus `/ai`, for example `https://api.mobilerun.ai/v1/ai`), `ctx.ai.api_key` (a bearer for that base URL

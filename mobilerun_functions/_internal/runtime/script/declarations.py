@@ -17,27 +17,26 @@ from mobilerun_core.domains import (
     PhoneNumber,
     PhoneNumbers,
     Proxies,
+    Proxy,
     Tasks,
 )
-from mobilerun_core.domains import Proxy as AccountProxy
 
 from ..ai import AI
 from ..api.binding import Binding
 from ..api.context import Context, RunInfo
 from ..api.errors import EntryPointError
-from ..proxy import Proxy
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
-SINGULAR = (Credential, Mailbox, AccountProxy, PhoneNumber)
-LOCAL_DOMAINS = (AccountProxy, Proxies, PhoneNumber, PhoneNumbers)
+SINGULAR = (Credential, Mailbox, Proxy, PhoneNumber)
+LOCAL_DOMAINS = (Proxy, Proxies, PhoneNumber, PhoneNumbers)
 MAILBOX_KINDS = (Mailbox, Mailboxes)
 KIND: dict[type, str] = {
     Mailbox: "mailbox", Credential: "credential",
     Mailboxes: "mailboxes", Credentials: "credentials",
 }
 SLOTS = (*KIND, *LOCAL_DOMAINS)
-INTERFACES = (*SLOTS, Proxy, Tasks, AI)
+INTERFACES = (*SLOTS, Tasks, AI)
 CORE_DOMAINS_MODULE = "mobilerun_core.domains"
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
@@ -123,8 +122,6 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
     has_device = declares_device(seen)
     if Tasks in seen and not has_device:
         raise EntryPointError("tasks: requires a Device binding")
-    if Proxy in seen and not has_device:
-        raise EntryPointError("proxy: requires a Device binding")
     return tuple(result)
 
 
@@ -158,7 +155,7 @@ def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
         "credentials": sorted(packages),
         "mailbox": bool(interfaces.intersection(MAILBOX_KINDS)),
         "slots": slots,
-        "proxy": Proxy in interfaces,
+        "proxy": False,  # Retain the hosted wire field without requesting a proxy.
         "tasks": Tasks in interfaces,
         "ai": AI in interfaces,
     }
