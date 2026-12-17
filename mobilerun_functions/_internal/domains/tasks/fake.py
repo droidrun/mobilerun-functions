@@ -7,7 +7,7 @@ from mobilerun_core.domains import Resource
 from mobilerun_core.testing import FakeTasks as CoreFakeTasks
 from pydantic import BaseModel
 
-from ..api.results import ExecutionResult
+from ...runtime.api.results import ExecutionResult
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice

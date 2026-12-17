@@ -2,8 +2,8 @@
 
 import json
 
-from mobilerun_functions._internal import cli
-from mobilerun_functions._internal.run.runner import EXIT_OK, EXIT_RUNNER_FAULT
+from mobilerun_functions._internal.runtime import cli
+from mobilerun_functions._internal.runtime.run.runner import EXIT_OK, EXIT_RUNNER_FAULT
 
 
 def test_new_writes_a_script_that_inspect_accepts(tmp_path, capsys):

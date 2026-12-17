@@ -12,9 +12,9 @@ from uuid import uuid4
 from mobilerun_core.domains import Resource, Tasks
 from pydantic import BaseModel, ValidationError
 
-from ..api.errors import NotAvailableError
-from ..api.results import ExecutionResult
-from ..common import NOT_THE_RUN_DEVICE, POLL_INTERVAL, api_path
+from ...runtime.api.errors import NotAvailableError
+from ...runtime.api.results import ExecutionResult
+from ...runtime.common import NOT_THE_RUN_DEVICE, POLL_INTERVAL, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice

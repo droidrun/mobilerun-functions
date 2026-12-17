@@ -17,7 +17,7 @@ from native_core import real_observation, spec_device
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_functions import Context, Mailbox, NotAvailableError, Proxy, RunInfo
-from mobilerun_functions._internal.run.runner import RunnerFault
+from mobilerun_functions._internal.runtime.run.runner import RunnerFault
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredential,

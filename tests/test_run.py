@@ -12,8 +12,8 @@ from mobilerun_functions import (
     RESULT_MAX_BYTES,
     STATE_MAX_BYTES,
 )
-from mobilerun_functions._internal import cli
-from mobilerun_functions._internal.run.io import atomic_write_text
+from mobilerun_functions._internal.runtime import cli
+from mobilerun_functions._internal.runtime.run.io import atomic_write_text
 
 
 def test_success(run_script):
@@ -267,7 +267,7 @@ BASE_INSTALL_DRIVER = """
 import sys
 for name in sys.argv[1].split(","):
     sys.modules[name] = None
-from mobilerun_functions._internal.cli import main
+from mobilerun_functions._internal.runtime.cli import main
 try:
     main(["--help"])
 except SystemExit as help_exit:
@@ -788,9 +788,9 @@ def test_run_info_has_no_resource_fields():
 
 def test_runner_fault_public_imports_are_identical():
     from mobilerun_functions import DatasetSink, RunnerFault, __version__
-    from mobilerun_functions._internal.api.errors import RunnerFault as ErrorFault
-    from mobilerun_functions._internal.files.dataset import DatasetSink as Sink
-    from mobilerun_functions._internal.run.runner import RunnerFault as RunnerFaultCompat
+    from mobilerun_functions._internal.domains.files.dataset import DatasetSink as Sink
+    from mobilerun_functions._internal.runtime.api.errors import RunnerFault as ErrorFault
+    from mobilerun_functions._internal.runtime.run.runner import RunnerFault as RunnerFaultCompat
 
     assert RunnerFault is ErrorFault is RunnerFaultCompat
     assert DatasetSink is Sink

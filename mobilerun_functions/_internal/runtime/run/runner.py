@@ -17,11 +17,11 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from ...domains.files.dataset import DatasetFile, DatasetSink
+from ...domains.files.hosted import run_outputs
 from ..api.context import Context, RunInfo
 from ..api.errors import RunnerFault as RunnerFault
 from ..constants import RESULT_MAX_BYTES, STATE_MAX_BYTES
-from ..files.dataset import DatasetFile, DatasetSink
-from ..files.hosted import run_outputs
 from ..script.contract import inspect_entry
 from ..script.entry import EntryPoint
 from ..script.loader import ScriptImportError, load_script

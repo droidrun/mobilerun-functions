@@ -25,7 +25,7 @@ from mobilerun_functions import (
     RunNotActiveError,
     RunOutputError,
 )
-from mobilerun_functions._internal.run.payload import CHUNK_BYTES, Payload
+from mobilerun_functions._internal.runtime.run.payload import CHUNK_BYTES, Payload
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 README = (Path(__file__).parent.parent / "README.md").read_text()
@@ -232,7 +232,7 @@ def test_every_documented_code_has_its_own_type_and_others_keep_their_code():
 
 
 def test_the_readme_example_is_a_valid_script_that_needs_nothing_declared(tmp_path, capsys):
-    from mobilerun_functions._internal import cli
+    from mobilerun_functions._internal.runtime import cli
 
     section = README.split("### Files and artifacts")[1].split("\n## ")[0].split("\n### ")[0]
     example = re.search(r"```python\n(.*?)```", section, re.S)

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from script_source import script_source
 
 from mobilerun_functions import key_field
-from mobilerun_functions._internal import cli
+from mobilerun_functions._internal.runtime import cli
 
 SAMPLE = script_source(
     "return Out(greeting=input.name)",

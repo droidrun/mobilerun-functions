@@ -40,9 +40,9 @@ from test_bindings import source
 from test_device import FakeCore
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._internal.common import LoopOwner
-from mobilerun_functions._internal.credentials.bound import BoundCredentials
-from mobilerun_functions._internal.tasks.cloud import BoundTasks
+from mobilerun_functions._internal.domains.credentials.bound import BoundCredentials
+from mobilerun_functions._internal.domains.tasks.cloud import BoundTasks
+from mobilerun_functions._internal.runtime.common import LoopOwner
 
 
 @pytest.fixture
@@ -829,9 +829,9 @@ def test_platform_other_task_errors_are_not_reported_as_unavailable(platform, ru
 
 
 def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypatch):
-    from mobilerun_functions._internal.tasks.cloud import RunTasks
+    from mobilerun_functions._internal.domains.tasks.cloud import RunTasks
 
-    monkeypatch.setattr("mobilerun_functions._internal.tasks.cloud.POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("mobilerun_functions._internal.domains.tasks.cloud.POLL_INTERVAL", 0.01)
     requests = []
 
     async def handle(request):
@@ -1055,7 +1055,7 @@ def test_ai_openai_names_the_extra_when_it_is_missing(sdk, monkeypatch, run_scri
 
 
 def test_ai_adapter_repr_hides_the_key():
-    from mobilerun_functions._internal.ai import AIAdapter
+    from mobilerun_functions._internal.runtime.ai import AIAdapter
 
     text = repr(AIAdapter("https://api.example.test/v1", "secret-key"))
     assert "secret-key" not in text
@@ -1703,7 +1703,7 @@ def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
         raise DisplayError("mailbox", "resource is unavailable")
 
     monkeypatch.setattr(
-        "mobilerun_functions._internal.mailboxes.bound.LoopMailboxes.get", unavailable
+        "mobilerun_functions._internal.domains.mailboxes.bound.LoopMailboxes.get", unavailable
     )
     result = run_script(
         source("signup: Mailbox", 'print("MAIN")'), bindings={"signup": MAILBOX_ID},
@@ -1717,7 +1717,7 @@ def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
 @pytest.mark.parametrize("segment", ["", ".", ".."])
 def test_api_path_refuses_non_resource_segments(segment):
     from mobilerun_functions import NotAvailableError
-    from mobilerun_functions._internal.common import api_path
+    from mobilerun_functions._internal.runtime.common import api_path
 
     with pytest.raises(
         NotAvailableError, match="ctx.tasks run or task id is not a valid path segment"
@@ -1726,7 +1726,7 @@ def test_api_path_refuses_non_resource_segments(segment):
 
 
 def test_api_path_escapes_slashes():
-    from mobilerun_functions._internal.common import api_path
+    from mobilerun_functions._internal.runtime.common import api_path
 
     path = api_path("/tasks/{id}", member="tasks", what="run or task id", id="a/b")
     assert path == "/tasks/a%2Fb"

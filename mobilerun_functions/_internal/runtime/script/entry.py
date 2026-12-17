@@ -11,10 +11,10 @@ from typing import Any, Literal, TypeGuard, TypeVar
 
 from pydantic import BaseModel
 
+from ...domains.files.dataset import Dataset
 from ..api.context import Context
 from ..api.errors import EntryPointError
 from ..constants import MODULE_NAME
-from ..files.dataset import Dataset
 from .declarations import Declaration, declarations, declares_device
 
 F = TypeVar("F", bound=Callable[..., Any])

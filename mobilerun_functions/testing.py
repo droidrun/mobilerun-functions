@@ -25,15 +25,15 @@ from typing import Any
 
 from mobilerun_core.testing import FakeDevice, FakeDevices, FakeMailbox, FakeMailboxes
 
-from ._internal.ai import FakeAI
-from ._internal.api.context import RunInfo
-from ._internal.api.errors import RunnerFault as RunnerFault
-from ._internal.api.schema import input_schema as input_schema
-from ._internal.api.schema import output_schema as output_schema
-from ._internal.credentials.fake import FakeCredential, FakeCredentials
-from ._internal.proxy import FakeProxy
-from ._internal.run.runner import RunOptions, run
-from ._internal.tasks.fake import FakeTasks
+from ._internal.domains.credentials.fake import FakeCredential, FakeCredentials
+from ._internal.domains.tasks.fake import FakeTasks
+from ._internal.runtime.ai import FakeAI
+from ._internal.runtime.api.context import RunInfo
+from ._internal.runtime.api.errors import RunnerFault as RunnerFault
+from ._internal.runtime.api.schema import input_schema as input_schema
+from ._internal.runtime.api.schema import output_schema as output_schema
+from ._internal.runtime.proxy import FakeProxy
+from ._internal.runtime.run.runner import RunOptions, run
 
 __all__ = [
     "FakeAI",

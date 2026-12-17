@@ -31,8 +31,11 @@ from native_core import (
 from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._internal.common import LoopOwner
-from mobilerun_functions._internal.credentials.bound import BoundCredential, BoundCredentials
+from mobilerun_functions._internal.domains.credentials.bound import (
+    BoundCredential,
+    BoundCredentials,
+)
+from mobilerun_functions._internal.runtime.common import LoopOwner
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
 NOT_FOREGROUND = "the credential's package is not in the foreground; open it first"

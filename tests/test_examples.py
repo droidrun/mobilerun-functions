@@ -13,9 +13,13 @@ import pytest
 import yaml
 
 from mobilerun_functions import MailboxInfo
-from mobilerun_functions._internal import cli
-from mobilerun_functions._internal.run.bindings_file import Selection, SlotRef, read_bindings
-from mobilerun_functions._internal.script.loader import load_script
+from mobilerun_functions._internal.runtime import cli
+from mobilerun_functions._internal.runtime.run.bindings_file import (
+    Selection,
+    SlotRef,
+    read_bindings,
+)
+from mobilerun_functions._internal.runtime.script.loader import load_script
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredential,

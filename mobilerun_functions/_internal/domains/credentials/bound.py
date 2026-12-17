@@ -15,8 +15,8 @@ from mobilerun_core.errors.local import LocalValidationError
 from mobilerun_core.errors.resources import CredentialFieldMissing
 from mobilerun_core.utils.quiet import quiet_logs
 
-from ..api.errors import NotAvailableError
-from ..common import NOT_THE_RUN_DEVICE, LoopOwner
+from ...runtime.api.errors import NotAvailableError
+from ...runtime.common import NOT_THE_RUN_DEVICE, LoopOwner
 from .port import CredentialInfo
 
 if TYPE_CHECKING:

@@ -10,11 +10,11 @@ from typing import Any, get_type_hints
 
 from mobilerun_core.domains import AsyncDevice, Credential, Mailbox, Mailboxes, Tasks
 
+from ...domains.credentials.port import Credentials
 from ..ai import AI
 from ..api.binding import Binding
 from ..api.context import Context, RunInfo
 from ..api.errors import EntryPointError
-from ..credentials.port import Credentials
 from ..proxy import Proxy
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()

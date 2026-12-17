@@ -7,7 +7,7 @@ from datetime import datetime
 from mobilerun_core.domains import Mailbox, Mailboxes, MailboxInfo
 from mobilerun_core.models.mailbox import MailboxMessage
 
-from ..common import LoopOwner
+from ...runtime.common import LoopOwner
 
 
 class LoopMailbox(Mailbox):

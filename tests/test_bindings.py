@@ -409,8 +409,8 @@ SECOND_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
 
 @pytest.fixture
 def read(tmp_path, write_script):
-    from mobilerun_functions._internal.run.bindings_file import read_bindings
-    from mobilerun_functions._internal.script.loader import load_script
+    from mobilerun_functions._internal.runtime.run.bindings_file import read_bindings
+    from mobilerun_functions._internal.runtime.script.loader import load_script
 
     def _read(mapping, *, cloud=True):
         entry = load_script(write_script(source(
@@ -426,7 +426,7 @@ def read(tmp_path, write_script):
 
 
 def test_a_plain_string_is_a_name_and_an_id_form_is_an_id(read):
-    from mobilerun_functions._internal.run.bindings_file import Selection, SlotRef
+    from mobilerun_functions._internal.runtime.run.bindings_file import Selection, SlotRef
 
     assert read({"one": "work", "many": ["work", {"id": ID}], "email": ID}) == {
         "one": Selection([SlotRef("work")]),
@@ -437,7 +437,7 @@ def test_a_plain_string_is_a_name_and_an_id_form_is_an_id(read):
 
 
 def test_the_id_form_works_in_a_local_file_binding(read, tmp_path):
-    from mobilerun_functions._internal.run.bindings_file import Selection, SlotRef
+    from mobilerun_functions._internal.runtime.run.bindings_file import Selection, SlotRef
 
     file = tmp_path / "credentials.yaml"
     assert read({"one": {"file": str(file), "account": {"id": "app/work"}}}, cloud=False) == {

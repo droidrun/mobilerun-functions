@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from mobilerun_core.errors.resources import CREDENTIAL_NO_FIELD
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 
-from ..api.errors import NotAvailableError
+from ...runtime.api.errors import NotAvailableError
 from .port import CredentialInfo
 
 if TYPE_CHECKING:

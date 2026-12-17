@@ -332,7 +332,7 @@ def test_invalid_script_error_code_warns_once(run_script, code, expected):
 def test_public_schema_wrappers_preserve_schema_modes():
     from pydantic import BaseModel, Field
 
-    from mobilerun_functions._internal.api.schema import model_schema
+    from mobilerun_functions._internal.runtime.api.schema import model_schema
     from mobilerun_functions.testing import input_schema, output_schema
 
     class Model(BaseModel):

@@ -1,5 +1,5 @@
 import sys
 
-from ._internal.cli import main
+from ._internal.runtime.cli import main
 
 sys.exit(main())
