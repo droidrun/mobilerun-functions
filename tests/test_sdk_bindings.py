@@ -1861,7 +1861,8 @@ def test_a_local_credential_of_another_package_is_refused_after_opening():
 
 
 def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
-    from mobilerun_core.domains import FileCredentials, NotCloudResolvable
+    from mobilerun_core.domains import FileCredentials, NotCloudResolvable, interface_of
+    from mobilerun_core.domains import ref as core_ref
 
     path = local_file(tmp_path, 'app:\n  work:\n    password: "file-secret-value"\n')
     client = MagicMock()  # the recorder: any SDK request lands here
@@ -1870,6 +1871,9 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
     async def attempt():
         store = credential_store(FileCredentials(path), "app", device, local=True)
         login = await store.get("app/work")
+        with pytest.raises(NotCloudResolvable):
+            core_ref(login)
+        assert interface_of(login).cls is Credential
         tasks = AsyncTaskManager(client)
         with pytest.raises(NotCloudResolvable):
             ref(login)
@@ -1885,6 +1889,8 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
 
 
 def test_a_cloud_credential_ref_is_the_owners_reference():
+    from mobilerun_core.domains import interface_of
+    from mobilerun_core.domains import ref as core_ref
 
     row = credential()
 
@@ -1897,7 +1903,9 @@ def test_a_cloud_credential_ref_is_the_owners_reference():
     client.credentials.packages.list.return_value = PackageListResponse.construct(**{"data": [row]})
     store = credential_store(client, "com.example")
     login = asyncio.run(store.get(CREDENTIAL_ID))
-    assert ref(login) == ResourceRef("credential", CREDENTIAL_ID)
+    assert login.id == "work"
+    assert core_ref(login) == ref(login) == ResourceRef("credential", CREDENTIAL_ID)
+    assert interface_of(login).cls is Credential
 
 
 TYPE_ONCE = (
@@ -2276,7 +2284,7 @@ def test_hosted_task_id_tracks_the_public_id_while_its_route_stays_private(
 @pytest.mark.parametrize("outcome", ["normal", "error", "cancelled"])
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 def test_unfinished_tasks_stop_on_run_exit_without_replacing_the_outcome(
-    sdk, core, monkeypatch, run_script, hosted, outcome, cleanup_fails,
+    sdk, core, monkeypatch, run_script, capsys, hosted, outcome, cleanup_fails,
 ):
     responses, requests = sdk
     if hosted:
@@ -2300,17 +2308,22 @@ def test_unfinished_tasks_stop_on_run_exit_without_replacing_the_outcome(
     else:
         responses.append((200, run_task("cancelling")) if hosted else
                          (200, {"cancelled": True}))
-    result = run_script(source("device: Device\ntasks: Tasks", body,
-                               before="\nimport asyncio\n"),
-                        extra_args=PLATFORM_ARGS if hosted else CLOUD_DEVICE_ARGS)
-    assert result.code == (0 if outcome == "normal" else 1), result.err
-    if outcome == "error":
-        assert result.envelope["error"]["message"] == "RuntimeError: original error"
-    elif outcome == "cancelled":
-        assert result.envelope["error"]["code"] == "cancelled"
+    script = source("device: Device\ntasks: Tasks", body, before="\nimport asyncio\n")
+    args = PLATFORM_ARGS if hosted else CLOUD_DEVICE_ARGS
+    if outcome == "cancelled":
+        # Direct coroutine cancellation propagates unchanged; SIGTERM has its own envelope path.
+        with pytest.raises(asyncio.CancelledError):
+            run_script(script, extra_args=args)
+        error_text = capsys.readouterr().err
     else:
-        assert result.out == "MAIN\n"
-    assert "cleanup error" not in result.err
+        result = run_script(script, extra_args=args)
+        assert result.code == (0 if outcome == "normal" else 1), result.err
+        if outcome == "error":
+            assert result.envelope["error"]["message"] == "RuntimeError: original error"
+        else:
+            assert result.out == "MAIN\n"
+        error_text = result.err
+    assert "cleanup error" not in error_text
     prefix = "/v1/compute/runs/run-1/tasks/run-task-1" if hosted else "/v1/tasks/task-1"
     assert [(r.method, r.url.path) for r in requests][-1] == ("POST", prefix + "/cancel")
     assert sum(r.method == "POST" and r.url.path.endswith("/cancel") for r in requests) == 1
@@ -2407,3 +2420,47 @@ def test_hosted_task_collection_methods_refuse_before_io(
         f"NotAvailableError: ctx.tasks hosted run tasks do not support {method}"
     )
     assert requests == []
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+def test_cancellation_during_task_cleanup_is_not_swallowed(hosted):
+    from contextlib import AsyncExitStack
+
+    from mobilerun_functions._internal.runtime.api.context import RunInfo
+    from mobilerun_functions._internal.runtime.run.connection import Connection
+    from mobilerun_functions._internal.runtime.run.resolution import _tasks
+    from mobilerun_functions._internal.runtime.tasks import RunTasks
+
+    requests = []
+
+    async def handle(request):
+        requests.append((request.method, request.url.path))
+        if request.url.path.endswith("/cancel"):
+            asyncio.get_running_loop().call_soon(asyncio.current_task().cancel)
+            await asyncio.sleep(1)
+            return httpx.Response(200, json=run_task("cancelling") if hosted else
+                                  {"cancelled": True})
+        return httpx.Response(200, json=run_task() if hosted else
+                              {"id": "task-1", "status": "queued"})
+
+    async def exercise():
+        async with AsyncExitStack() as stack:
+            client = await stack.enter_async_context(SDKClient(
+                api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
+                http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+            ))
+            device = run_device()
+            if hosted:
+                from mobilerun_functions._internal.runtime.bindings import bind
+                from mobilerun_functions._internal.runtime.common import LoopOwner
+
+                tasks = bind(RunTasks(client, device, "run-1"), LoopOwner(),
+                             run_device=device, stack=stack)
+            else:
+                tasks = _tasks(client, device, RunInfo(), Connection.capture(True), stack=stack)
+            await tasks.run(device_id=device.id, task="read screen")
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(exercise())
+    prefix = "/v1/compute/runs/run-1/tasks/run-task-1" if hosted else "/v1/tasks/task-1"
+    assert requests[-1] == ("POST", prefix + "/cancel")

@@ -12,6 +12,7 @@ from mobilerun_core.domains import (
     ResourceRef,
     Tasks,
     interface_of,
+    ref,
     wait_or_stop,
 )
 
@@ -45,7 +46,7 @@ from ._internal.runtime.api.errors import (
     UploadUnavailableError,
 )
 from ._internal.runtime.api.schema import ALLOWED_FORMATS
-from ._internal.runtime.bindings import ref, type_credential
+from ._internal.runtime.bindings import type_credential
 from ._internal.runtime.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
 from ._internal.runtime.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
 from ._internal.runtime.files.local import LocalArtifacts, LocalFiles, RecordedUpload

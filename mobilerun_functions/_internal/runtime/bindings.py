@@ -21,9 +21,9 @@ from mobilerun_core.domains import (
     get_credential,
     interface_of,
     list_credentials,
+    ref,
     require_foreground,
 )
-from mobilerun_core.domains import ref as core_ref
 from mobilerun_core.domains import type_credential as core_type_credential
 from mobilerun_core.domains.credentials.type_credential import REJECTED
 from mobilerun_core.errors.local import LocalValidationError
@@ -54,10 +54,6 @@ class Slot:
 def _raw(resource: Any) -> Any:
     return resource._resource if isinstance(resource, _Bound) else resource
 
-
-def ref(resource: Any) -> Any:
-    """Use core's owner identity, including for a bound resource."""
-    return core_ref(_raw(resource))
 
 
 async def type_credential(device: Device, credential: Any, field: str) -> None:
@@ -96,6 +92,7 @@ class _Bound:
 
     def __init__(self, resource: Any, slot: Slot) -> None:
         self._resource = resource
+        self.__wrapped__ = resource
         self._slot = slot
         self._finished = False
 
@@ -258,7 +255,7 @@ class BoundCollection:
                 owner_id = (
                     resource.id
                     if slot.local
-                    else canonical_uuid(core_ref(resource).id, interface_of(Credential).kind)
+                    else canonical_uuid(ref(resource).id, interface_of(Credential).kind)
                 )
                 if owner_id == wanted:
                     break

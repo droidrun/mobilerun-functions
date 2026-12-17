@@ -181,10 +181,13 @@ class LocalCounter(Counter):
 
 
 def test_an_interface_unknown_to_functions_binds_without_a_change_here(runner_loop):
+    from mobilerun_core.domains import interface_of
+
     counter = LocalCounter()
     bound = bind(counter, LoopOwner(runner_loop))
 
     assert asyncio.run(bound.bump(by=3)) == 3
 
     assert counter.loops == [runner_loop]
+    assert interface_of(bound).cls is Counter
     assert (bound.id, bound.label, bound.kind) == ("counter-1", "clicks", "counter")

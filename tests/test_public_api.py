@@ -119,7 +119,8 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
     import mobilerun_core.testing as core_testing
 
     for name in ("Device", "Devices", "Mailbox", "Mailboxes",
-                 "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable"):
+                 "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable",
+                 "ref", "interface_of"):
         assert getattr(mobilerun_functions, name) is getattr(domains, name), name
     assert mobilerun_functions.Device is mobilerun_core.Device
     for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeMailboxes"):
