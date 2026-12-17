@@ -22,11 +22,14 @@ extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[
 Functions runs on mobilerun-core's domain layer and re-exports it, so a script imports
 everything from `mobilerun_functions`, for example
 `from mobilerun_functions import AsyncDevice, Mailbox, Credentials, Tasks, Context, script`.
-`AsyncDevice`, `Devices`, `Mailbox`, `Mailboxes`, `MailboxInfo`, `Credential`, `Tasks` and
-`ExecutionResult` (core's `TaskResult`) are the same objects as in `mobilerun_core.domains`;
-`mobilerun_functions.testing` also exports core's `FakeDevice`, `FakeDevices`, `FakeMailbox` and
-`FakeTasks`. `Credentials` and `CredentialInfo` stay Functions' own, bound to the package of
-the slot and listed and opened by name. Credentials expose `fields` as a tuple.
+`AsyncDevice`, `Devices`, `Mailbox`, `Mailboxes`, `MailboxInfo`, `Credential`, `Credentials`,
+`CredentialInfo`, `Tasks` and `ExecutionResult` (core's `TaskResult`) are the same objects as in
+`mobilerun_core.domains`; `mobilerun_functions.testing` exports core's fakes, also the same
+objects: `FakeDevice`, `FakeDevices`, `FakeMailbox`, `FakeMailboxes`, `FakeCredential`,
+`FakeCredentials` and `FakeTasks`. Functions adds one thing: the runner binds each resolved
+resource to the run, so every call runs on the runner's event loop, and a credential slot
+enforces its declared package. Resources are listed and opened by **id**, as in core;
+`Credential.fields` is a tuple.
 
 Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
 `mobilerun_functions._internal` is private and may change without notice.
@@ -62,9 +65,10 @@ to a private file before editing it:
 Keep this private file out of version control. The YAML is package → account name → fields;
 only the declared package is visible to each slot. Paths in the bindings files are relative to
 those files, so `../credentials.yaml` points to this copy. Replace sample mailbox IDs with
-mailboxes you already own. To use cloud credentials, replace `{file: ..., account: work}` with
-`work`, or `{file: ..., accounts: [work, shop]}` with `[work, shop]`; omit the local `store`
-entry for cloud collections. With `--cloud`, local file references are refused.
+mailboxes you already own. A local credential's ID is `package/name`. To use cloud credentials,
+replace `{file: ..., account: com.example.app/work}` with the credential's ID (a UUID from
+`await ctx.store.list()`), or `{file: ..., accounts: [...]}` with a list of IDs; omit the local
+`store` entry for cloud collections. With `--cloud`, local file references are refused.
 
 ## Hello
 
@@ -150,8 +154,9 @@ the cloud adapter. A test fills it with a fake instead, with no network, device 
 `mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeDevice` (core's in-memory device),
 `FakeMailbox` (returns the queued `codes`),
-`FakeProxy`, `FakeCredential(package, name, fields)` (records
-`(package, name, field)` in `typed`), `FakeCredentials([login])` (a collection of fake logins),
+`FakeProxy`, `FakeCredential(package, name, fields)` (its `id` is `package/name`; it types only
+while its package is in the foreground and records `(package, name, field)` in `typed`),
+`FakeCredentials([login])` and `FakeMailboxes(...)` (collections listed and opened by id),
 `FakeTasks` (returns a configured result,
 validates `output` into the model a call asks for, records `calls` with the `resources` as
 references) and `FakeAI` (placeholder
@@ -215,8 +220,7 @@ assert envelope["result"] == {"accounts": ["work"], "addresses": ["signup@exampl
 ```
 
 `FakeAI` supplies placeholder settings; it does not simulate model responses. Stub its
-`openai()` client in tests that call completions. There is no bundled `Mailboxes` collection
-fake: implement its public `list()` / `get(id)` interface with `MailboxInfo` and `FakeMailbox`.
+`openai()` client in tests that call completions.
 
 A name that is not a binding of the script raises `TypeError` (`Context`) or `RunnerFault`
 (`run_script`). Bindings you leave out are resolved as in a normal run, so pass every binding
@@ -446,15 +450,13 @@ could look like this.
 ```yaml
 signup: 00000000-0000-0000-0000-000000000001
 inbox_pool: []
-sender: work
-accounts: [work, shop]
+sender: 94805d07-f463-4a2d-b84d-bc4563049fe4
+accounts: [94805d07-f463-4a2d-b84d-bc4563049fe4, 7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c]
 ```
 
-Use a mailbox ID or account name for one role and an ordered list for several. An empty list
-is valid. A plain string is a credential **name**. To select a credential by its ID, write
-`{id: "<credential id>"}` (also as a list item, such as `accounts: [work, {id: "..."}]`); an ID
-is never tried as a name and a name never as an ID. The ID must be one the credential owner
-lists for the slot's package, otherwise the run fails before `main`. A script gets the selected
+Use a mailbox ID or credential ID for one role and an ordered list for several. An empty list
+is valid. Every plain string is an **ID**; there is no lookup by name. The credential ID must be
+one the credential owner lists for the slot's package, otherwise the run fails before `main`. A script gets the selected
 credential with `ctx.sender.id`, and `ctx.tasks.run(task, device=ctx.device, resources=[ctx.sender])` sends its ID
 to the task, never its values; hosted run tasks do not take `resources` yet. Locally, a missing role or list fails before `main` with the missing line.
 Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
@@ -463,15 +465,15 @@ the run fails with a `NotAvailableError` naming the slot, even if the script nev
 Collections load on demand and need no selection.
 Use `await ctx.inboxes.list()` for frozen `MailboxInfo` records with `box.id`, `box.address`
 and `box.label`, then `await ctx.inboxes.get(box.id)` for a mailbox. Use `await ctx.store.list()`
-for frozen `CredentialInfo` records with `info.name` and `info.fields`, then
-`await ctx.store.get(info.name)` for a credential.
+for frozen `CredentialInfo` records with `info.id`, `info.name` and `info.fields`, then
+`await ctx.store.get(info.id)` for a credential.
 Tests can pass lists directly by slot name, such as `accounts=[login]`.
 
 To use a private local file, replace the credential entries with these references.
 
 ```yaml
-sender: {file: credentials.yaml, account: work}
-accounts: {file: credentials.yaml, accounts: [work, shop]}
+sender: {file: credentials.yaml, account: com.example.app/work}
+accounts: {file: credentials.yaml, accounts: [com.example.app/work, com.example.app/shop]}
 store: {file: credentials.yaml}
 ```
 
@@ -502,12 +504,11 @@ com.example.app:
 ```
 
 `Credential` exposes the app package, account name and field names through `package`, `name`
-and `fields` (a list of field names; values are never exposed). Cloud credentials are read in
+and `fields` (a tuple of field names; values are never exposed). Cloud credentials are read in
 three steps, all through mobilerun-core:
 
 - The package listing, `GET /v1/credentials/packages/{packageName}` with `values=false`, shows
-  which credentials the owner lists for the slot's package. A selection by name or by ID must
-  appear in it; the package spelling is the owner's, so the runtime never compares package
+  which credentials the owner lists for the slot's package. A selected ID must appear in it; the package spelling is the owner's, so the runtime never compares package
   strings itself.
 - The credential's metadata, `GET /v1/credentials/{id}` (no values), is read once the selection
   is made.
@@ -522,10 +523,10 @@ The credential types only into the run's own bound device. The runtime observes 
 refuses to type unless the foreground app, as reported by `Observation.phone_state.package_name`,
 equals the package the slot declares with `binding(package=...)` (plain equality on the
 Android package name). An unknown foreground app, the system UI, or another package is refused
-before any value is read. Core then checks the foreground again before reading the field and a
-second time after the read, immediately before it types through its protected input
-(`type_secret`), which also checks on a fresh read of the screen that an editable field is
-focused and types without humanization. When the device or its backend cannot confirm a focused
+before any value is read. Core checks the foreground again before reading the field and, in the
+same focus read that precedes the keystroke, once more as it types through its protected input
+(`type_secret`), which also checks that an editable field is focused and types without
+humanization. When the device or its backend cannot confirm a focused
 field (for example a legacy tree), the call is refused; there is no fallback to plain typing.
 The checks are successive reads, so the foreground can still change between them. These guards
 stop a trusted script from typing into the wrong app or field when the device's screen is
@@ -534,10 +535,7 @@ core installs logging filters so that `MOBILERUN_LOG=debug` and handlers added m
 write the value; logger levels are not changed. Fetch and driver failures are reported with a
 fixed message and without the value.
 
-From 0.2.0: replace `binding(label=...)` with a bare `Mailbox` field and select its ID
-in the mapping. Change a bound `Credentials` to `Credential` and put its account name there.
-Replace `--credentials-file` with `--bindings-file` pointing at the mapping. Flat credentials
-entries are refused: move each account under its package and name each field explicitly.
+Coming from 0.2.x: see the breaking changes in [CHANGELOG.md](CHANGELOG.md).
 
 `Mailbox.address` is the resolved address (or `None` when the owner has none).
 Treat OTPs as secrets: type them when needed, never log or return them.
