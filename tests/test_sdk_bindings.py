@@ -1846,7 +1846,7 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
     from mobilerun_core.domains import FileCredentials, NotCloudResolvable
 
     path = local_file(tmp_path, 'app:\n  work:\n    password: "file-secret-value"\n')
-    client = AsyncMock()  # the recorder: any SDK request lands here
+    client = MagicMock()  # the recorder: any SDK request lands here
     device = spec_device()
 
     async def attempt():
