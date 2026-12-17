@@ -118,14 +118,7 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
     assert mobilerun_functions.ExecutionResult is domains.TaskResult
     for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeMailboxes"):
         assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name
-    assert issubclass(mobilerun_functions.testing.FakeTasks, core_testing.FakeTasks)
-
-
-def test_functions_keeps_its_own_credential_collection_and_fake_credentials():
-    import mobilerun_core.domains as domains
-    import mobilerun_core.testing as core_testing
-
-    assert mobilerun_functions.Credentials is not domains.Credentials
-    assert mobilerun_functions.CredentialInfo is not domains.CredentialInfo
-    assert issubclass(mobilerun_functions.testing.FakeCredential, core_testing.FakeCredential)
-    assert mobilerun_functions.testing.FakeCredentials is not core_testing.FakeCredentials
+    for name in ("FakeCredential", "FakeCredentials", "FakeTasks"):
+        assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name
+    for name in ("Credentials", "CredentialInfo"):
+        assert getattr(mobilerun_functions, name) is getattr(domains, name), name

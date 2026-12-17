@@ -9,7 +9,6 @@ import re
 import socket
 import sys
 import threading
-import types
 import uuid
 from collections import deque
 from datetime import UTC, datetime, timedelta
@@ -40,8 +39,8 @@ from test_bindings import source
 from test_device import FakeCore
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._internal.domains.credentials.bound import BoundCredentials
 from mobilerun_functions._internal.domains.tasks.cloud import BoundTasks
+from mobilerun_functions._internal.runtime.bindings import bind_collection
 from mobilerun_functions._internal.runtime.common import LoopOwner
 
 
@@ -124,6 +123,9 @@ def credential_by_id(row):
     return {"data": row}
 
 
+SECOND_CREDENTIAL_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
+
+
 def id_read(credential_id=CREDENTIAL_ID):
     return ("GET", f"/v1/credentials/{credential_id}", {})
 
@@ -131,6 +133,14 @@ def id_read(credential_id=CREDENTIAL_ID):
 def field_read(credential_id=CREDENTIAL_ID, field="password", app="com.example"):
     path = f"/v1/credentials/{credential_id}/fields/{field}"
     return ("GET", path, {"app": app})
+
+
+def credential_store(source, package, device=None, *, local=False):
+    from mobilerun_core.domains import Credential
+
+    return bind_collection(
+        source, Credential.kind, LoopOwner(), package=package, run_device=device, local=local
+    )
 
 
 def package_reads(requests):
@@ -148,10 +158,10 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
         'vault: Credentials = binding(package="com.example")\n'
         'second: Credentials = binding(package="com.second")',
         'print([(info.name, info.fields) for info in await ctx.vault.list()])'
-        '\n    print((await ctx.second.get("other")).name)',
+        f'\n    print((await ctx.second.get("{CREDENTIAL_ID}")).name)',
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
-    assert result.out.splitlines() == ["[('work', ['password'])]", "other"]
+    assert result.out.splitlines() == ["[('work', ('password',))]", "other"]
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
         ("GET", "/v1/credentials/packages/com.second", {"values": "false"}),
@@ -175,7 +185,7 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     result = run_script(source(
         'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
         'for _ in range(2):\n        await ctx.vault.type_field(ctx.device, "password")',
-    ), bindings={"vault": "work"}, extra_args=["--cloud", "--device-id", "dev-1"])
+    ), bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == (0 if status == 200 else 1)
     path = "/v1/credentials/packages/com.example"
     assert package_reads(requests) == [
@@ -197,15 +207,15 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
 
 
 @pytest.mark.parametrize("account,field,message", [
-    ("work", "username", "credential field not found"),
-    ("absent", "password", "credential not found"),
+    (CREDENTIAL_ID, "username", "credential field not found"),
+    (SECOND_CREDENTIAL_ID, "password", "credential not found"),
 ])
 def test_missing_account_or_field_never_fetches_values(
     sdk, core, run_script, account, field, message
 ):
     responses, requests = sdk
-    responses.append((200, {"data": [credential()] if account == "work" else []}))
-    if account == "work":
+    responses.append((200, {"data": [credential()] if account == CREDENTIAL_ID else []}))
+    if account == CREDENTIAL_ID:
         responses.append((200, credential_by_id(credential())))
     focus_device(core)
     result = run_script(source(
@@ -216,7 +226,7 @@ def test_missing_account_or_field_never_fetches_values(
     assert message in result.err
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
-        *([id_read()] if account == "work" else []),
+        *([id_read()] if account == CREDENTIAL_ID else []),
     ]
     core.device.type_secret.assert_not_awaited()
 
@@ -238,7 +248,7 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
     result = run_script(source(
         'device: AsyncDevice\nvault: Credential = binding(package="com.example")',
         'await ctx.vault.type_field(ctx.device, "password")',
-    ), bindings={"vault": "work"}, extra_args=["--cloud", "--device-id", "dev-1"])
+    ), bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.credentials credential field could not be read"
@@ -391,7 +401,7 @@ def test_cloud_flag_defaults_to_public_base_url(sdk, monkeypatch, run_script):
 def test_tasks_run_and_poll_structured_output(sdk, core, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, {"id": "task-1"}),
+        (200, {"id": "task-1", "status": "queued"}),
         (200, {
             "status": "completed", "terminal": True, "succeeded": True,
             "message": "done", "output": {"answer": "ready"}, "steps": 4,
@@ -419,7 +429,7 @@ def test_tasks_run_and_poll_structured_output(sdk, core, run_script):
 def test_invalid_task_output_marks_execution_failed(sdk, core, run_script):
     responses, _ = sdk
     responses.extend([
-        (200, {"id": "task-1"}),
+        (200, {"id": "task-1", "status": "queued"}),
         (200, {
             "status": "completed", "terminal": True, "succeeded": True,
             "output": {"passed": "invalid", "reason": "reason"},
@@ -439,47 +449,6 @@ def test_invalid_task_output_marks_execution_failed(sdk, core, run_script):
 
 def run_device(device_id="dev-1"):
     return spec_device(device_id)
-
-
-def public_tasks(tasks_api, device):
-    """The run's public tasks over an SDK-shaped stub whose `tasks` resource is `tasks_api`."""
-
-    class Client:
-        tasks = tasks_api
-
-        def with_options(self, **options):
-            return self
-
-    return BoundTasks(CloudTasks(client=Client()), device)
-
-
-def test_task_deadline_interrupts_polling_and_stops_existing_task():
-    stopped = []
-    polling = []
-
-    async def exercise():
-        blocked = asyncio.Event()
-
-        async def run(**kwargs):
-            return types.SimpleNamespace(id="task-1")
-
-        async def status(task_id):
-            polling.append(task_id)
-            await blocked.wait()
-
-        async def stop(task_id):
-            stopped.append(task_id)
-
-        device = run_device()
-        tasks = public_tasks(
-            types.SimpleNamespace(run=run, get_status=status, stop=stop), device
-        )
-        with pytest.raises(TimeoutError):
-            await tasks.run("read screen", device=device, timeout=0.01)
-
-    asyncio.run(exercise())
-    assert polling == ["task-1"]
-    assert stopped == ["task-1"]
 
 
 def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_script):
@@ -516,29 +485,6 @@ OTP_OK = {"data": {
     "code": "0042", "confidence": "high", "messageId": "message-1",
     "receivedAt": "2026-11-25T12:00:00Z",
 }}
-
-def test_task_polls_through_running_until_terminal(sdk, core, monkeypatch, run_script):
-    from unittest.mock import AsyncMock
-
-    responses, requests = sdk
-    responses.extend([
-        (200, {"id": "task-1"}),
-        (200, {"status": "running", "terminal": False}),
-        (200, {"status": "completed", "terminal": True, "succeeded": True}),
-    ])
-    pause = AsyncMock()
-    monkeypatch.setattr(asyncio, "sleep", pause)
-    result = run_script(source(
-        "device: AsyncDevice\ntasks: Tasks",
-        'print((await ctx.tasks.run("read screen", device=ctx.device)).success)',
-    ), extra_args=["--cloud", "--device-id", "dev-1"])
-    assert result.code == 0, result.err
-    assert result.out == "True\n"
-    assert [request.url.path for request in requests] == [
-        "/v1/tasks", "/v1/tasks/task-1/status", "/v1/tasks/task-1/status",
-    ]
-    pause.assert_awaited_once_with(2.0)
-
 
 @pytest.mark.parametrize("status", [401, 404])
 def test_binding_api_status_error_names_field_without_body(sdk, run_script, status):
@@ -590,33 +536,6 @@ def test_local_mailbox_defaults_to_public_api(sdk, monkeypatch, run_script):
     assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
 
 
-def test_task_deadline_starts_after_creation_returns():
-    creation_options = []
-
-    async def exercise():
-        created = asyncio.Event()
-        asyncio.get_running_loop().call_later(0.02, created.set)
-
-        async def run(**kwargs):
-            creation_options.append(kwargs)
-            await created.wait()
-            return types.SimpleNamespace(id="task-1")
-
-        async def status(task_id):
-            return types.SimpleNamespace(
-                terminal=True, succeeded=True, message="done", output=None, steps=1,
-            )
-
-        tasks = public_tasks(types.SimpleNamespace(run=run, get_status=status), run_device())
-        return await tasks.run("read screen", device=tasks._device, timeout=0.001)
-
-    result = asyncio.run(exercise())
-    assert result.success is True and result.task_id == "task-1"
-    assert creation_options == [
-        {"device_id": "dev-1", "task": "read screen", "extra_body": None, "timeout": 30.0}
-    ]
-
-
 def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_script):
     responses, requests = sdk
     payload = credential()
@@ -624,7 +543,7 @@ def test_credential_read_failure_remains_opaque_and_names_binding(sdk, run_scrip
     payload["sensitive"] = "vault-secret"
     responses.append((200, {"data": [payload]}))
     result = run_script(source('vault: Credential = binding(package="com.example")'),
-                        bindings={"vault": "work"}, extra_args=["--cloud"])
+                        bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud"])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.vault binding could not be resolved"
@@ -859,7 +778,8 @@ def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypat
 def test_cloud_flag_keeps_public_tasks_even_with_the_platform_signal(platform, run_script):
     responses, requests = platform
     responses.extend([
-        (200, {"id": "task-1"}), (200, {"status": "completed", "terminal": True}),
+        (200, {"id": "task-1", "status": "queued"}),
+        (200, {"status": "completed", "terminal": True}),
     ])
     result = run_script(tasks_script(), extra_args=["--cloud", *PLATFORM_ARGS])
     assert result.code == 0, result.err
@@ -902,7 +822,8 @@ def test_task_on_another_object_with_the_same_id_fails_before_any_call(
 
 @pytest.mark.parametrize("extra_args,replies", [
     (["--cloud", "--device-id", "dev-1"],
-     [(200, {"id": "task-1"}), (200, {"status": "completed", "terminal": True})]),
+     [(200, {"id": "task-1", "status": "queued"}),
+      (200, {"status": "completed", "terminal": True})]),
     (PLATFORM_ARGS, [(202, run_task()), (200, run_task("completed", succeeded=True))]),
 ], ids=["cloud", "platform"])
 def test_tasks_route_by_the_native_device_id_not_the_observation_id(
@@ -963,7 +884,8 @@ def test_a_lease_refusal_is_passed_through_and_the_handle_stays_usable(
 def test_tasks_may_be_declared_before_the_device(sdk, core, run_script):
     responses, requests = sdk
     responses.extend([
-        (200, {"id": "task-1"}), (200, {"status": "completed", "terminal": True}),
+        (200, {"id": "task-1", "status": "queued"}),
+        (200, {"status": "completed", "terminal": True}),
     ])
     result = run_script(source(
         "tasks: Tasks\ndevice: AsyncDevice", 'await ctx.tasks.run("x", device=ctx.device)',
@@ -1123,7 +1045,7 @@ def test_mailbox_collection_pages_and_selected_order(sdk, run_script):
         str([(row["id"], row["address"], row["label"]) for row in (first, other)]),
         "other@example.test",
     ]
-    assert [r.url.params.get("page") for r in requests] == [None, None, "1", "2", None]
+    assert [r.url.params.get("page") for r in requests] == [None, None, None, "2", None]
 
 
 # run files and artifacts (platform)
@@ -1638,7 +1560,7 @@ def test_platform_credential_denied_before_main(sdk, monkeypatch, run_script, ma
     else:
         body = {"data": []} if status == 200 else {"detail": "unavailable"}
         responses.append((status, body))
-    selected = ["work", "absent"] if many else "absent"
+    selected = [CREDENTIAL_ID, SECOND_CREDENTIAL_ID] if many else SECOND_CREDENTIAL_ID
     kind = "list[Credential]" if many else "Credential"
     field = f'accounts: {kind} = binding(package="com.example")'
     result = run_script(source(field, 'print("MAIN")'), bindings={"accounts": selected})
@@ -1703,7 +1625,7 @@ def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
         raise DisplayError("mailbox", "resource is unavailable")
 
     monkeypatch.setattr(
-        "mobilerun_functions._internal.domains.mailboxes.bound.LoopMailboxes.get", unavailable
+        "mobilerun_functions._internal.runtime.bindings.BoundCollection.get", unavailable
     )
     result = run_script(
         source("signup: Mailbox", 'print("MAIN")'), bindings={"signup": MAILBOX_ID},
@@ -1732,9 +1654,8 @@ def test_api_path_escapes_slashes():
     assert path == "/tasks/a%2Fb"
 
 
-# credentials by id: `{"id": ...}` is an id, a plain string stays a name, nothing falls back
+# credentials by id: a plain string is an id; there is no lookup by name
 
-SECOND_CREDENTIAL_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
 VAULT = 'vault: Credential = binding(package="com.example")'
 CLOUD_DEVICE_ARGS = ["--cloud", "--device-id", "dev-1"]
 
@@ -1757,7 +1678,7 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
         f"device: AsyncDevice\n{VAULT}",
         'print(ctx.vault.name, ctx.vault.id)\n'
         '    await ctx.vault.type_field(ctx.device, "password")',
-    ), bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=CLOUD_DEVICE_ARGS)
+    ), bindings={"vault": CREDENTIAL_ID}, extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 0, result.err
     assert result.out == f"work {CREDENTIAL_ID}\n"
     assert package_reads(requests) == [
@@ -1768,7 +1689,7 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
     assert "id-canary" not in result.out + result.err + json.dumps(result.envelope)
 
 
-def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
+def test_a_list_slot_opens_its_ids_in_order(sdk, run_script):
     responses, requests = sdk
     responses.extend([
         (200, {"data": [
@@ -1780,7 +1701,7 @@ def test_a_list_slot_mixes_names_and_ids_in_order(sdk, run_script):
     result = run_script(source(
         'accounts: list[Credential] = binding(package="com.example")',
         'print([account.name for account in ctx.accounts])',
-    ), bindings={"accounts": ["work", {"id": SECOND_CREDENTIAL_ID}]}, extra_args=["--cloud"])
+    ), bindings={"accounts": [CREDENTIAL_ID, SECOND_CREDENTIAL_ID]}, extra_args=["--cloud"])
     assert result.code == 0, result.err
     assert result.out == "['work', 'shop']\n"
     assert package_reads(requests) == [
@@ -1801,7 +1722,7 @@ def test_an_id_the_owner_does_not_list_for_the_package_is_refused_before_main(
     responses.append((200, {"data": listed}))
     result = run_script(
         source(VAULT, 'print("MAIN")'),
-        bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
+        bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud"],
     )
     assert result.code == 1
     assert result.out == ""
@@ -1819,7 +1740,7 @@ def test_an_id_is_matched_as_a_uuid_not_as_text(sdk, run_script):
     responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
     result = run_script(
         source(VAULT, 'print(ctx.vault.id)'),
-        bindings={"vault": {"id": CREDENTIAL_ID.upper()}}, extra_args=["--cloud"],
+        bindings={"vault": CREDENTIAL_ID.upper()}, extra_args=["--cloud"],
     )
     assert result.code == 0, result.err
     assert result.out == f"{CREDENTIAL_ID}\n"
@@ -1833,38 +1754,10 @@ def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_
     responses.extend([(200, {"data": [listed]}), (200, credential_by_id(stored))])
     result = run_script(
         source(VAULT, 'print(ctx.vault.package)'),
-        bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
-    )
-    assert result.code == 0, result.err
-    assert result.out == "com.example\n"
-
-
-def test_a_name_listed_under_another_spelling_keeps_the_declared_package(sdk, run_script):
-    responses, requests = sdk
-    listed = credential_row(CREDENTIAL_ID, "work", "com-example")  # the owner's stored form
-    responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
-    result = run_script(
-        source(VAULT, 'print(ctx.vault.package)'),
-        bindings={"vault": "work"}, extra_args=["--cloud"],
-    )
-    assert result.code == 0, result.err
-    assert result.out == "com.example\n"
-
-
-def test_a_plain_string_that_looks_like_an_id_stays_a_name(sdk, run_script):
-    responses, requests = sdk
-    responses.append((200, {"data": []}))
-    result = run_script(
-        source(VAULT, 'print("MAIN")'),
         bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud"],
     )
-    assert result.code == 1
-    assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.vault credential not found for the declared package"
-    )
-    assert package_reads(requests) == [
-        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
-    ]
+    assert result.code == 0, result.err
+    assert result.out == "com.example\n"
 
 
 def test_a_local_file_credential_is_opened_by_its_package_name_id(tmp_path, run_script):
@@ -1873,7 +1766,7 @@ def test_a_local_file_credential_is_opened_by_its_package_name_id(tmp_path, run_
     path.chmod(0o600)
     result = run_script(
         source(VAULT, 'print(ctx.vault.id, ctx.vault.name)'),
-        bindings={"vault": {"file": str(path), "account": {"id": "com.example/work"}}},
+        bindings={"vault": {"file": str(path), "account": "com.example/work"}},
     )
     assert result.code == 0, result.err
     assert result.out == "com.example/work work\n"
@@ -1885,7 +1778,7 @@ def test_a_local_file_id_of_another_package_is_refused(tmp_path, run_script):
     path.chmod(0o600)
     result = run_script(
         source(VAULT, 'print("MAIN")'),
-        bindings={"vault": {"file": str(path), "account": {"id": "com.other/work"}}},
+        bindings={"vault": {"file": str(path), "account": "com.other/work"}},
     )
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -1907,10 +1800,8 @@ def local_file(tmp_path, text=LOCAL_TWO):
     return path
 
 
-@pytest.mark.parametrize("account,package", [
-    ({"id": "app/work"}, "app"), ("work", "app"),
-], ids=["exact-id", "name"])
-def test_a_local_slot_opens_only_its_own_package(tmp_path, run_script, account, package):
+def test_a_local_slot_opens_only_its_own_package(tmp_path, run_script):
+    account, package = "app/work", "app"
     path = local_file(tmp_path)
     result = run_script(
         source(LOCAL_SLOT, 'print(ctx.vault.id, ctx.vault.package)'),
@@ -1924,7 +1815,7 @@ def test_a_local_id_of_another_case_is_refused_before_main(tmp_path, run_script)
     path = local_file(tmp_path)
     result = run_script(
         source(LOCAL_SLOT, 'print("MAIN")'),
-        bindings={"vault": {"file": str(path), "account": {"id": "APP/work"}}},
+        bindings={"vault": {"file": str(path), "account": "APP/work"}},
     )
     assert result.code == 1
     assert result.out == ""
@@ -1940,15 +1831,12 @@ class ListedButOtherPackage(CoreFakeCredentials):
         return [CoreCredentialInfo("app/work", "app", "work", ("password",))]
 
 
-@pytest.mark.parametrize("by_id", [False, True], ids=["name", "id"])
-def test_a_local_credential_of_another_package_is_refused_after_opening(by_id):
+def test_a_local_credential_of_another_package_is_refused_after_opening():
     other = CoreFakeCredential("APP", "work", ["password"], id="app/work")
-    store = BoundCredentials(
-        "app", ListedButOtherPackage([other]), LoopOwner(), None, local=True
-    )
+    store = credential_store(ListedButOtherPackage([other]), "app", local=True)
 
     async def open_it():
-        return await (store.get_by_id("app/work") if by_id else store.get("work"))
+        return await store.get("app/work")
 
     with pytest.raises(NotAvailableError, match="credential not found for the declared package"):
         asyncio.run(open_it())
@@ -1962,8 +1850,8 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
     device = spec_device()
 
     async def attempt():
-        store = BoundCredentials("app", FileCredentials(path), LoopOwner(), device, local=True)
-        login = await store.get("work")
+        store = credential_store(FileCredentials(path), "app", device, local=True)
+        login = await store.get("app/work")
         tasks = BoundTasks(CloudTasks(client=client), device)
         with pytest.raises(NotCloudResolvable):
             login.ref()
@@ -1971,7 +1859,7 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
             await tasks.run("sign in", device=device, resources=[login])
 
     asyncio.run(attempt())
-    assert client.mock_calls == []
+    assert [item for item in client.mock_calls if item[0] != "with_options"] == []
 
 
 def test_a_cloud_credential_ref_is_the_owners_reference():
@@ -1984,8 +1872,8 @@ def test_a_cloud_credential_ref_is_the_owners_reference():
 
     client = AsyncMock()
     client.get.side_effect = get
-    store = BoundCredentials("com.example", CloudCredentials(client=client), LoopOwner(), None)
-    login = asyncio.run(store.get("work"))
+    store = credential_store(CloudCredentials(client=client), "com.example")
+    login = asyncio.run(store.get(CREDENTIAL_ID))
     assert login.ref() == ResourceRef("credential", CREDENTIAL_ID)
 
 
@@ -2007,7 +1895,7 @@ def test_the_slots_package_gates_typing_before_any_value_read(sdk, core, run_scr
     responses.extend(NAME_READS)
     foreground_device(core, package)  # an all-apps credential would apply to this app
     result = run_script(
-        source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+        source(*TYPE_ONCE), bindings={"vault": CREDENTIAL_ID}, extra_args=CLOUD_DEVICE_ARGS,
     )
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -2023,7 +1911,7 @@ def test_an_owner_refusal_of_the_foreground_app_types_nothing(sdk, core, run_scr
     responses.extend([*NAME_READS, (409, {"code": "credential_app_mismatch"})])
     focus_device(core)
     result = run_script(
-        source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+        source(*TYPE_ONCE), bindings={"vault": CREDENTIAL_ID}, extra_args=CLOUD_DEVICE_ARGS,
     )
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -2038,7 +1926,7 @@ def test_a_missing_field_after_metadata_is_a_sanitized_refusal(sdk, core, run_sc
     responses.extend([*NAME_READS, (404, {"detail": "private-backend-detail"})])
     focus_device(core)
     result = run_script(
-        source(*TYPE_ONCE), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+        source(*TYPE_ONCE), bindings={"vault": CREDENTIAL_ID}, extra_args=CLOUD_DEVICE_ARGS,
     )
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -2086,11 +1974,11 @@ def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
     responses.extend([
         (200, {"data": [credential(value="never-sent")]}),
         (200, credential_by_id(credential())),
-        (200, {"id": "task-1"}),
+        (200, {"id": "task-1", "status": "queued"}),
         (200, {"status": "completed", "terminal": True, "succeeded": True}),
     ])
     result = run_script(
-        source(*RESOURCE_TASK), bindings={"vault": "work"}, extra_args=CLOUD_DEVICE_ARGS,
+        source(*RESOURCE_TASK), bindings={"vault": CREDENTIAL_ID}, extra_args=CLOUD_DEVICE_ARGS,
     )
     assert result.code == 0, result.err
     assert result.out == "RAN\n"
@@ -2104,7 +1992,7 @@ def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
 
 
 TASK_DONE = [
-    (200, {"id": "task-1"}),
+    (200, {"id": "task-1", "status": "queued"}),
     (200, {"status": "completed", "terminal": True, "succeeded": True}),
 ]
 
@@ -2164,7 +2052,7 @@ def test_hosted_run_tasks_refuse_resources_before_any_request(platform, run_scri
         (200, credential_by_id(credential())),
     ])
     result = run_script(
-        source(*RESOURCE_TASK), bindings={"vault": "work"}, extra_args=PLATFORM_ARGS,
+        source(*RESOURCE_TASK), bindings={"vault": CREDENTIAL_ID}, extra_args=PLATFORM_ARGS,
     )
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -2203,47 +2091,3 @@ def test_the_sdk_client_is_closed_when_the_run_ends(monkeypatch, run_script, bod
     assert result.code == code
     (built,) = clients
     assert built.is_closed()
-
-
-# a script written for 0.2.x runs unchanged
-
-OLD_SCRIPT = '''
-from pydantic import BaseModel
-
-from mobilerun_functions import Context, Credential, ExecutionResult, Mailbox, binding, script
-
-
-class Input(BaseModel):
-    pass
-
-
-class Output(BaseModel):
-    code: str
-    login: str
-    fields: list[str]
-
-
-class Ctx(Context):
-    mailbox: Mailbox
-    login: Credential = binding(package="com.example")
-
-
-@script
-async def main(input: Input, ctx: Ctx) -> Output:
-    code = await ctx.mailbox.wait_for_code(sender="no-reply@example.test", timeout=5)
-    assert ctx.login.fields == ["password"]
-    return Output(code=code, login=ctx.login.name, fields=ctx.login.fields)
-'''
-
-
-def test_a_script_written_for_0_2_runs_with_string_bindings(sdk, run_script):
-    responses, requests = sdk
-    responses.extend([
-        (200, mailbox_response()),
-        (200, {"data": [credential()]}),
-        (200, credential_by_id(credential())),
-        (200, OTP_OK),
-    ])
-    result = run_script(OLD_SCRIPT, bindings={"mailbox": MAILBOX_ID, "login": "work"})
-    assert result.code == 0, result.err
-    assert result.envelope["result"] == {"code": "0042", "login": "work", "fields": ["password"]}

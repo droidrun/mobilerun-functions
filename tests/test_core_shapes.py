@@ -18,6 +18,7 @@ import pytest
 from mobilerun_core import AsyncDevice, Secret
 from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
 from native_core import (
+    CREDENTIAL_ID,
     DEVICE_ID,
     FOCUSED_FIELD,
     PACKAGE,
@@ -31,10 +32,7 @@ from native_core import (
 from test_bindings import source
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._internal.domains.credentials.bound import (
-    BoundCredential,
-    BoundCredentials,
-)
+from mobilerun_functions._internal.runtime.bindings import bind_collection
 from mobilerun_functions._internal.runtime.common import LoopOwner
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
@@ -52,7 +50,7 @@ def credentials_file(tmp_path):
     path.write_text(f'com.example:\n  work:\n    password: "{PASSWORD}"\n')
     path.chmod(0o600)
     bindings = tmp_path / "bindings.json"
-    bindings.write_text(json.dumps({"vault": {"file": str(path), "account": "work"}}))
+    bindings.write_text(json.dumps({"vault": {"file": str(path), "account": "com.example/work"}}))
     return ["--bindings-file", str(bindings)]
 
 
@@ -123,7 +121,7 @@ def test_a_credential_list_has_field_names_only(cloud_phone, run_script, credent
     result = run_script(
         type_script("print(ctx.vault.fields)"), extra_args=[*CLI, *credentials_file]
     )
-    assert result.out == "['password']\n"
+    assert result.out == "('password',)\n"
 
 
 # E2-focus: core's tree evidence decides, whatever the phone state claims
@@ -203,12 +201,15 @@ def sdk_client(value: str = PASSWORD) -> AsyncMock:
     return client
 
 
-def adapter(device: Any = None, value: str = PASSWORD, client: Any = None) -> BoundCredential:
-    from mobilerun_core.domains import CloudCredentials
+def adapter(device: Any = None, value: str = PASSWORD, client: Any = None) -> Any:
+    from mobilerun_core.domains import CloudCredentials, Credential
 
     sdk = client if client is not None else sdk_client(value)
-    store = BoundCredentials(PACKAGE, CloudCredentials(client=sdk), LoopOwner(), device)
-    login = asyncio.run(store.get("work"))
+    store = bind_collection(
+        CloudCredentials(client=sdk), Credential.kind, LoopOwner(), package=PACKAGE,
+        run_device=device,
+    )
+    login = asyncio.run(store.get(CREDENTIAL_ID))
     sdk.get.reset_mock()
     return login
 
@@ -221,7 +222,7 @@ def mock_device(**state: Any) -> AsyncMock:
     return device
 
 
-def refusal(guard: BoundCredential, device: Any) -> str:
+def refusal(guard: Any, device: Any) -> str:
     with pytest.raises(NotAvailableError) as refused:
         asyncio.run(guard.type_field(device, "password"))
     return str(refused.value)

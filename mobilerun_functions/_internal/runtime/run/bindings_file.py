@@ -12,40 +12,24 @@ from ..api.errors import NotAvailableError, RunnerFault
 from ..script.entry import EntryPoint
 
 
-class SlotRef(NamedTuple):
-    """One selected resource: a plain string is a name (mailboxes: an id); `by_id` is an id."""
-
-    value: str
-    by_id: bool = False
-
-
 class Selection(NamedTuple):
-    refs: list[SlotRef]
+    """The ids selected for one slot; `file` is a local credentials file."""
+
+    ids: list[str]
     file: Path | None = None
-
-
-ID_FORM_KEYS = frozenset({"id"})
 
 
 def _reference(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _slot_ref(value: Any, credential_slot: bool) -> SlotRef | None:
-    if _reference(value):
-        return SlotRef(value)
-    id_form = credential_slot and isinstance(value, dict) and value.keys() == ID_FORM_KEYS
-    if id_form and _reference(value["id"]):
-        return SlotRef(value["id"], by_id=True)
-    return None
-
-
-def _slot_refs(value: Any, many: bool, credential_slot: bool) -> list[SlotRef] | None:
+def _slot_ids(value: Any, many: bool) -> list[str] | None:
     entries = value if many else [value]
     if not isinstance(entries, list):
         return None
-    refs = [_slot_ref(entry, credential_slot) for entry in entries]
-    return None if None in refs else [ref for ref in refs if ref is not None]
+    if not all(_reference(entry) for entry in entries):
+        return None
+    return list(entries)
 
 
 def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str, Selection]:
@@ -78,7 +62,7 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
         singular = item.singular
         key = "accounts" if item.many else "account"
         invalid = f"invalid binding for {name}; use references only"
-        if isinstance(value, dict) and value.keys() != ID_FORM_KEYS:
+        if isinstance(value, dict):
             local_source = not cloud and item.options.package and _reference(value.get("file"))
             keys = {"file", key} if singular else {"file"}
             valid_source = local_source and value.keys() == keys
@@ -94,10 +78,10 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
             value = value[key]
         if not singular:
             raise RunnerFault(invalid)
-        refs = _slot_refs(value, item.many, credential_slot=bool(item.options.package))
-        if refs is None:
+        ids = _slot_ids(value, item.many)
+        if ids is None:
             raise RunnerFault(invalid)
-        result[name] = Selection(refs, file)
+        result[name] = Selection(ids, file)
     return result
 
 
@@ -106,7 +90,7 @@ def check_bound(entry: EntryPoint, ports: frozenset[str], bindings: dict[str, Se
         skip = item.name in ports or not item.singular or item.name in bindings
         if skip:
             continue
-        ref = "MAILBOX_ID" if item.interface is Mailbox else "ACCOUNT_NAME"
+        ref = "MAILBOX_ID" if item.interface is Mailbox else "CREDENTIAL_ID"
         if item.many:
             ref = f"[{ref}]"
         raise NotAvailableError(item.name, f"add '{item.name}: {ref}' to --bindings-file")

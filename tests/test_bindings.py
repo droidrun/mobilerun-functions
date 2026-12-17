@@ -301,7 +301,7 @@ def test_core_domain_interfaces_are_slot_annotations_but_concrete_implementation
 
 @pytest.mark.parametrize("field,line", [
     ("signup: Mailbox", "signup: MAILBOX_ID"),
-    ('accounts: list[Credential] = binding(package="app")', "accounts: [ACCOUNT_NAME]"),
+    ('accounts: list[Credential] = binding(package="app")', "accounts: [CREDENTIAL_ID]"),
 ])
 def test_unbound_slots_name_the_missing_line(run_script, field, line):
     result = run_script(source(field, 'print("MAIN")'))
@@ -353,8 +353,8 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
     path.chmod(0o600)
     config = tmp_path / "slots.yaml"
     config.write_text(
-        f"sender: {{file: {path}, account: one}}\n"
-        f"accounts: {{file: {path}, accounts: [two, one]}}\n"
+        f"sender: {{file: {path}, account: app/one}}\n"
+        f"accounts: {{file: {path}, accounts: [app/two, app/one]}}\n"
         f"store: {{file: {path}}}\npool: []\n"
     )
     script = source(
@@ -362,11 +362,11 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
         'accounts: list[Credential] = binding(package="app")\n'
         'store: Credentials = binding(package="app")\npool: list[Mailbox]',
         'print(ctx.sender.package, ctx.sender.name, [a.name for a in ctx.accounts], ctx.pool)'
-        '\n    print((await ctx.store.get("two")).fields)',
+        '\n    print((await ctx.store.get("app/two")).fields)',
     )
     result = run_script(script, extra_args=["--bindings-file", str(config)])
     assert result.code == 0, result.err
-    assert result.out == "app one ['two', 'one'] []\n['user']\n"
+    assert result.out == "app one ['two', 'one'] []\n('user',)\n"
 
 
 @pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
@@ -387,7 +387,7 @@ def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, ru
     credentials = config / "credentials.yaml"
     credentials.write_text("app: {work: {user: example}}")
     credentials.chmod(0o600)
-    (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: work}")
+    (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: app/work}")
     result = run_script(
         source('sender: Credential = binding(package="app")', "print(ctx.sender.name)"),
         extra_args=["--bindings-file", "conf/bindings.yaml"],
@@ -425,23 +425,22 @@ def read(tmp_path, write_script):
     return _read
 
 
-def test_a_plain_string_is_a_name_and_an_id_form_is_an_id(read):
-    from mobilerun_functions._internal.runtime.run.bindings_file import Selection, SlotRef
+def test_a_plain_string_is_an_id(read):
+    from mobilerun_functions._internal.runtime.run.bindings_file import Selection
 
-    assert read({"one": "work", "many": ["work", {"id": ID}], "email": ID}) == {
-        "one": Selection([SlotRef("work")]),
-        "many": Selection([SlotRef("work"), SlotRef(ID, by_id=True)]),
-        "email": Selection([SlotRef(ID)]),
+    assert read({"one": ID, "many": [ID, SECOND_ID], "email": ID}) == {
+        "one": Selection([ID]),
+        "many": Selection([ID, SECOND_ID]),
+        "email": Selection([ID]),
     }
-    assert read({"one": {"id": ID}}) == {"one": Selection([SlotRef(ID, by_id=True)])}
 
 
-def test_the_id_form_works_in_a_local_file_binding(read, tmp_path):
-    from mobilerun_functions._internal.runtime.run.bindings_file import Selection, SlotRef
+def test_a_local_file_binding_names_the_credential_by_its_package_name_id(read, tmp_path):
+    from mobilerun_functions._internal.runtime.run.bindings_file import Selection
 
     file = tmp_path / "credentials.yaml"
-    assert read({"one": {"file": str(file), "account": {"id": "app/work"}}}, cloud=False) == {
-        "one": Selection([SlotRef("app/work", by_id=True)], file),
+    assert read({"one": {"file": str(file), "account": "app/work"}}, cloud=False) == {
+        "one": Selection(["app/work"], file),
     }
 
 

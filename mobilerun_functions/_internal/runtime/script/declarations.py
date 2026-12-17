@@ -8,9 +8,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
-from mobilerun_core.domains import AsyncDevice, Credential, Mailbox, Mailboxes, Tasks
+from mobilerun_core.domains import (
+    AsyncDevice,
+    Credential,
+    Credentials,
+    Mailbox,
+    Mailboxes,
+    Tasks,
+)
 
-from ...domains.credentials.port import Credentials
 from ..ai import AI
 from ..api.binding import Binding
 from ..api.context import Context, RunInfo

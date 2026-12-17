@@ -542,7 +542,7 @@ def test_file_credentials_bind_to_the_declared_package_only(tmp_path, run_script
         'print([(info.name, info.fields) for info in await ctx.vault.list()])',
     ), extra_args=file_args(path))
     assert result.code == 0, result.err
-    assert result.out == "[('work', ['password'])]\n"
+    assert result.out == "[('work', ('password',))]\n"
     assert "other-secret-value" not in result.out + result.err + json.dumps(result.envelope)
 
 
@@ -592,7 +592,7 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
 def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
     from mobilerun_core.domains import FileCredentials
 
-    from mobilerun_functions._internal.domains.credentials.bound import BoundCredentials
+    from mobilerun_functions._internal.runtime.bindings import bind_collection
     from mobilerun_functions._internal.runtime.common import LoopOwner
 
     path = tmp_path / "credentials.yaml"
@@ -601,9 +601,11 @@ def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
     path.chmod(0o600)
 
     async def open_credential():
-        store = BoundCredentials("app", FileCredentials(path), LoopOwner(), None)
-        return await store.get("work")
+        store = bind_collection(
+            FileCredentials(path), "credential", LoopOwner(), package="app", local=True
+        )
+        return await store.get("app/work")
 
     login = asyncio.run(open_credential())
-    assert login.fields == ["password"]
-    assert value not in repr(login) + repr(vars(login)) + repr(vars(login._credential))
+    assert login.fields == ("password",)
+    assert value not in repr(login) + repr(vars(login)) + repr(vars(login._resource))

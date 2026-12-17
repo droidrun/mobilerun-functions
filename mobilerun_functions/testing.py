@@ -23,10 +23,16 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from mobilerun_core.testing import FakeDevice, FakeDevices, FakeMailbox, FakeMailboxes
+from mobilerun_core.testing import (
+    FakeCredential,
+    FakeCredentials,
+    FakeDevice,
+    FakeDevices,
+    FakeMailbox,
+    FakeMailboxes,
+    FakeTasks,
+)
 
-from ._internal.domains.credentials.fake import FakeCredential, FakeCredentials
-from ._internal.domains.tasks.fake import FakeTasks
 from ._internal.runtime.ai import FakeAI
 from ._internal.runtime.api.context import RunInfo
 from ._internal.runtime.api.errors import RunnerFault as RunnerFault

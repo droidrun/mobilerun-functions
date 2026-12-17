@@ -3,6 +3,8 @@
 from mobilerun_core.domains import (
     AsyncDevice,
     Credential,
+    CredentialInfo,
+    Credentials,
     Devices,
     Mailbox,
     Mailboxes,
@@ -14,7 +16,6 @@ from mobilerun_core.domains import (
     Tasks,
 )
 
-from ._internal.domains.credentials.port import CredentialInfo, Credentials
 from ._internal.domains.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
 from ._internal.domains.files.local import LocalArtifacts, LocalFiles, RecordedUpload
 from ._internal.domains.files.port import ArtifactRef, File, RunArtifacts, RunFiles

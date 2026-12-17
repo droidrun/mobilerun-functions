@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 from mobilerun_core import AsyncDevice
@@ -21,7 +21,6 @@ from mobilerun_functions._internal.runtime.run.runner import RunnerFault
 from mobilerun_functions.testing import (
     FakeAI,
     FakeCredential,
-    FakeCredentials,
     FakeMailbox,
     FakeProxy,
     FakeTasks,
@@ -94,7 +93,8 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     device.start_app.assert_awaited_once_with("com.example.app")
     device.type.assert_awaited_once_with("424242")
     assert credentials.typed == [("com.example.app", "login", "password")]
-    device.observe.assert_awaited_once_with(screenshot=False)
+    # the script reads the screen once; the fake credential reads the foreground app once
+    assert device.observe.await_args_list == [call(screenshot=False)] * 2
     device.tap_element.assert_awaited_once_with(password_screen.elements[0])
     assert calls == ["tap", "type_field"]
     assert [call["task"] for call in tasks.calls] == [
@@ -193,62 +193,8 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
     assert envelope["error"]["message"].startswith("NotAvailableError: ctx.device")
 
 
-def test_fake_credentials_list_fields_without_values_and_record_typing():
-    login = FakeCredential("com.a", "main", ["user", "password"])
-    credentials = FakeCredentials([login])
-    from mobilerun_functions import CredentialInfo
-
-    assert asyncio.run(credentials.list()) == [CredentialInfo("main", ["user", "password"])]
-    selected = asyncio.run(credentials.get("main"))
-    assert asyncio.run(credentials.get(name="main")) is selected
-    device = spec_device()
-    assert asyncio.run(selected.type_field(device, "password")) is None
-    assert login.typed == [("com.a", "main", "password")]
-    device.observe.assert_not_awaited()  # the fake never looks at the screen
-
-
-def test_a_fake_credential_lists_its_fields_as_a_list_like_a_bound_one():
-    login = FakeCredential("com.a", "main", ["user", "password"])
-    selected = asyncio.run(FakeCredentials([login]).get("main"))
-    assert selected.fields == ["user", "password"]
-    assert isinstance(selected.fields, list)
-
-
-def test_fake_credentials_refuse_an_unknown_field_or_name():
-    login = FakeCredential("com.a", "main", ["user"])
-    with pytest.raises(NotAvailableError, match="credential field not found"):
-        asyncio.run(login.type_field(spec_device(), "password"))
-    with pytest.raises(NotAvailableError, match="credential not found"):
-        asyncio.run(FakeCredentials([login]).get("other"))
-    assert login.typed == []
-
-
 class Confirmation(BaseModel):
     confirmed: bool
-
-
-def test_fake_tasks_honour_the_output_model_and_record_calls():
-    device = spec_device()
-    tasks = FakeTasks(answer="ok", output={"confirmed": True}, steps=3)
-    result = asyncio.run(tasks.run("check", device=device, output=Confirmation, max_steps=5))
-    assert result.success is True and result.answer == "ok" and result.steps == 3
-    assert result.output == Confirmation(confirmed=True)
-    assert tasks.calls == [
-        {
-            "task": "check", "device": device, "output": Confirmation,
-            "max_steps": 5, "timeout": None,
-        }
-    ]
-
-
-def test_fake_tasks_accept_a_spec_mock_of_the_device_with_a_reference():
-    device = spec_device()
-    tasks = FakeTasks()
-    result = asyncio.run(tasks.run("check", device=device))
-    assert result.success is True
-    assert tasks.calls == [
-        {"task": "check", "device": device, "output": None, "max_steps": None, "timeout": None}
-    ]
 
 
 def test_fake_tasks_validate_output_and_accept_a_model_instance():
@@ -259,30 +205,6 @@ def test_fake_tasks_validate_output_and_accept_a_model_instance():
     device = spec_device()
     result = asyncio.run(good.run("x", device=device, output=Confirmation))
     assert result.output == Confirmation(confirmed=False)
-
-
-def test_fake_tasks_project_the_legacy_call_when_the_output_fails_validation():
-    device = spec_device()
-    tasks = FakeTasks(output={"confirmed": "not a bool"})
-    with pytest.raises(ValidationError):
-        asyncio.run(tasks.run("x", device=device, output=Confirmation, max_steps=2))
-    assert tasks.calls == [
-        {"task": "x", "device": device, "output": Confirmation, "max_steps": 2, "timeout": None}
-    ]
-    assert len(tasks.records) == 1
-    assert tasks.records[0]["options"] == {}
-
-
-def test_a_refusal_before_the_call_is_recorded_leaves_earlier_calls_untouched():
-    device = spec_device()
-    tasks = FakeTasks()
-    asyncio.run(tasks.run("first", device=device))
-    with pytest.raises(ValueError, match="unknown task option bogus"):
-        asyncio.run(tasks.run("second", device=device, bogus=1))
-    assert tasks.calls == [
-        {"task": "first", "device": device, "output": None, "max_steps": None, "timeout": None}
-    ]
-    assert len(tasks.records) == 1
 
 
 def test_fake_tasks_without_output_or_on_failure():
@@ -405,15 +327,6 @@ def test_run_script_injects_lists_by_slot_name(write_script):
         pool=[FakeMailbox(codes=["01"])],
     )
     assert result["ok"] is True
-
-
-def test_fake_tasks_record_resources_as_references_never_values():
-    from mobilerun_core.domains import ResourceRef
-
-    login = FakeCredential("com.a", "main", ["password"])
-    tasks = FakeTasks()
-    asyncio.run(tasks.run("sign in", device=spec_device(), resources=[login]))
-    assert tasks.records[0]["resources"] == [ResourceRef("credential", "com.a/main")]
 
 
 def test_the_core_fake_device_runs_in_a_script_through_run_script(tmp_path):

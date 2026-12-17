@@ -11,25 +11,26 @@ from mobilerun_core.domains import (
     CloudCredentials,
     CloudMailboxes,
     CloudTasks,
+    Credential,
     FileCredentials,
+    Mailbox,
     ResourceNotFound,
     Tasks,
 )
 from mobilerun_core.errors.cloud import CloudRequestError
 from pydantic import BaseModel
 
-from ...domains.credentials.bound import BoundCredentials
-from ...domains.mailboxes.bound import LoopMailboxes
 from ...domains.tasks.cloud import BoundTasks, RunTasks
 from ..ai import AI, AIAdapter, ai_base_url
 from ..api.context import Context, DeviceTarget, RunInfo
 from ..api.errors import NotAvailableError
+from ..bindings import bind_collection
 from ..common import LoopOwner
 from ..device import connect_device
 from ..proxy import Proxy, ProxyAdapter
 from ..script.declarations import MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
-from .bindings_file import Selection, SlotRef, check_bound
+from .bindings_file import Selection, check_bound
 from .connection import Connection
 
 if TYPE_CHECKING:
@@ -76,7 +77,7 @@ async def _resolve(
             continue
         package = item.options.package
         selection = bindings.get(member, Selection([]))
-        empty_remote_list = item.many and not selection.refs and selection.file is None
+        empty_remote_list = item.many and not selection.ids and selection.file is None
         if empty_remote_list:
             setattr(ctx, member, [])
             continue
@@ -96,15 +97,16 @@ async def _resolve(
                     FileCredentials(selection.file) if selection.file
                     else CloudCredentials(client=client)
                 )
-                store = BoundCredentials(
-                    package, source, owner, device, local=selection.file is not None
+                store = bind_collection(
+                    source, Credential.kind, owner, package=package, run_device=device,
+                    local=selection.file is not None,
                 )
                 value: Any = store
-                if item.many and not selection.refs:
+                if item.many and not selection.ids:
                     # Even an empty local list validates its credentials file.
                     await store.list()
             elif item.interface in MAILBOX_KINDS:
-                value = LoopMailboxes(CloudMailboxes(client=client), owner)
+                value = bind_collection(CloudMailboxes(client=client), Mailbox.kind, owner)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
@@ -187,14 +189,7 @@ def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
     return type(exc).__name__
 
 
-async def _open(collection: Any, ref: SlotRef) -> Any:
-    """A name is opened with `get`, an id with `get_by_id`; one never falls back to the other."""
-    if ref.by_id:
-        return await collection.get_by_id(ref.value)
-    return await collection.get(ref.value)
-
-
 async def _pick(collection: Any, selection: Selection, many: bool) -> Any:
     if many:
-        return [await _open(collection, ref) for ref in selection.refs]
-    return await _open(collection, selection.refs[0])
+        return [await collection.get(id) for id in selection.ids]
+    return await collection.get(selection.ids[0])

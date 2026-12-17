@@ -16,7 +16,6 @@ from mobilerun_functions import MailboxInfo
 from mobilerun_functions._internal.runtime import cli
 from mobilerun_functions._internal.runtime.run.bindings_file import (
     Selection,
-    SlotRef,
     read_bindings,
 )
 from mobilerun_functions._internal.runtime.script.loader import load_script
@@ -321,30 +320,30 @@ def test_private_credentials_copy_is_ignored():
         (
             "bindings",
             {
-                "credentials": Selection([SlotRef("work")]),
-                "mailbox": Selection([SlotRef("00000000-0000-0000-0000-000000000001")]),
+                "credentials": Selection(["00000000-0000-0000-0000-000000000002"]),
+                "mailbox": Selection(["00000000-0000-0000-0000-000000000001"]),
             },
         ),
         (
             "login_credential",
             {
                 "login": Selection(
-                    [SlotRef("work")], EXAMPLES / "bindings" / "../credentials.yaml"
+                    ["com.example.app/work"], EXAMPLES / "bindings" / "../credentials.yaml"
                 )
             },
         ),
         (
             "signup_mailbox",
-            {"signup": Selection([SlotRef("00000000-0000-0000-0000-000000000001")])},
+            {"signup": Selection(["00000000-0000-0000-0000-000000000001"])},
         ),
         (
             "many_accounts",
             {
                 "accounts": Selection(
-                    [SlotRef("work"), SlotRef("shop")],
+                    ["com.example.app/work", "com.example.app/shop"],
                     EXAMPLES / "bindings" / "../credentials.yaml",
                 ),
-                "pool": Selection([SlotRef("00000000-0000-0000-0000-000000000001")]),
+                "pool": Selection(["00000000-0000-0000-0000-000000000001"]),
             },
         ),
         (
