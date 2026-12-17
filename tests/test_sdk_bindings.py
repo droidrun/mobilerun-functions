@@ -678,7 +678,7 @@ def test_platform_tasks_go_through_the_run_routes_and_poll(platform, run_script)
     assert result.code == 0, result.err
     assert json.loads(result.out) == {
         "success": True, "answer": "done", "output": {"answer": "ready"}, "steps": 4,
-        "task_id": "task-9", "trajectory_path": None, "device": "CloudDevice",
+        "task_id": "task-9", "trajectory_path": None, "device": "dev-1",
     }
     assert [(request.method, request.url.path) for request in requests] == [
         ("POST", "/v1/compute/runs/run-1/tasks"),

@@ -85,7 +85,8 @@ class RunTasks(Tasks):
         if options:
             names = ", ".join(sorted(options))
             raise NotAvailableError("tasks", f"{HOSTED_OPTIONS_REASON}: {names}")
-        body: dict[str, Any] = {"task": task, "deviceId": self._device_id(device)}
+        device_id = self._device_id(device)
+        body: dict[str, Any] = {"task": task, "deviceId": device_id}
         if output is not None:
             body["outputSchema"] = output.model_json_schema()
         if max_steps is not None:
@@ -110,7 +111,7 @@ class RunTasks(Tasks):
         # The public task id (readable with /v1/tasks); the run-task id only if no task started.
         public_id = state.get("taskId") or task_id
         return _execution_result(
-            public_id, output, state.get("succeeded"), state.get("message"),
+            public_id, device_id, output, state.get("succeeded"), state.get("message"),
             state.get("output"), state.get("steps"),
         )
 
@@ -157,6 +158,7 @@ async def _poll(
 
 def _execution_result(
     task_id: str,
+    device_id: str,
     output: type[T] | None,
     succeeded: Any,
     message: Any,
@@ -180,5 +182,5 @@ def _execution_result(
         output=parsed,
         steps=steps,
         task_id=task_id,
-        device="CloudDevice",
+        device=device_id,
     )
