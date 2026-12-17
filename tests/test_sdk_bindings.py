@@ -406,7 +406,7 @@ def test_tasks_run_and_poll_structured_output(sdk, core, run_script):
     assert result.code == 0, result.err
     assert json.loads(result.out) == {
         "success": True, "answer": "done", "output": {"answer": "ready"}, "steps": 4,
-        "task_id": "task-1", "trajectory_path": None, "device": "CloudDevice",
+        "task_id": "task-1", "trajectory_path": None, "device": "dev-1",
     }
     assert [(request.method, request.url.path) for request in requests] == [
         ("POST", "/v1/tasks"), ("GET", "/v1/tasks/task-1/status"),

@@ -241,8 +241,8 @@ def test_fake_tasks_honour_the_output_model_and_record_calls():
     ]
 
 
-def test_fake_tasks_accept_a_plain_spec_mock_of_the_device():
-    device = AsyncMock(spec=AsyncDevice)  # no kind, no reference stub
+def test_fake_tasks_accept_a_spec_mock_of_the_device_with_a_reference():
+    device = spec_device()
     tasks = FakeTasks()
     result = asyncio.run(tasks.run("check", device=device))
     assert result.success is True

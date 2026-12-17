@@ -36,7 +36,6 @@ from mobilerun_functions._internal.credentials.bound import BoundCredential, Bou
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
 NOT_FOREGROUND = "the credential's package is not in the foreground; open it first"
-FOREGROUND_CHANGED = "the foreground app changed while reading; credentials are not typed"
 UNKNOWN_FOREGROUND = "the foreground app is unknown; credentials are not typed"
 REJECTED = "device rejected credential input"
 PASSWORD = "file-secret-value"
@@ -228,27 +227,12 @@ def refusal(guard: BoundCredential, device: Any) -> str:
 def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
     device = mock_device()
     asyncio.run(adapter(device).type_field(device, "password"))
-    assert device.observe.await_args_list == [call(screenshot=False)] * 3
+    assert device.observe.await_args_list == [call(screenshot=False)] * 2
     (secret,), kwargs = device.type_secret.await_args
-    assert isinstance(secret, Secret) and secret.reveal() == PASSWORD and kwargs == {}
+    assert isinstance(secret, Secret) and secret.reveal() == PASSWORD
+    assert kwargs == {"package": "com.example"}
     device.type.assert_not_awaited()
     assert PASSWORD not in repr(device.mock_calls)
-
-
-def test_foreground_change_during_fetch_prevents_typing():
-    device = mock_device()
-    changed = mock_device(package="com.other").observe.return_value
-    client = sdk_client()
-    login = adapter(device, client=client)
-
-    async def fetch(*args, **kwargs):
-        device.observe.return_value = changed
-        return {"data": credential(value=PASSWORD)}
-
-    client.get.side_effect = fetch
-    assert refusal(login, device) == f"ctx.credentials {FOREGROUND_CHANGED}"
-    client.get.assert_awaited_once()
-    device.type_secret.assert_not_awaited()
 
 
 def test_failed_typing_traceback_has_no_plaintext():
@@ -352,7 +336,7 @@ def test_the_adapter_keeps_a_chatty_driver_from_logging_the_value(monkeypatch, c
     caplog.set_level(logging.DEBUG)
     device = mock_device()
 
-    async def chatty(secret: Secret) -> None:
+    async def chatty(secret: Secret, **kwargs: Any) -> None:
         for name in names:
             logging.getLogger(name).debug("request body %s", secret.reveal())
 
@@ -384,7 +368,7 @@ def test_the_slot_gate_reads_the_first_screen_under_quiet_logs(monkeypatch, capl
 
     device = chatty("com.example")
     asyncio.run(adapter(device).type_field(device, "password"))
-    assert len(reads) == 3
+    assert len(reads) == 2
     other = chatty("com.other")
     assert NOT_FOREGROUND in refusal(adapter(other), other)
     assert "screen-text-marker" not in caplog.text
@@ -536,7 +520,7 @@ def test_overlapping_field_reads_keep_sdk_debug_logs_quiet_and_levels_untouched(
         both_typing = asyncio.Event()
         first_done = asyncio.Event()
 
-        async def type_secret(secret):
+        async def type_secret(secret, **kwargs):
             logger.debug("body %s", secret.reveal())
             if device.type_secret.await_count == 1:
                 await both_typing.wait()
