@@ -261,6 +261,30 @@ def test_fake_tasks_validate_output_and_accept_a_model_instance():
     assert result.output == Confirmation(confirmed=False)
 
 
+def test_fake_tasks_project_the_legacy_call_when_the_output_fails_validation():
+    device = spec_device()
+    tasks = FakeTasks(output={"confirmed": "not a bool"})
+    with pytest.raises(ValidationError):
+        asyncio.run(tasks.run("x", device=device, output=Confirmation, max_steps=2))
+    assert tasks.calls == [
+        {"task": "x", "device": device, "output": Confirmation, "max_steps": 2, "timeout": None}
+    ]
+    assert len(tasks.records) == 1
+    assert tasks.records[0]["options"] == {}
+
+
+def test_a_refusal_before_the_call_is_recorded_leaves_earlier_calls_untouched():
+    device = spec_device()
+    tasks = FakeTasks()
+    asyncio.run(tasks.run("first", device=device))
+    with pytest.raises(ValueError, match="unknown task option bogus"):
+        asyncio.run(tasks.run("second", device=device, bogus=1))
+    assert tasks.calls == [
+        {"task": "first", "device": device, "output": None, "max_steps": None, "timeout": None}
+    ]
+    assert len(tasks.records) == 1
+
+
 def test_fake_tasks_without_output_or_on_failure():
     device = spec_device()
     plain = asyncio.run(FakeTasks().run("x", device=device))

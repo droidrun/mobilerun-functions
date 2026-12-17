@@ -35,11 +35,15 @@ class FakeTasks(CoreFakeTasks):
         timeout: float | None = None,
         **options: Any,
     ) -> ExecutionResult[T]:
-        result = await super().run(
-            task, device=device, resources=resources, output=output,
-            max_steps=max_steps, timeout=timeout, **options,
-        )
-        record = self.calls.pop()
-        self.records.append(record)
-        self.calls.append({key: record[key] for key in CALL_KEYS})
-        return result
+        recorded = len(self.calls)
+        try:
+            return await super().run(
+                task, device=device, resources=resources, output=output,
+                max_steps=max_steps, timeout=timeout, **options,
+            )
+        finally:
+            # core appends before it validates the output: project the new record either way
+            if len(self.calls) > recorded:
+                record = self.calls.pop()
+                self.records.append(record)
+                self.calls.append({key: record[key] for key in CALL_KEYS})
