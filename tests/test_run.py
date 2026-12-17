@@ -788,8 +788,8 @@ def test_run_info_has_no_resource_fields():
 
 def test_runner_fault_public_imports_are_identical():
     from mobilerun_functions import DatasetSink, RunnerFault, __version__
-    from mobilerun_functions._internal.domains.files.dataset import DatasetSink as Sink
     from mobilerun_functions._internal.runtime.api.errors import RunnerFault as ErrorFault
+    from mobilerun_functions._internal.runtime.files.dataset import DatasetSink as Sink
     from mobilerun_functions._internal.runtime.run.runner import RunnerFault as RunnerFaultCompat
 
     assert RunnerFault is ErrorFault is RunnerFaultCompat

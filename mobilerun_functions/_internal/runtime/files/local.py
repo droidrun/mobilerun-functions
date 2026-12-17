@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from ...runtime.run.payload import Payload, UploadData
+from ..run.payload import Payload, UploadData
 from .port import ArtifactRef, File, file_id_of
 
 LOCAL_ID_PREFIX = "local-"

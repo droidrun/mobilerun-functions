@@ -7,10 +7,10 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
-from ...runtime.api.errors import FileUploadError, RunOutputError
-from ...runtime.common import api_path
-from ...runtime.run.connection import Connection
-from ...runtime.run.payload import Payload, UploadData
+from ..api.errors import FileUploadError, RunOutputError
+from ..common import api_path
+from ..run.connection import Connection
+from ..run.payload import Payload, UploadData
 from .local import LocalArtifacts, LocalFiles
 from .port import ArtifactRef, File, RunArtifacts, RunFiles, file_id_of
 

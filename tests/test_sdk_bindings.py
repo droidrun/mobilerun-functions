@@ -39,9 +39,9 @@ from test_bindings import source
 from test_device import FakeCore
 
 from mobilerun_functions import NotAvailableError
-from mobilerun_functions._internal.domains.tasks.cloud import BoundTasks
 from mobilerun_functions._internal.runtime.bindings import bind_collection
 from mobilerun_functions._internal.runtime.common import LoopOwner
+from mobilerun_functions._internal.runtime.tasks import BoundTasks
 
 
 @pytest.fixture
@@ -748,9 +748,9 @@ def test_platform_other_task_errors_are_not_reported_as_unavailable(platform, ru
 
 
 def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypatch):
-    from mobilerun_functions._internal.domains.tasks.cloud import RunTasks
+    from mobilerun_functions._internal.runtime.tasks import RunTasks
 
-    monkeypatch.setattr("mobilerun_functions._internal.domains.tasks.cloud.POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("mobilerun_functions._internal.runtime.tasks.POLL_INTERVAL", 0.01)
     requests = []
 
     async def handle(request):
