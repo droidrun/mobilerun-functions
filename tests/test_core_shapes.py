@@ -189,20 +189,25 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 # The adapter alone, against a spec'd mock: only the named guard can fail in each row
 
 def adapter(device: Any = None, value: str = PASSWORD) -> Any:
+    from mobilerun_sdk import AsyncMobilerun
     from mobilerun_sdk.types.credential_retrieve_field_response import (
         CredentialRetrieveFieldResponse,
     )
     from mobilerun_sdk.types.credential_retrieve_response import CredentialRetrieveResponse
     from mobilerun_sdk.types.credentials.package_list_response import PackageListResponse
 
-    sdk = AsyncMock()
+    sdk = AsyncMock(spec=AsyncMobilerun)
+    sdk.credentials = AsyncMock()
     sdk.credentials.packages.list.return_value = PackageListResponse.model_validate(
         {"data": [credential()]}
     )
     sdk.credentials.retrieve.return_value = CredentialRetrieveResponse.model_validate(
         {"data": credential()}
     )
-    sdk.credentials.retrieve_field.return_value = CredentialRetrieveFieldResponse.model_validate(
+    # with_options is synchronous and returns a separate client for field reads.
+    scoped = sdk.with_options.return_value
+    scoped.credentials = AsyncMock()
+    scoped.credentials.retrieve_field.return_value = CredentialRetrieveFieldResponse.model_validate(
         {"data": credential(value=value)}
     )
     store = bind_collection(
