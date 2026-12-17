@@ -207,6 +207,13 @@ def test_fake_credentials_list_fields_without_values_and_record_typing():
     device.observe.assert_not_awaited()  # the fake never looks at the screen
 
 
+def test_a_fake_credential_lists_its_fields_as_a_list_like_a_bound_one():
+    login = FakeCredential("com.a", "main", ["user", "password"])
+    selected = asyncio.run(FakeCredentials([login]).get("main"))
+    assert selected.fields == ["user", "password"]
+    assert isinstance(selected.fields, list)
+
+
 def test_fake_credentials_refuse_an_unknown_field_or_name():
     login = FakeCredential("com.a", "main", ["user"])
     with pytest.raises(NotAvailableError, match="credential field not found"):

@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 class FakeCredential(CoreFakeCredential):
     """One fake login, recording field names without values; an unknown field is refused."""
 
+    @property
+    def fields(self) -> list[str]:  # type: ignore[override]  # 0.2.x scripts compare to a list
+        return list(super().fields)
+
     async def type_field(self, device: AsyncDevice, field: str) -> None:
         # Never delegated: core's fake may check the foreground app; this fake (0.2.x) does not.
         if field not in self.fields:
