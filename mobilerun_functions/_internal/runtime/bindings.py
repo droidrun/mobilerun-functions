@@ -7,7 +7,7 @@ import functools
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from mobilerun_core import SecretInputRejected
@@ -15,6 +15,7 @@ from mobilerun_core.domains import (
     Collection,
     Credential,
     CredentialFieldMissing,
+    Interface,
     ResourceNotFound,
     Task,
     Tasks,
@@ -55,7 +56,6 @@ def _raw(resource: Any) -> Any:
     return resource._resource if isinstance(resource, _Bound) else resource
 
 
-
 async def type_credential(device: Device, credential: Any, field: str) -> None:
     """Type through core on the binding's loop, after checking its slot and run device."""
     slot = credential._slot if isinstance(credential, _Bound) else Slot(LoopOwner())
@@ -88,13 +88,32 @@ async def type_credential(device: Device, credential: Any, field: str) -> None:
 class _Bound:
     """One generic interface proxy for resources and started tasks."""
 
-    kind: str
-
-    def __init__(self, resource: Any, slot: Slot) -> None:
+    def __init__(self, resource: Any, slot: Slot, interface: Interface | None = None) -> None:
         self._resource = resource
         self.__wrapped__ = resource
         self._slot = slot
+        self._interface = interface
         self._finished = False
+
+    def __getattr__(self, name: str) -> Any:
+        interface = self._interface
+        if interface is None:  # Message metadata has only id and info.
+            raise AttributeError(name)
+        if name == "kind":
+            return interface.kind
+        if name in interface.properties:
+            if name == "messages":
+                return SimpleNamespace(list=functools.partial(_message_metadata, self))
+            return getattr(self._resource, name)
+        for method in interface.methods:
+            if name == method.__name__:
+                return MethodType(_forward(method), self)
+        if Collection in interface.cls.__mro__:
+            if name == "get":
+                return MethodType(_forward(Collection.get), self)
+            if name == "list":
+                return MethodType(_iterate, self)
+        raise AttributeError(name)
 
     @property
     def id(self) -> str:
@@ -116,11 +135,16 @@ async def _stop_unfinished(task: Any) -> None:
                 await task.stop()
 
 
-def _forward(name: str, original: Any) -> Any:
+# Method equality on repeated lookup requires the same underlying function.
+@functools.cache
+def _forward(original: Any) -> Any:
+    name = original.__name__
+
     @functools.wraps(original)
     async def call(self: _Bound, *args: Any, **kwargs: Any) -> Any:
         slot = self._slot
-        interface = interface_of(self._resource)
+        interface = self._interface
+        assert interface is not None
 
         async def work() -> Any:
             if interface.cls is Tasks and name == "run":
@@ -165,34 +189,8 @@ async def _message_metadata(self: _Bound) -> AsyncIterator[Any]:
         yield _Bound(message, self._slot)
 
 
-def _read(name: str) -> property:
-    def get(self: _Bound) -> Any:
-        value = getattr(self._resource, name)
-        if name == "messages":
-            return SimpleNamespace(list=functools.partial(_message_metadata, self))
-        return value
-
-    return property(get)
-
-
-_PROXIES: dict[type, type] = {}
-
-
-def _bind(resource: Any, slot: Slot) -> Any:
-    interface = interface_of(resource)
-    proxy = _PROXIES.get(interface.cls)
-    if proxy is None:
-        namespace: dict[str, Any] = {"kind": interface.kind}
-        for method in interface.methods:
-            namespace[method.__name__] = _forward(method.__name__, method)
-        for name in interface.properties:
-            namespace[name] = _read(name)
-        if Collection in interface.cls.__mro__:
-            namespace["get"] = _forward("get", Collection.get)
-            namespace["list"] = _iterate
-        proxy = type(f"Bound{interface.cls.__name__}", (_Bound, interface.cls), namespace)
-        _PROXIES[interface.cls] = proxy
-    return proxy(resource, slot)
+def _bind(resource: Any, slot: Slot) -> _Bound:
+    return _Bound(resource, slot, interface_of(resource))
 
 
 def bind(

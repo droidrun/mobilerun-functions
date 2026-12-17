@@ -6,6 +6,7 @@ Core's own fakes are the resources; a recording subclass notes the loop each cal
 from __future__ import annotations
 
 import asyncio
+import inspect
 import threading
 from collections.abc import Iterator
 from typing import ClassVar, Protocol
@@ -13,8 +14,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from mobilerun_core import Device
-from mobilerun_core.domains import Credential, Mailbox
+from mobilerun_core.domains import Credential, Mailbox, ref
 from mobilerun_core.testing import FakeCredential, FakeCredentials, FakeMailbox, FakeMailboxes
+from mobilerun_sdk import AsyncMobilerun
+from mobilerun_sdk.sdk import AsyncMailbox
 from native_core import FOCUSED_FIELD, local_payload, phone_state, real_observation
 
 from mobilerun_functions import NotAvailableError, type_credential
@@ -61,6 +64,29 @@ def device_showing(package: str) -> AsyncMock:
         local_payload(phone_state(package=package), FOCUSED_FIELD)
     )
     return device
+
+
+def test_selected_mailbox_method_keeps_its_owner_and_interface_signature():
+    mailbox = AsyncMailbox(AsyncMock(spec=AsyncMobilerun), "mailbox-1")
+    bound = bind(mailbox, LoopOwner())
+    selected = bound.wait_for_otp
+
+    assert inspect.ismethod(selected)
+    assert selected.__self__ is bound
+    assert selected == bound.wait_for_otp
+    assert inspect.signature(selected) == inspect.signature(Mailbox.wait_for_otp.__get__(bound))
+    assert inspect.unwrap(bound) is mailbox
+    assert ref(bound) == ref(mailbox)
+
+
+@pytest.mark.parametrize("name", ["delete", "api"])
+def test_bound_mailbox_hides_undeclared_sdk_members(name):
+    mailbox = AsyncMailbox(AsyncMock(spec=AsyncMobilerun), "mailbox-1")
+    assert hasattr(mailbox, name)
+    bound = bind(mailbox, LoopOwner())
+
+    with pytest.raises(AttributeError):
+        getattr(bound, name)
 
 
 def test_a_bound_mailbox_call_runs_on_the_owner_loop_and_properties_read_through(runner_loop):
