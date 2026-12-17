@@ -1836,7 +1836,19 @@ def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_
         bindings={"vault": {"id": CREDENTIAL_ID}}, extra_args=["--cloud"],
     )
     assert result.code == 0, result.err
-    assert result.out == "com-example\n"
+    assert result.out == "com.example\n"
+
+
+def test_a_name_listed_under_another_spelling_keeps_the_declared_package(sdk, run_script):
+    responses, requests = sdk
+    listed = credential_row(CREDENTIAL_ID, "work", "com-example")  # the owner's stored form
+    responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
+    result = run_script(
+        source(VAULT, 'print(ctx.vault.package)'),
+        bindings={"vault": "work"}, extra_args=["--cloud"],
+    )
+    assert result.code == 0, result.err
+    assert result.out == "com.example\n"
 
 
 def test_a_plain_string_that_looks_like_an_id_stays_a_name(sdk, run_script):

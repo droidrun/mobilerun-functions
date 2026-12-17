@@ -4,19 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Self
-from uuid import UUID
 
+from mobilerun_core.clients.cloud.helpers.resource_id import canonical_uuid
 from mobilerun_core.domains import Credential, ResourceNotFound, ResourceRef
 from mobilerun_core.domains import CredentialInfo as CoreCredentialInfo
 from mobilerun_core.domains import Credentials as CoreCredentials
-from mobilerun_core.domains.credentials.typed_credential import (
-    FOREGROUND_OTHER,
-    FOREGROUND_UNKNOWN,
-    REJECTED,
-)
+from mobilerun_core.domains.credentials.typed_credential import REJECTED, TypedCredential
 from mobilerun_core.errors.input import SecretInputRejected
 from mobilerun_core.errors.local import LocalValidationError
 from mobilerun_core.errors.resources import CredentialFieldMissing
+from mobilerun_core.utils.quiet import quiet_logs
 
 from ..api.errors import NotAvailableError
 from ..common import NOT_THE_RUN_DEVICE, LoopOwner
@@ -50,7 +47,7 @@ class BoundCredential(Credential):
 
     @property
     def package(self) -> str:
-        return self._credential.package
+        return self._slot_package
 
     @property
     def name(self) -> str:
@@ -76,24 +73,18 @@ class BoundCredential(Credential):
 
     async def _type(self, device: AsyncDevice, field: str) -> None:
         """Gate on the slot's package first; then core's owner-checked typing runs."""
-        foreground = await self._foreground(device)
-        if foreground is None:
-            raise NotAvailableError("credentials", FOREGROUND_UNKNOWN)
-        if foreground != self._slot_package:
-            raise NotAvailableError("credentials", FOREGROUND_OTHER)
+        await self._require_slot_foreground(device)
         await self._credential.type_field(device, field)
 
-    @staticmethod
-    async def _foreground(device: AsyncDevice) -> str | None:
-        """The foreground package; a driver failure is a fixed refusal, never its message."""
+    async def _require_slot_foreground(self, device: AsyncDevice) -> None:
+        """Core's local foreground rule under quiet logs; a driver failure is a fixed refusal."""
         try:
-            observation = await device.observe(screenshot=False)
+            with quiet_logs():
+                await TypedCredential.require_local_foreground(device, self._slot_package)
+        except SecretInputRejected:
+            raise
         except Exception:  # noqa: BLE001 - the driver's message may carry a secret.
-            observation = None
-        if observation is None:
-            raise NotAvailableError("credentials", REJECTED)
-        phone_state = observation.phone_state
-        return phone_state.package_name if phone_state is not None else None
+            raise SecretInputRejected(REJECTED) from None
 
 
 class BoundCredentials:
@@ -127,19 +118,19 @@ class BoundCredentials:
 
     async def get_by_id(self, id: str) -> BoundCredential:
         """Open the credential with this id if the package listing of its owner includes it."""
-        wanted = self._identity(id)
-        if all(self._identity(row.id) != wanted for row in await self._rows()):
+        wanted = self._wanted(id)
+        if all(row.id != wanted for row in await self._rows()):
             raise NotAvailableError("credentials", NOT_FOUND)
-        return await self._open(id)
+        return await self._open(wanted)
 
-    def _identity(self, id: str) -> str | None:
-        """Local ids are exact `package/name`; cloud ids are UUIDs compared as UUIDs."""
+    def _wanted(self, id: str) -> str:
+        """Local ids are exact `package/name`; cloud ids are UUIDs in core's canonical form."""
         if self._local:
             return id
         try:
-            return str(UUID(id))
+            return canonical_uuid(id, "credential")
         except ValueError:
-            return None
+            raise NotAvailableError("credentials", NOT_FOUND) from None
 
     async def _open(self, id: str) -> BoundCredential:
         try:

@@ -362,6 +362,37 @@ def test_the_adapter_keeps_a_chatty_driver_from_logging_the_value(monkeypatch, c
     assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)
 
 
+def test_the_slot_gate_reads_the_first_screen_under_quiet_logs(monkeypatch, caplog):
+    import logging
+
+    logger = logging.getLogger("mobilerun_sdk.ui")
+    monkeypatch.setattr(logger, "level", logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+    reads = []
+
+    def chatty(package: str) -> AsyncMock:
+        device = mock_device(package=package)
+        screen = device.observe.return_value
+
+        async def observe(**kwargs: Any) -> Any:
+            reads.append(kwargs)
+            logger.debug("ui tree read %s: screen-text-marker", len(reads))
+            return screen
+
+        device.observe.side_effect = observe
+        return device
+
+    device = chatty("com.example")
+    asyncio.run(adapter(device).type_field(device, "password"))
+    assert len(reads) == 3
+    other = chatty("com.other")
+    assert NOT_FOREGROUND in refusal(adapter(other), other)
+    assert "screen-text-marker" not in caplog.text
+    logger.debug("after-marker")
+    assert "after-marker" in caplog.text
+    assert logger.level == logging.DEBUG
+
+
 # Core's approval gate: the factory Functions builds approves `tap_element` and nothing else
 
 TAP_ELEMENT_BODY = """
