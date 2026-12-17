@@ -17,7 +17,15 @@ Bindings: examples/bindings/login_credential.yaml.
 
 from pydantic import BaseModel
 
-from mobilerun_functions import Device, Context, Credential, ScriptError, binding, script
+from mobilerun_functions import (
+    Context,
+    Credential,
+    Device,
+    ScriptError,
+    binding,
+    script,
+    type_credential,
+)
 
 
 class Input(BaseModel):
@@ -42,5 +50,5 @@ async def main(input: Input, ctx: Ctx) -> Output:
         if not matches:
             raise ScriptError("field_missing", f"No {label} field is visible")
         await ctx.device.tap_element(matches[0])
-        await ctx.login.type_field(ctx.device, field)
+        await type_credential(ctx.device, ctx.login, field)
     return Output(typed=True)

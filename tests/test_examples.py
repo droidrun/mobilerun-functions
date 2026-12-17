@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
-from mobilerun_functions import MailboxInfo
 from mobilerun_functions._internal.runtime import cli
 from mobilerun_functions._internal.runtime.run.bindings_file import (
     Selection,
@@ -179,7 +178,15 @@ class FakeMailboxes:
     """The public Mailboxes protocol has no bundled collection fake."""
 
     async def list(self):
-        return [MailboxInfo("mailbox-demo", "signup@example.test", "signup")]
+        from mobilerun_sdk.sdk import AsyncMailbox
+        from mobilerun_sdk.types.mailbox_list_response import Item
+        from test_sdk_bindings import mailbox_item
+
+        yield AsyncMailbox(
+            None,
+            "mailbox-demo",
+            Item.model_validate(mailbox_item("mailbox-demo", "signup", "signup@example.test")),
+        )
 
     async def get(self, id):
         assert id == "mailbox-demo"
@@ -263,7 +270,13 @@ def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
         {"sender": "no-reply@example.test"},
         signup=mailbox,
     )
-    assert mailbox.waits == [{"sender": "no-reply@example.test", "timeout": 60, "after": None}]
+    assert mailbox.waits == [
+        {
+            "sender": "no-reply@example.test",
+            "timeout": 60,
+            "after": __import__("mobilerun_sdk").omit,
+        }
+    ]
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"address": "signup@example.test", "code_arrived": True}
     assert "482915" not in json.dumps(envelope)

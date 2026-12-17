@@ -22,14 +22,13 @@ extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[
 Functions runs on mobilerun-core's domain layer and re-exports it, so a script imports
 everything from `mobilerun_functions`, for example
 `from mobilerun_functions import Device, Mailbox, Credentials, Tasks, Context, script`.
-`Device`, `Devices`, `Mailbox`, `Mailboxes`, `MailboxInfo`, `Credential`, `Credentials`,
-`CredentialInfo`, `Tasks` and `ExecutionResult` (core's `TaskResult`) are the same objects as in
-`mobilerun_core.domains`; `mobilerun_functions.testing` exports core's fakes, also the same
-objects: `FakeDevice`, `FakeDevices`, `FakeMailbox`, `FakeMailboxes`, `FakeCredential`,
-`FakeCredentials` and `FakeTasks`. Functions adds one thing: the runner binds each resolved
-resource to the run, so every call runs on the runner's event loop, and a credential slot
-enforces its declared package. Resources are listed and opened by **id**, as in core;
-`Credential.fields` is a tuple.
+`Device`, `Devices`, `Mailbox`, `Mailboxes`, `Credential`, `Credentials` and `Tasks`
+are the core interfaces. In the cloud, resources are SDK objects; metadata lives in `.info`.
+`mobilerun_functions.testing` exports core's fakes unchanged. Functions binds resolved resources
+to the runner's event loop and enforces each credential slot's declared package.
+Collections asynchronously iterate handles. Use `ref(resource)` for the owner's cloud ID:
+an SDK credential's `.id` is its name within its package, while `ref(credential).id` is its UUID.
+Local file credentials have exact `package/name` IDs and cannot be referenced for cloud tasks.
 
 Only `mobilerun_functions` and `mobilerun_functions.testing` are public import paths.
 `mobilerun_functions._internal` is private and may change without notice.
@@ -67,7 +66,7 @@ only the declared package is visible to each slot. Paths in the bindings files a
 those files, so `../credentials.yaml` points to this copy. Replace sample mailbox IDs with
 mailboxes you already own. A local credential's ID is `package/name`. To use cloud credentials,
 replace `{file: ..., account: com.example.app/work}` with the credential's ID (a UUID from
-`await ctx.store.list()`), or `{file: ..., accounts: [...]}` with a list of IDs; omit the local
+`[c async for c in ctx.store.list()]`), or `{file: ..., accounts: [...]}` with a list of IDs; omit the local
 `store` entry for cloud collections. With `--cloud`, local file references are refused.
 
 ## Hello
@@ -368,7 +367,7 @@ device needs an `async def` entry point; `inspect` and `run` refuse a synchronou
 ```python
 from pydantic import BaseModel
 from mobilerun_functions import (
-    AI, Device, Context, Credential, Mailbox, Proxy, Tasks, binding, script,
+    AI, Device, Context, Credential, Mailbox, Proxy, Tasks, binding, script, type_credential, wait_or_stop,
 )
 
 class Input(BaseModel):
@@ -384,8 +383,10 @@ class Ctx(Context):
 
 @script
 async def main(input: Input, ctx: Ctx) -> None:
-    await ctx.tasks.run("Focus the password field", device=ctx.device, max_steps=5)
-    await ctx.account.type_field(ctx.device, "password")
+    await wait_or_stop(await ctx.tasks.run(
+        task="Focus the password field", device_id=ctx.device.id, max_steps=5,
+    ))
+    await type_credential(ctx.device, ctx.account, "password")
 ```
 
 `ctx.device` is the connected `Device` of the run's existing device, connected on the
@@ -408,7 +409,7 @@ only selects the run's device, connects it and closes it.
 
 #### Gated Core actions in Functions
 
-Core asks an approval gate before some device actions. Functions gives every factory it builds
+Core asks an approval gate before some device actions. Functions gives every device collection it builds
 one fixed gate: `tap_element` and installs by app identifier with `install_app(AppIdentity(...))`
 without `reinstall` are approved. The identifier is resolved against the device owner's app
 library or the Mobilerun store. Local APK installs, `reinstall=True`, uninstall,
@@ -457,16 +458,17 @@ accounts: [94805d07-f463-4a2d-b84d-bc4563049fe4, 7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4
 Use a mailbox ID or credential ID for one role and an ordered list for several. An empty list
 is valid. Every plain string is an **ID**; there is no lookup by name. The credential ID must be
 one the credential owner lists for the slot's package, otherwise the run fails before `main`. A script gets the selected
-credential with `ctx.sender.id`, and `ctx.tasks.run(task, device=ctx.device, resources=[ctx.sender])` sends its ID
-to the task, never its values; hosted run tasks do not take `resources` yet. Locally, a missing role or list fails before `main` with the missing line.
+credential with `ref(ctx.sender).id`. Public tasks accept SDK `credentials=[{"id": ref(ctx.sender).id}]`,
+never credential values; hosted run tasks do not accept that option yet. Locally, a missing role or list fails before `main` with the missing line.
 Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
 against its package’s metadata using the run key. If any selection is missing or inaccessible,
 the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
 Collections load on demand and need no selection.
-Use `await ctx.inboxes.list()` for frozen `MailboxInfo` records with `box.id`, `box.address`
-and `box.label`, then `await ctx.inboxes.get(box.id)` for a mailbox. Use `await ctx.store.list()`
-for frozen `CredentialInfo` records with `info.id`, `info.name` and `info.fields`, then
-`await ctx.store.get(info.id)` for a credential.
+Iterate `ctx.inboxes.list()` with `async for` to receive mailbox handles; metadata such as
+labels is in `box.info.label`. `await ctx.inboxes.get(box.id)` opens a mailbox by ID.
+Iterate `ctx.store.list()` for credential handles with `credential.info.credential_name`,
+`credential.info.fields` (SDK field rows, each with `.field_type`), and `.package_name`.
+`await ctx.store.get(ref(credential).id)` opens a cloud credential; local files use `credential.id`.
 Tests can pass lists directly by slot name, such as `accounts=[login]`.
 
 To use a private local file, replace the credential entries with these references.
@@ -503,8 +505,8 @@ com.example.app:
     password: example-only
 ```
 
-`Credential` exposes the app package, account name and field names through `package`, `name`
-and `fields` (a tuple of field names; values are never exposed). Cloud credentials are read in
+`Credential` exposes `package_name`, `info.credential_name` and `info.fields`
+(SDK rows with `field_type`; metadata never exposes values). Cloud credentials are read in
 three steps, all through mobilerun-core:
 
 - The package listing, `GET /v1/credentials/packages/{packageName}` with `values=false`, shows
@@ -512,7 +514,7 @@ three steps, all through mobilerun-core:
   strings itself.
 - The credential's metadata, `GET /v1/credentials/{id}` (no values), is read once the selection
   is made.
-- Each `await credential.type_field(device, field)` reads that one field with
+- Each `await type_credential(device, credential, field)` reads that one field with
   `GET /v1/credentials/{id}/fields/{field}?app=<foreground package>` and types it without
   returning or caching the value. The owner decides whether the credential applies to that app
   (including credentials for all apps). It refuses card and linked-vault sources on this route:
@@ -539,15 +541,17 @@ Coming from 0.2.x: see the breaking changes in [CHANGELOG.md](CHANGELOG.md).
 
 `Mailbox.address` is the resolved address (or `None` when the owner has none).
 Treat OTPs as secrets: type them when needed, never log or return them.
-`await mailbox.wait_for_code(sender=None, timeout=60, after=None)` polls for an OTP while
+`await mailbox.wait_for_otp(sender=..., timeout=120, after=...)` returns the SDK OTP response
+(read `.code` for the text) while
 preserving leading zeros. Only a code received after the wait began (UTC), or after `after`
-when you pass it, is returned. No code yet (204) keeps polling; an unknown mailbox (404), a
+when you pass it, is returned. `mailbox.messages.list()` asynchronously iterates SDK message
+objects, with metadata in `.info`. No code yet (204) keeps polling; an unknown mailbox (404), a
 conflict (409) or an auth error fails at once, and `timeout` raises `TimeoutError`. Adapter
 I/O of a synchronous `main` (one without a device) runs on the runner's event loop, so
-`asyncio.run(ctx.email.wait_for_code())` is safe there.
+`asyncio.run(ctx.email.wait_for_otp()).code` is safe there.
 
 `Proxy` is the proxy of the run's device: `await proxy.status()` reads
-`GET /devices/{id}/proxy`. It needs an `Device` binding on a cloud device (`--cloud` or
+`GET /devices/{id}/proxy`. It needs a `Device` binding on a cloud device (`--cloud` or
 `--device-target cloud`) and never connects or changes a proxy. No resource is bought,
 created, or deleted during resolution.
 
@@ -572,23 +576,28 @@ The device is core's `Device`; its methods, arguments and results are documented
 [mobilerun-core README and API docs](https://pypi.org/project/mobilerun-core/) (for example `observe`, `tap_element`, `swipe` with `ms`, `screenshot_bytes`,
 `type`, `key`, `start_app`, `list_apps`, `push_file`, `pull_file`).
 
-Declaring `tasks: Tasks` provides `await ctx.tasks.run(task, device=ctx.device, output=Model,
-max_steps=..., timeout=..., **options)`. It runs a natural-language task on the context's device, spends
-normal task usage, and buys nothing. `device` must be the context's `Device`; any other object
-raises `NotAvailableError("tasks", "device is not the run's device")` before a call is made.
-`timeout` is in seconds (default 1800). The result is an `ExecutionResult[T]` (success, answer,
-typed output, steps, task_id, trajectory_path, device); an output that does not match `Model`
-sets `success` to false. With `--cloud`, `options` are the public tasks API's own task
-fields (for example `vision=True`), checked by core; an unknown option raises `ValueError`. The
-platform's run tasks take no options and refuse any before a request is made.
+Declaring `tasks: Tasks` provides `await ctx.tasks.run(device_id=ctx.device.id, task=...,
+output_schema=Model, max_steps=..., **options)`. It starts a task on the run's device and returns
+a task object. Another device ID raises `NotAvailableError` before a request is made.
+`await task.wait()` uses SDK semantics. `await wait_or_stop(task, timeout=1800)` also stops the
+task on deadline or cancellation and returns the SDK `TaskGetStatusResponse`, including failed
+or cancelled statuses. Read `status`, `succeeded`, `message`, `output` and `steps`. The caller
+validates structured `output`; Functions does not rewrite the owner's status on validation errors.
+Public tasks accept the SDK's own options (for example `vision=True` and `execution_timeout=`).
+Hosted tasks accept `output_schema`, `max_steps` and `execution_timeout`; other options are refused.
 
 ```python
+from mobilerun_functions import wait_or_stop
+
 class Login(BaseModel):
     logged_in: bool
 
-result = await ctx.tasks.run("Check whether the user is logged in", device=ctx.device, output=Login)
-if not result.success or result.output is None:
-    ctx.log.warning("Could not determine the login state")
+task = await ctx.tasks.run(
+    task="Check whether the user is logged in", device_id=ctx.device.id, output_schema=Login,
+)
+result = await wait_or_stop(task, timeout=1800)
+if result.status == "completed" and result.output is not None:
+    login = Login.model_validate(result.output)
 ```
 
 In the platform the task goes through the run's own task routes, which hand the run's device

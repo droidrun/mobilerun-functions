@@ -101,20 +101,21 @@ def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> CloudPhone:
 
     Core's real cloud driver talks to it through the SDK over a mock transport.
     """
-    import mobilerun_core.async_mobilerun as core_client
     import mobilerun_sdk
 
     phone = CloudPhone(ui_payload(phone_state(), FOCUSED_FIELD))
 
-    def faked(bearer: object = None, base_url: object = None) -> object:
+    original = mobilerun_sdk.AsyncMobilerun
+
+    def faked(**kwargs) -> object:
         transport = httpx.MockTransport(phone.handle)
-        return mobilerun_sdk.AsyncMobilerun(
+        return original(
             api_key=CLOUD_KEY,
             base_url=CLOUD_URL,
             http_client=httpx.AsyncClient(transport=transport),
         )
 
-    monkeypatch.setattr(core_client, "new_sdk_client", faked)
+    monkeypatch.setattr(mobilerun_sdk, "AsyncMobilerun", faked)
     monkeypatch.setenv("MOBILERUN_BASE_URL", CLOUD_URL)
     monkeypatch.setenv("MOBILERUN_API_KEY", CLOUD_KEY)
     return phone

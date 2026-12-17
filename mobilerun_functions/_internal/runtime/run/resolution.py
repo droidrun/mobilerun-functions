@@ -8,28 +8,27 @@ from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 from mobilerun_core.domains import (
-    CloudCredentials,
-    CloudMailboxes,
-    CloudTasks,
-    Credential,
     FileCredentials,
-    Mailbox,
     ResourceNotFound,
     Tasks,
 )
+from mobilerun_core.domains.interface import Interface
 from mobilerun_core.errors.cloud import CloudRequestError
+from mobilerun_core.errors.phones import CloudLifecycleError
+from mobilerun_sdk import NotFoundError
+from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncTaskManager
 from pydantic import BaseModel
 
 from ..ai import AI, AIAdapter, ai_base_url
 from ..api.context import Context, DeviceTarget, RunInfo
 from ..api.errors import NotAvailableError
-from ..bindings import bind_collection
+from ..bindings import bind, bind_collection
 from ..common import LoopOwner
 from ..device import connect_device
 from ..proxy import Proxy, ProxyAdapter
 from ..script.declarations import MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
-from ..tasks import BoundTasks, RunTasks
+from ..tasks import RunTasks
 from .bindings_file import Selection, check_bound
 from .connection import Connection
 
@@ -95,18 +94,18 @@ async def _resolve(
             if package is not None:
                 source = (
                     FileCredentials(selection.file) if selection.file
-                    else CloudCredentials(client=client)
+                    else client
                 )
                 store = bind_collection(
-                    source, Credential.kind, owner, package=package, run_device=device,
+                    source, "credential", owner, package=package, run_device=device,
                     local=selection.file is not None,
                 )
                 value: Any = store
                 if item.many and not selection.ids:
                     # Even an empty local list validates its credentials file.
-                    await store.list()
+                    [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
-                value = bind_collection(CloudMailboxes(client=client), Mailbox.kind, owner)
+                value = bind_collection(AsyncMailboxManager(client), "mailbox", owner)
             elif item.interface is Proxy:
                 device_id = ctx.run.device_id
                 assert device_id is not None
@@ -150,9 +149,11 @@ def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> Non
 
 
 def _tasks(client: Any, device: Device, run: RunInfo, connection: Connection) -> Any:
-    if connection.platform:
-        return RunTasks(client, device, run.run_id)
-    return BoundTasks(CloudTasks(client=client), device)
+    tasks = (
+        RunTasks(client, device, run.run_id) if connection.platform else AsyncTaskManager(client)
+    )
+    return bind(tasks, LoopOwner(asyncio.get_running_loop()),
+                run_device=device, interface=Interface(Tasks, "tasks", (vars(Tasks)["run"],), ()))
 
 
 def _cloud_device(run: RunInfo, connection: Connection) -> bool:
@@ -173,13 +174,13 @@ async def _device(
 def _status_code(exc: Exception) -> int | None:
     """The HTTP status of an SDK status error or of core's detached cloud error."""
     status_error = getattr(sys.modules.get("mobilerun_sdk"), "APIStatusError", ())
-    if isinstance(exc, (status_error, CloudRequestError)):
+    if isinstance(exc, (status_error, CloudRequestError, CloudLifecycleError)):
         return getattr(exc, "status_code", None)
     return None
 
 
 def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
-    if isinstance(exc, ResourceNotFound):
+    if isinstance(exc, (ResourceNotFound, NotFoundError)):
         return NOT_FOUND_REASON
     status = _status_code(exc)
     if status is not None:

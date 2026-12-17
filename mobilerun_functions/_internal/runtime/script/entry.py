@@ -144,7 +144,7 @@ def _build(func: Any) -> EntryPoint:
     is_async = inspect.iscoroutinefunction(func)
     if declares_device(item.interface for item in bindings) and not is_async:
         raise EntryPointError(
-            f"{func.__name__}: an Device binding needs an async entry point (`async def`)"
+            f"{func.__name__}: a Device binding needs an async entry point (`async def`)"
         )
     output_model = _output_model(hints)
     return EntryPoint(

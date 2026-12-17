@@ -1,19 +1,18 @@
 """Script interface for Mobilerun routine scripts."""
 
 from mobilerun_core.domains import (
-    Device,
     Credential,
-    CredentialInfo,
     Credentials,
+    Device,
     Devices,
     Mailbox,
     Mailboxes,
-    MailboxInfo,
-    MailboxMessage,
     NotCloudResolvable,
     Resource,
     ResourceRef,
     Tasks,
+    interface_of,
+    wait_or_stop,
 )
 
 from ._internal.runtime.ai import AI
@@ -45,8 +44,8 @@ from ._internal.runtime.api.errors import (
     UploadMismatchError,
     UploadUnavailableError,
 )
-from ._internal.runtime.api.results import ExecutionResult
 from ._internal.runtime.api.schema import ALLOWED_FORMATS
+from ._internal.runtime.bindings import ref, type_credential
 from ._internal.runtime.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
 from ._internal.runtime.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
 from ._internal.runtime.files.local import LocalArtifacts, LocalFiles, RecordedUpload
@@ -67,7 +66,6 @@ __all__ = [
     "Device",
     "Context",
     "Credential",
-    "CredentialInfo",
     "Credentials",
     "DATASET_MAX_BYTES",
     "Dataset",
@@ -77,7 +75,6 @@ __all__ = [
     "Devices",
     "ERROR_MESSAGE_MAX_CHARS",
     "EntryPointError",
-    "ExecutionResult",
     "File",
     "FileUploadError",
     "IdempotencyKeyReusedError",
@@ -85,8 +82,6 @@ __all__ = [
     "LocalFiles",
     "Log",
     "Mailbox",
-    "MailboxInfo",
-    "MailboxMessage",
     "Mailboxes",
     "NotAvailableError",
     "NotCloudResolvable",
@@ -118,4 +113,8 @@ __all__ = [
     "binding",
     "key_field",
     "script",
+    "ref",
+    "interface_of",
+    "type_credential",
+    "wait_or_stop",
 ]

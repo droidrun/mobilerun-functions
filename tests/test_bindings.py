@@ -8,6 +8,7 @@ PRELUDE = '''
 from pydantic import BaseModel
 from mobilerun_core import Device
 from mobilerun_functions import (
+    ref, type_credential, wait_or_stop,
     Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxy, Tasks, binding, script,
 )
 
@@ -135,12 +136,12 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     ("pool: list[Credential]", "requires binding"),
     ("phone: Device\nproxy: Proxy = binding(package='pkg')",
      "proxy: Proxy accepts only binding()"),
-    ("tasks: Tasks", "tasks: requires an Device binding"),
+    ("tasks: Tasks", "tasks: requires a Device binding"),
     ("vault: Credentials", 'Credentials requires binding(package="...")'),
     ('phone: Device = binding(package="pkg")', "accepts only binding()"),
     ('phone: Device\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
-    ("proxy: Proxy", "proxy: requires an Device binding"),
-    ("email: Mailbox\nproxy: Proxy", "proxy: requires an Device binding"),
+    ("proxy: Proxy", "proxy: requires a Device binding"),
+    ("email: Mailbox\nproxy: Proxy", "proxy: requires a Device binding"),
 ])
 def test_invalid_declarations_fail_at_inspect_and_run(inspect_source, run_script, fields, message):
     script = source(fields)
@@ -252,19 +253,19 @@ def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["code"] == "entry_point_invalid"
-    assert "an Device binding needs an async entry point" in err
+    assert "a Device binding needs an async entry point" in err
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
 
 
 @pytest.mark.parametrize("annotation", [
-    "mobilerun_core.Device", "AsyncCloudDevice", "Device | None",
+    "mobilerun_core.BlockingDevice", "CloudDevice", "Device | None",
 ])
 def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, annotation):
     script = source(
         f"phone: {annotation}",
-        before="\nimport mobilerun_core\nfrom mobilerun_core import AsyncCloudDevice\n",
+        before="\nimport mobilerun_core\nfrom mobilerun_core import CloudDevice\n",
     )
     code, out, err = inspect_source(script)
     assert code == 3
@@ -293,7 +294,7 @@ def test_core_domain_interfaces_are_slot_annotations_but_concrete_implementation
         "mailbox", "mailboxes", "credential",
     ]
     code, out, _ = inspect_source(source(
-        "inbox: CloudMailbox", before="\nfrom mobilerun_core.domains import CloudMailbox\n"
+        "inbox: AsyncMailbox", before="\nfrom mobilerun_sdk.sdk import AsyncMailbox\n"
     ))
     assert code == 3
     assert json.loads(out)["error"]["message"].startswith("inbox: the implementation belongs")
@@ -361,8 +362,9 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
         'sender: Credential = binding(package="app")\n'
         'accounts: list[Credential] = binding(package="app")\n'
         'store: Credentials = binding(package="app")\npool: list[Mailbox]',
-        'print(ctx.sender.package, ctx.sender.name, [a.name for a in ctx.accounts], ctx.pool)'
-        '\n    print((await ctx.store.get("app/two")).fields)',
+        'print(ctx.sender.package_name, ctx.sender.info.credential_name, '
+        '[a.info.credential_name for a in ctx.accounts], ctx.pool)'
+        '\n    print(tuple(f.field_type for f in (await ctx.store.get("app/two")).info.fields))',
     )
     result = run_script(script, extra_args=["--bindings-file", str(config)])
     assert result.code == 0, result.err
@@ -389,7 +391,9 @@ def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, ru
     credentials.chmod(0o600)
     (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: app/work}")
     result = run_script(
-        source('sender: Credential = binding(package="app")', "print(ctx.sender.name)"),
+        source(
+            'sender: Credential = binding(package="app")', "print(ctx.sender.info.credential_name)"
+        ),
         extra_args=["--bindings-file", "conf/bindings.yaml"],
     )
     assert result.code == 0, result.err

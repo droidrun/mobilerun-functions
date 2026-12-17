@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from typing import Any, get_type_hints
 
 from mobilerun_core.domains import (
-    Device,
     Credential,
     Credentials,
+    Device,
     Mailbox,
     Mailboxes,
     Tasks,
@@ -117,9 +117,9 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         result.append(Declaration(name, interface, default, many))
     has_device = declares_device(seen)
     if Tasks in seen and not has_device:
-        raise EntryPointError("tasks: requires an Device binding")
+        raise EntryPointError("tasks: requires a Device binding")
     if Proxy in seen and not has_device:
-        raise EntryPointError("proxy: requires an Device binding")
+        raise EntryPointError("proxy: requires a Device binding")
     return tuple(result)
 
 
@@ -127,7 +127,10 @@ def _validate_options(name: str, interface: type, options: Binding) -> None:
     if interface in (Credential, Credentials):
         valid_package = isinstance(options.package, str) and options.package.strip()
         if not valid_package:
-            raise EntryPointError(f'{name}: {interface.__name__} requires binding(package="...")')
+            raise EntryPointError(
+                f"{name}: {'Credential' if interface is Credential else 'Credentials'} "
+                'requires binding(package="...")'
+            )
         return
     if options != Binding():
         raise EntryPointError(f"{name}: {interface.__name__} accepts only binding()")

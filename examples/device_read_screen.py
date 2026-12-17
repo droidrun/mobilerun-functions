@@ -13,7 +13,7 @@ Bindings: none.
 
 from pydantic import BaseModel
 
-from mobilerun_functions import Device, Context, script
+from mobilerun_functions import Context, Device, script
 
 
 class Input(BaseModel):

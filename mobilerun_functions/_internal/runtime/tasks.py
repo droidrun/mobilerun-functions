@@ -1,31 +1,26 @@
-"""Task execution on the run's existing device; no resource provisioning."""
+"""Hosted task transport: keep execution under the run's device lease."""
 
 from __future__ import annotations
 
 import asyncio
-import math
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable
 from functools import partial
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from mobilerun_core.domains import Resource, Tasks
-from pydantic import BaseModel, ValidationError
+from mobilerun_sdk.sdk import WaitFailureError
+from mobilerun_sdk.types.task_get_status_response import TaskGetStatusResponse
+from mobilerun_sdk.types.task_stop_response import TaskStopResponse
+from pydantic import BaseModel
 
 from .api.errors import NotAvailableError
-from .api.results import ExecutionResult
-from .common import NOT_THE_RUN_DEVICE, POLL_INTERVAL, api_path
+from .common import NOT_THE_RUN_DEVICE, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
 
-T = TypeVar("T", bound=BaseModel)
-S = TypeVar("S")
-HOSTED_RESOURCES_REASON = "hosted run tasks do not take resources yet"
 HOSTED_OPTIONS_REASON = "hosted run tasks do not take task options"
 TASK_START_TIMEOUT = 30.0
-TASK_TIMEOUT = 1800.0
-RUN_TASK_TIMEOUT_MAX_S = 2700
 RUN_TASKS_PATH = "/compute/runs/{run_id}/tasks"
 RUN_TASK_PATH = RUN_TASKS_PATH + "/{task_id}"
 RUN_TASK_TERMINAL = frozenset({"completed", "failed", "cancelled"})
@@ -34,34 +29,8 @@ RUN_TASK_REFUSALS = frozenset({
 })
 
 
-class BoundTasks(Tasks):
-    """Core's public tasks for the run's device only: any other device is refused."""
-
-    def __init__(self, tasks: Tasks, device: Device) -> None:
-        self._tasks = tasks
-        self._device = device
-
-    async def run(
-        self,
-        task: str,
-        *,
-        device: Device,
-        resources: Sequence[Resource] = (),
-        output: type[T] | None = None,
-        max_steps: int | None = None,
-        timeout: float | None = None,
-        **options: Any,
-    ) -> ExecutionResult[T]:
-        if device is not self._device:
-            raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
-        return await self._tasks.run(
-            task, device=device, resources=resources, output=output,
-            max_steps=max_steps, timeout=timeout, **options,
-        )
-
-
-class RunTasks(Tasks):
-    """The run's own task routes: the platform holds the device lease for the run."""
+class RunTasks:
+    """The SDK task contract over the run-owned start/read/cancel routes."""
 
     def __init__(self, client: Any, device: Device, run_id: str) -> None:
         self._client = client
@@ -71,55 +40,33 @@ class RunTasks(Tasks):
 
     async def run(
         self,
-        task: str,
         *,
-        device: Device,
-        resources: Sequence[Resource] = (),
-        output: type[T] | None = None,
+        device_id: str,
+        task: str,
+        output_schema: type[BaseModel] | dict[str, Any] | None = None,
         max_steps: int | None = None,
-        timeout: float | None = None,
+        execution_timeout: int | None = None,
         **options: Any,
-    ) -> ExecutionResult[T]:
-        if resources:
-            raise NotAvailableError("tasks", HOSTED_RESOURCES_REASON)
+    ) -> _RunTask:
+        if device_id != self._device.id:
+            raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
         if options:
             names = ", ".join(sorted(options))
             raise NotAvailableError("tasks", f"{HOSTED_OPTIONS_REASON}: {names}")
-        device_id = self._device_id(device)
         body: dict[str, Any] = {"task": task, "deviceId": device_id}
-        if output is not None:
-            body["outputSchema"] = output.model_json_schema()
+        if output_schema is not None:
+            body["outputSchema"] = (output_schema.model_json_schema()
+                                    if isinstance(output_schema, type) else output_schema)
         if max_steps is not None:
             body["maxSteps"] = max_steps
-        if timeout is not None:
-            body["timeoutS"] = min(max(math.ceil(timeout), 1), RUN_TASK_TIMEOUT_MAX_S)
-        options = {"headers": {"Idempotency-Key": str(uuid4())}, "timeout": TASK_START_TIMEOUT}
-        started = await self._call(
-            self._client.post(self._path, cast_to=object, body=body, options=options)
-        )
-        task_id = started["id"]
-        task_path = self._api_path(RUN_TASK_PATH, task_id=task_id)
-
-        async def fetch() -> Any:
-            state = await self._call(self._client.get(task_path, cast_to=object))
-            return state if state["status"] in RUN_TASK_TERMINAL else None
-
-        async def stop() -> None:
-            await self._client.post(f"{task_path}/cancel", cast_to=object)
-
-        state: Any = await _poll(fetch, stop, timeout)
-        # The public task id (readable with /v1/tasks); the run-task id only if no task started.
-        public_id = state.get("taskId") or task_id
-        return _execution_result(
-            public_id, device_id, output, state.get("succeeded"), state.get("message"),
-            state.get("output"), state.get("steps"),
-        )
-
-    def _device_id(self, device: Device) -> str:
-        device_id = device.device_id if device is self._device else None
-        if device_id is None:
-            raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
-        return str(device_id)
+        if execution_timeout is not None:
+            body["timeoutS"] = execution_timeout
+        request_options = {"headers": {"Idempotency-Key": str(uuid4())},
+                           "timeout": TASK_START_TIMEOUT}
+        started = await self._call(self._client.post(
+            self._path, cast_to=object, body=body, options=request_options,
+        ))
+        return _RunTask(self, started["id"])
 
     async def _call(self, request: Awaitable[Any]) -> dict[str, Any]:
         from mobilerun_sdk import APIStatusError
@@ -135,52 +82,34 @@ class RunTasks(Tasks):
         return data
 
 
-async def _poll(
-    fetch: Callable[[], Awaitable[S | None]],
-    stop: Callable[[], Awaitable[None]],
-    timeout: float | None,
-) -> S:
-    try:
-        async with asyncio.timeout(TASK_TIMEOUT if timeout is None else timeout):
+class _RunTask:
+    """One hosted task, with SDK status and wait/stop semantics."""
+
+    def __init__(self, tasks: RunTasks, id: str) -> None:
+        self.id = id
+        self._tasks = tasks
+        self._path = tasks._api_path(RUN_TASK_PATH, task_id=id)
+
+    async def wait(
+        self, *, timeout: float = 600, poll_interval: float = 1,
+    ) -> TaskGetStatusResponse:
+        async with asyncio.timeout(timeout):
             while True:
-                state = await fetch()
-                if state is not None:
-                    return state
-                await asyncio.sleep(POLL_INTERVAL)
-    except BaseException:
-        try:
-            async with asyncio.timeout(5):
-                await stop()
-        except Exception:
-            pass  # Cleanup must not replace a timeout or cancellation.
-        raise
+                state = await self._tasks._call(
+                    self._tasks._client.get(self._path, cast_to=object)
+                )
+                if state["status"] in RUN_TASK_TERMINAL:
+                    result = TaskGetStatusResponse.model_validate({
+                        **{field.alias or name: state.get(field.alias or name)
+                           for name, field in TaskGetStatusResponse.model_fields.items()
+                           if (field.alias or name) in state},
+                        "terminal": True,
+                    })
+                    if result.status != "completed":
+                        raise WaitFailureError(result)
+                    return result
+                await asyncio.sleep(poll_interval)
 
-
-def _execution_result(
-    task_id: str,
-    device_id: str,
-    output: type[T] | None,
-    succeeded: Any,
-    message: Any,
-    raw_output: Any,
-    steps: Any,
-) -> ExecutionResult[T]:
-    parsed = None
-    success = bool(succeeded)
-    answer = message
-    has_output = output is not None and raw_output is not None
-    if has_output:
-        assert output is not None
-        try:
-            parsed = output.model_validate(raw_output)
-        except ValidationError:
-            success = False
-            answer = "task output does not match the output schema"
-    return ExecutionResult[T](
-        success=success,
-        answer=answer,
-        output=parsed,
-        steps=steps,
-        task_id=task_id,
-        device=device_id,
-    )
+    async def stop(self) -> TaskStopResponse:
+        await self._tasks._call(self._tasks._client.post(f"{self._path}/cancel", cast_to=object))
+        return TaskStopResponse(cancelled=True)

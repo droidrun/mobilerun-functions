@@ -23,15 +23,14 @@ PNG = b"\x89PNG-placeholder"
 
 def spec_device(device_id=DEVICE_ID):
     """A spec'd mock of core's device that a task run can name: it has a kind and a reference."""
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock
 
     from mobilerun_core import Device
-    from mobilerun_core.domains import ResourceRef
 
     device = AsyncMock(spec=Device)
     device.kind = "device"
     device.device_id = device_id
-    device.ref = MagicMock(return_value=ResourceRef("device", device_id))
+    device.id = device_id
     return device
 
 

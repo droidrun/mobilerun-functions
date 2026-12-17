@@ -12,7 +12,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx
-import mobilerun_core
 import pytest
 from mobilerun_core import AppIdentity, Device, HitlDenied
 from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstallsResponse
@@ -117,43 +116,56 @@ print(app.identity.app_id)
 
 
 class FakeCore:
-    """Stands in for core's `AsyncMobilerun` only to see how Functions calls it."""
+    """Record collection selection and explicit SDK/device cleanup on the runner loop."""
 
     def __init__(self) -> None:
-        self.clients: list[dict[str, Any]] = []
-        self.gates: list[Any] = []
-        self.connects: list[tuple[str | None, dict[str, Any]]] = []
-        self.events: list[tuple[str, asyncio.AbstractEventLoop]] = []
+        self.clients = []
+        self.gates = []
+        self.connects = []
+        self.events = []
         self.device = AsyncMock(spec=Device)
+        self.device.id = "dev-1"
         core = self
 
-        class AsyncMobilerun:
-            def __init__(
-                self, *, bearer: str | None = None, base_url: str | None = None,
-                hitl_gate: Any = None,
-            ) -> None:
-                core.clients.append({"bearer": bearer, "base_url": base_url})
-                core.gates.append(hitl_gate)
+        async def close(*args):
+            core.events.append(("device-exit", asyncio.get_running_loop()))
+        self.device.aclose.side_effect = close
 
-            async def __aenter__(self) -> AsyncMobilerun:
+        class Client:
+            def __init__(self, *, api_key=None, base_url=None):
+                core.clients.append({"api_key": api_key, "base_url": base_url})
+
+            async def __aenter__(self):
                 core.events.append(("enter", asyncio.get_running_loop()))
                 return self
 
-            async def __aexit__(self, *exc_info: object) -> None:
+            async def __aexit__(self, *exc):
                 core.events.append(("exit", asyncio.get_running_loop()))
 
-            async def connect(self, device_id: str | None, **kwargs: Any) -> Device:
+        class Devices:
+            def __init__(self, *, client=None, hitl_gate=None):
+                core.gates.append(hitl_gate)
+
+            async def get(self, device_id=None, **kwargs):
                 core.events.append(("connect", asyncio.get_running_loop()))
                 core.connects.append((device_id, kwargs))
                 return core.device
 
-        self.factory = AsyncMobilerun
+        self.client = Client
+        self.factory = Devices
+
+    def install(self, monkeypatch, *, client=True):
+        from mobilerun_core.local import devices
+        monkeypatch.setattr("mobilerun_core.domains.CloudDevices", self.factory)
+        monkeypatch.setattr(devices, "LocalDevices", self.factory)
+        if client:
+            monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", self.client)
 
 
 @pytest.fixture
 def fake_core(monkeypatch: pytest.MonkeyPatch) -> FakeCore:
     core = FakeCore()
-    monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", core.factory)
+    core.install(monkeypatch)
     monkeypatch.setenv(API_BASE_URL_ENV, BASE_URL)
     monkeypatch.setenv(API_KEY_ENV, SECRET)
     return core
@@ -217,8 +229,8 @@ def test_missing_library(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_cloud_connects_the_cloud_backend_without_humanizing(fake_core: FakeCore) -> None:
     assert connect("dev-42") is fake_core.device
-    assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
-    assert fake_core.connects == [("dev-42", {"backend": "cloud", "humanize": False})]
+    assert fake_core.clients == [{"api_key": SECRET, "base_url": BASE_URL}]
+    assert fake_core.connects == [("dev-42", {})]
 
 
 def local_connect(device_id: str | None = None, **kwargs: Any) -> Device:
@@ -239,9 +251,9 @@ def test_local_adb_serial_has_no_bearer_and_needs_no_cloud_env(
     monkeypatch.delenv(API_BASE_URL_ENV)
     monkeypatch.delenv(API_KEY_ENV)
     assert local_connect("emulator-5554") is fake_core.device
-    assert fake_core.clients == [{"bearer": None, "base_url": None}]
+    assert fake_core.clients == []
     assert fake_core.connects == [
-        ("emulator-5554", {"backend": "local-android-adb", "url": None, **LOCAL_GESTURES})
+        ("emulator-5554", {"backend": "local-android-adb", "platform": None, **LOCAL_GESTURES})
     ]
 
 
@@ -253,14 +265,17 @@ def test_local_android_never_opens_a_cloud_device(fake_core: FakeCore, fake_loca
 def test_local_android_url(fake_core: FakeCore, fake_local: None) -> None:
     local_connect(None, platform="android", url="http://10.0.0.5:8080")
     assert fake_core.connects == [
-        (None, {"backend": "local-android-http", "url": "http://10.0.0.5:8080", **LOCAL_GESTURES})
+        (
+            "http://10.0.0.5:8080",
+            {"backend": "local-android-http", "platform": "android", **LOCAL_GESTURES},
+        )
     ]
 
 
 def test_local_ios_url(fake_core: FakeCore, fake_local: None) -> None:
     local_connect(None, platform="ios", url="http://10.0.0.5:6643")
     assert fake_core.connects == [
-        (None, {"backend": "local-ios-http", "url": "http://10.0.0.5:6643", **LOCAL_GESTURES})
+        ("http://10.0.0.5:6643", {"backend": "local-ios-http", "platform": "ios", **LOCAL_GESTURES})
     ]
 
 
@@ -270,7 +285,7 @@ def test_local_without_device_or_url_uses_core_message(
     async def boom(self: Any, device_id: str | None, **kwargs: Any) -> object:
         raise ValueError("local-android-adb connect requires an ADB serial")
 
-    fake_core.factory.connect = boom  # type: ignore[method-assign]
+    fake_core.factory.get = boom  # type: ignore[method-assign]
     with pytest.raises(NotAvailableError, match="requires an ADB serial"):
         local_connect(None)
 
@@ -279,7 +294,7 @@ def test_local_core_value_error_is_one_line(fake_core: FakeCore, fake_local: Non
     async def boom(self: Any, device_id: str | None, **kwargs: Any) -> object:
         raise ValueError("local-android-http connect requires\nurl=...")
 
-    fake_core.factory.connect = boom  # type: ignore[method-assign]
+    fake_core.factory.get = boom  # type: ignore[method-assign]
     with pytest.raises(NotAvailableError) as info:
         local_connect("x")
     assert "\n" not in str(info.value)
@@ -300,7 +315,7 @@ def test_the_factory_is_closed_when_connecting_fails(fake_core: FakeCore) -> Non
     async def boom(self: Any, device_id: str | None, **kwargs: Any) -> object:
         raise RuntimeError("down")
 
-    fake_core.factory.connect = boom  # type: ignore[method-assign]
+    fake_core.factory.get = boom  # type: ignore[method-assign]
     with pytest.raises(RuntimeError):
         connect()
     assert [name for name, _ in fake_core.events] == ["enter", "exit"]
@@ -309,8 +324,8 @@ def test_the_factory_is_closed_when_connecting_fails(fake_core: FakeCore) -> Non
 def test_executor_argv_is_the_cloud_call(fake_core: FakeCore, run_script: Any) -> None:
     result = run_script(DEVICE_SCRIPT, extra_args=["--device-id", CLOUD_UUID])
     assert result.code == 0 and result.envelope["ok"] is True
-    assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
-    assert fake_core.connects == [(CLOUD_UUID, {"backend": "cloud", "humanize": False})]
+    assert fake_core.clients == [{"api_key": SECRET, "base_url": BASE_URL}]
+    assert fake_core.connects == [(CLOUD_UUID, {})]
     fake_core.device.tap.assert_awaited_once_with(3, 7)  # the very object core returned
     assert SECRET not in json.dumps(result.envelope) + result.err
 
@@ -324,7 +339,7 @@ def test_cli_local_flags(fake_core: FakeCore, fake_local: None, run_script: Any)
     )  # fmt: skip
     assert result.code == 0 and result.envelope["ok"] is True
     assert fake_core.connects == [
-        (None, {"backend": "local-ios-http", "url": "http://h:1", **LOCAL_GESTURES})
+        ("http://h:1", {"backend": "local-ios-http", "platform": "ios", **LOCAL_GESTURES})
     ]
     assert SECRET not in json.dumps(result.envelope) + result.err
 
@@ -357,8 +372,8 @@ os.environ["MOBILERUN_BASE_URL"] = "https://changed.example.test"
 ''')
     result = run_script(script, extra_args=flags)
     assert result.code == 0, result.err
-    assert fake_core.connects == [("dev-1", {"backend": "cloud", "humanize": False})]
-    assert fake_core.clients == [{"bearer": SECRET, "base_url": BASE_URL}]
+    assert fake_core.connects == [("dev-1", {})]
+    assert fake_core.clients == [{"api_key": SECRET, "base_url": BASE_URL}]
     fake_core.device.tap.assert_awaited_once_with(3, 7)
     assert SECRET not in result.err + json.dumps(result.envelope)
 
@@ -375,7 +390,7 @@ def test_binding_local_flags_and_file_credentials(fake_core, fake_local, tmp_pat
     path.chmod(0o600)
     script = source(
         'device: Device\nvault: Credentials = binding(package="com.example")',
-        'print(await ctx.vault.list())',
+        'print([item async for item in ctx.vault.list()])',
     )
     result = run_script(script, extra_args=[
         "--device-id", "emulator-5554", "--device-target", "local",
@@ -383,9 +398,9 @@ def test_binding_local_flags_and_file_credentials(fake_core, fake_local, tmp_pat
     ])
     assert result.code == 0, result.err
     assert fake_core.connects == [
-        ("emulator-5554", {"backend": "local-android-adb", "url": None, "humanize": False})
+        ("emulator-5554", {"backend": "local-android-adb", "platform": None, "humanize": False})
     ]
-    assert fake_core.clients == [{"bearer": None, "base_url": None}]
+    assert fake_core.clients == []
     assert "file-secret-value" not in result.out + result.err + json.dumps(result.envelope)
 
 
@@ -414,7 +429,7 @@ def test_the_factory_runs_and_closes_on_the_runner_loop_on_every_exit(
         source(declarations, body, before=f"\n{LOOP_PROBE}\n"), extra_args=args,
     )
     assert result.code == (0 if outcome == "result" else 1), result.err
-    assert [name for name, _ in fake_core.events] == ["enter", "connect", "exit"]
+    assert [name for name, _ in fake_core.events] == ["enter", "connect", "device-exit", "exit"]
     (loop,) = {id(loop) for _, loop in fake_core.events}
     if outcome != "late-binding-failure":
         assert result.out.split()[0] == str(loop)
@@ -428,9 +443,9 @@ def test_every_run_connects_a_fresh_session(fake_core, run_script):
     for _ in range(2):
         assert run_script(DEVICE_SCRIPT, extra_args=["--device-id", "dev-1"]).code == 0
     names = [name for name, _ in fake_core.events]
-    assert names == ["enter", "connect", "exit"] * 2
+    assert names == ["enter", "connect", "device-exit", "exit"] * 2
     loops = [id(loop) for _, loop in fake_core.events]
-    assert loops[0] == loops[1] == loops[2] and loops[3] == loops[4] == loops[5]
+    assert len(set(loops[:4])) == 1 and len(set(loops[4:])) == 1
 
 
 def test_an_injected_device_is_borrowed_and_nothing_is_connected(fake_core, write_script):
@@ -475,10 +490,11 @@ def test_file_credentials_metadata_never_returns_values(tmp_path, run_script):
     path.chmod(0o600)
     script = source(
         'vault: Credentials = binding(package="com.example")',
-        'from mobilerun_functions import CredentialInfo\n'
-        '    info, = await ctx.vault.list()\n'
-        '    assert isinstance(info, CredentialInfo) and not hasattr(info, "value")\n'
-        '    print(info.name, info.fields, repr(info))',
+        'from mobilerun_sdk.types.credentials.package_list_response import Data\n'
+        '    info, = [item async for item in ctx.vault.list()]\n'
+        '    assert isinstance(info.info, Data) and not hasattr(info, "value")\n'
+        '    print(info.info.credential_name, tuple(f.field_type for f in '
+        'info.info.fields), repr(info))',
     )
     result = run_script(script, extra_args=file_args(path))
     assert result.code == 0, result.err
@@ -508,8 +524,9 @@ def test_sync_bound_context_can_run_its_own_event_loop(tmp_path, run_script):
     path.chmod(0o600)
     script = source(
         'vault: Credentials = binding(package="com.example")',
-        'print(asyncio.run(ctx.vault.list())[0].name)',
-        before="\nimport asyncio\n",
+        'print(asyncio.run(names(ctx))[0])',
+        before="\nimport asyncio\nasync def names(ctx):\n    return "
+               "[c.info.credential_name async for c in ctx.vault.list()]\n",
     ).replace("async def main", "def main")
     result = run_script(script, extra_args=file_args(path))
     assert result.code == 0, result.err
@@ -539,7 +556,8 @@ def test_file_credentials_bind_to_the_declared_package_only(tmp_path, run_script
     path.chmod(0o600)
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")',
-        'print([(info.name, info.fields) for info in await ctx.vault.list()])',
+        'print([(info.info.credential_name, tuple(f.field_type for f in '
+        'info.info.fields)) for info in [item async for item in ctx.vault.list()]])',
     ), extra_args=file_args(path))
     assert result.code == 0, result.err
     assert result.out == "[('work', ('password',))]\n"
@@ -585,7 +603,7 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
         extra_args=["--device-target", "local", "--device-id", "emulator-5554"],
     )
     assert result.code == 0, result.err
-    assert [name for name, _ in fake_core.events] == ["enter", "connect", "exit"]
+    assert [name for name, _ in fake_core.events] == ["connect", "device-exit"]
     assert len({id(loop) for _, loop in fake_core.events}) == 1
 
 
@@ -607,5 +625,5 @@ def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
         return await store.get("app/work")
 
     login = asyncio.run(open_credential())
-    assert login.fields == ("password",)
+    assert tuple(f.field_type for f in login.info.fields) == ("password",)
     assert value not in repr(login) + repr(vars(login)) + repr(vars(login._resource))

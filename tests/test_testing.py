@@ -16,7 +16,7 @@ from mobilerun_core import Device
 from native_core import real_observation, spec_device
 from pydantic import BaseModel, ValidationError
 
-from mobilerun_functions import Context, Mailbox, NotAvailableError, Proxy, RunInfo
+from mobilerun_functions import Context, Mailbox, NotAvailableError, Proxy, RunInfo, wait_or_stop
 from mobilerun_functions._internal.runtime.run.runner import RunnerFault
 from mobilerun_functions.testing import (
     FakeAI,
@@ -71,17 +71,17 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     device.observe.return_value = password_screen
     credentials = FakeCredential("com.example.app", "login", ["password"])
     calls = []
-    type_field = credentials.type_field
+    read_value = credentials._read_value
 
     async def tap(element):
         calls.append("tap")
 
-    async def type_password(device, field):
+    async def type_password(field):
         calls.append("type_field")
-        await type_field(device, field)
+        return await read_value(field)
 
     device.tap_element.side_effect = tap
-    credentials.type_field = type_password
+    credentials._read_value = type_password
     tasks = FakeTasks(output={"confirmed": True})
     envelope = run_script(
         EXAMPLE, {"package": "com.example.app"},
@@ -100,7 +100,9 @@ def test_the_example_script_runs_entirely_on_fakes(password_screen):
     assert [call["task"] for call in tasks.calls] == [
         "Check whether the confirmation completed successfully",
     ]
-    assert mailbox.waits and mailbox.waits[0]["sender"] is None
+    assert mailbox.waits and isinstance(
+        mailbox.waits[0]["sender"], __import__("mobilerun_sdk").Omit
+    )
 
 
 def load_example() -> Any:
@@ -129,8 +131,8 @@ def test_the_example_main_awaits_every_fake_when_called_directly(password_screen
     assert [call["task"] for call in tasks.calls] == [
         "Check whether the confirmation completed successfully",
     ]
-    assert all(call["device"] is device for call in tasks.calls)
-    assert mailbox.waits[0]["sender"] is None
+    assert all(call["device_id"] == device.id for call in tasks.calls)
+    assert isinstance(mailbox.waits[0]["sender"], __import__("mobilerun_sdk").Omit)
 
 
 class Ctx(Context):
@@ -144,7 +146,11 @@ def test_a_context_takes_ports_for_direct_calls():
     ctx = Ctx(RunInfo(), device=spec_device(), mailbox=mailbox, proxy=proxy)
 
     async def use() -> tuple[str | None, str, dict[str, Any]]:
-        return ctx.mailbox.address, await ctx.mailbox.wait_for_code(), await ctx.proxy.status()
+        return (
+            ctx.mailbox.address,
+            (await ctx.mailbox.wait_for_otp()).code,
+            await ctx.proxy.status(),
+        )
 
     assert asyncio.run(use()) == ("a@example.test", "1234", {"connected": False})
 
@@ -161,7 +167,7 @@ def test_run_script_refuses_a_port_the_script_does_not_declare(tmp_path):
     script_file.write_text(
         "from pydantic import BaseModel\n"
         "from mobilerun_core import Device\n"
-        "from mobilerun_functions import Context, script\n"
+        "from mobilerun_functions import wait_or_stop, Context, script\n"
         "class Input(BaseModel):\n    pass\n"
         "class Ctx(Context):\n    device: Device\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
@@ -174,7 +180,7 @@ def test_run_script_refuses_a_port_the_script_does_not_declare(tmp_path):
 
 def test_a_fake_mailbox_times_out_when_no_code_is_queued():
     with pytest.raises(TimeoutError):
-        asyncio.run(FakeMailbox().wait_for_code())
+        asyncio.run(FakeMailbox().wait_for_otp())
 
 
 def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
@@ -182,7 +188,7 @@ def test_a_provided_port_skips_resolution_of_its_own_binding_only(tmp_path):
     script_file.write_text(
         "from pydantic import BaseModel\n"
         "from mobilerun_core import Device\n"
-        "from mobilerun_functions import Context, Mailbox, Proxy, script\n"
+        "from mobilerun_functions import wait_or_stop, Context, Mailbox, Proxy, script\n"
         "class Input(BaseModel):\n    pass\n"
         "class Ctx(Context):\n    device: Device\n    mailbox: Mailbox\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n    pass\n"
@@ -197,24 +203,27 @@ class Confirmation(BaseModel):
     confirmed: bool
 
 
-def test_fake_tasks_validate_output_and_accept_a_model_instance():
-    bad = FakeTasks(output={"confirmed": "not a bool"})
+def test_fake_tasks_preserve_owner_status_and_caller_validates_output():
+    async def run(output):
+        task = await FakeTasks(output=output).run(device_id="dev-1", task="x",
+                                                 output_schema=Confirmation)
+        return await wait_or_stop(task)
+    bad = asyncio.run(run({"confirmed": "not a bool"}))
+    assert bad.status == "completed"
     with pytest.raises(ValidationError):
-        asyncio.run(bad.run("x", device=spec_device(), output=Confirmation))
-    good = FakeTasks(output=Confirmation(confirmed=False))
-    device = spec_device()
-    result = asyncio.run(good.run("x", device=device, output=Confirmation))
-    assert result.output == Confirmation(confirmed=False)
+        Confirmation.model_validate(bad.output)
+    good = asyncio.run(run({"confirmed": False}))
+    assert Confirmation.model_validate(good.output) == Confirmation(confirmed=False)
 
 
 def test_fake_tasks_without_output_or_on_failure():
-    device = spec_device()
-    plain = asyncio.run(FakeTasks().run("x", device=device))
-    assert plain.success is True and plain.output is None
-    with pytest.raises(ValueError, match="no `output` configured"):
-        asyncio.run(FakeTasks().run("x", device=device, output=Confirmation))
-    failed = asyncio.run(FakeTasks(success=False).run("x", device=device, output=Confirmation))
-    assert failed.success is False and failed.output is None
+    async def run(**options):
+        task = await FakeTasks(**options).run(device_id="dev-1", task="x")
+        return await wait_or_stop(task)
+    plain = asyncio.run(run())
+    assert plain.status == "completed" and plain.output is None
+    failed = asyncio.run(run(status="failed"))
+    assert failed.status == "failed" and failed.output is None
 
 
 def test_fake_ai_has_placeholder_settings_and_a_client_when_openai_is_installed():
@@ -248,8 +257,8 @@ class Ctx(Context):
     ai: AI
 @script
 async def main(input: Input, ctx: Ctx) -> None:
-    await ctx.mailbox.wait_for_code()
-    assert (await ctx.credentials.list())[0].name == "m"
+    (await ctx.mailbox.wait_for_otp()).code
+    assert ([item async for item in ctx.credentials.list()])[0].info.credential_name == "m"
     assert ctx.ai.base_url
 """
 
@@ -279,7 +288,7 @@ assert envelope["ok"] is True, envelope
 OBSERVE_SCRIPT = """
 from mobilerun_core import Device
 from pydantic import BaseModel
-from mobilerun_functions import Context, script
+from mobilerun_functions import wait_or_stop, Context, script
 class Input(BaseModel):
     pass
 class Output(BaseModel):
@@ -319,8 +328,8 @@ def test_run_script_injects_lists_by_slot_name(write_script):
 
     script = write_script(source(
         'accounts: list[Credential] = binding(package="app")\npool: list[Mailbox]',
-        'assert ctx.accounts[0].name == "work"\n'
-        '    assert await ctx.pool[0].wait_for_code() == "01"',
+        'assert ctx.accounts[0].info.credential_name == "work"\n'
+        '    assert (await ctx.pool[0].wait_for_otp()).code == "01"',
     ))
     result = run_script(
         script, accounts=[FakeCredential("app", "work", ["password"])],
@@ -336,7 +345,7 @@ def test_the_core_fake_device_runs_in_a_script_through_run_script(tmp_path):
     script_file.write_text(
         "from mobilerun_core import Device\n"
         "from pydantic import BaseModel\n"
-        "from mobilerun_functions import Context, script\n"
+        "from mobilerun_functions import wait_or_stop, Context, script\n"
         "class Input(BaseModel):\n    pass\n"
         "class Ctx(Context):\n    device: Device\n"
         "@script\nasync def main(input: Input, ctx: Ctx) -> None:\n"

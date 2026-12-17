@@ -16,15 +16,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
-import mobilerun_core
 import pytest
 from mobilerun_core import Secret
-from mobilerun_core.domains import CloudTasks, ResourceRef
-from mobilerun_core.domains import CredentialInfo as CoreCredentialInfo
+from mobilerun_core.domains import ResourceRef
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 from mobilerun_core.testing import FakeCredentials as CoreFakeCredentials
 from mobilerun_core.testing import FakeDevice
 from mobilerun_sdk import AsyncMobilerun as SDKClient
+from mobilerun_sdk.sdk import AsyncTaskManager
+from mobilerun_sdk.types.task_get_status_response import TaskGetStatusResponse
 from native_core import (
     CREDENTIAL_ID,
     FOCUSED_FIELD,
@@ -38,10 +38,9 @@ from script_source import script_source
 from test_bindings import source
 from test_device import FakeCore
 
-from mobilerun_functions import NotAvailableError
+from mobilerun_functions import NotAvailableError, ref, wait_or_stop
 from mobilerun_functions._internal.runtime.bindings import bind_collection
 from mobilerun_functions._internal.runtime.common import LoopOwner
-from mobilerun_functions._internal.runtime.tasks import BoundTasks
 
 
 @pytest.fixture
@@ -72,9 +71,8 @@ def sdk(monkeypatch):
 def core(monkeypatch):
     core = FakeCore()
     core.device.device_id = "dev-1"
-    core.device.ref = MagicMock(return_value=ResourceRef("device", "dev-1"))
     core.device.kind = "device"
-    monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", core.factory)
+    core.install(monkeypatch, client=False)
     return core
 
 
@@ -136,10 +134,9 @@ def field_read(credential_id=CREDENTIAL_ID, field="password", app="com.example")
 
 
 def credential_store(source, package, device=None, *, local=False):
-    from mobilerun_core.domains import Credential
 
     return bind_collection(
-        source, Credential.kind, LoopOwner(), package=package, run_device=device, local=local
+        source, "credential", LoopOwner(), package=package, run_device=device, local=local
     )
 
 
@@ -157,8 +154,9 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
     result = run_script(source(
         'vault: Credentials = binding(package="com.example")\n'
         'second: Credentials = binding(package="com.second")',
-        'print([(info.name, info.fields) for info in await ctx.vault.list()])'
-        f'\n    print((await ctx.second.get("{CREDENTIAL_ID}")).name)',
+        'print([(info.info.credential_name, tuple(f.field_type for f in '
+        'info.info.fields)) for info in [item async for item in ctx.vault.list()]])'
+        f'\n    print((await ctx.second.get("{CREDENTIAL_ID}")).info.credential_name)',
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
     assert result.out.splitlines() == ["[('work', ('password',))]", "other"]
@@ -184,7 +182,7 @@ def test_field_reads_are_fresh_and_safe_at_debug(sdk, core, run_script, caplog, 
     focus_device(core)
     result = run_script(source(
         'device: Device\nvault: Credential = binding(package="com.example")',
-        'for _ in range(2):\n        await ctx.vault.type_field(ctx.device, "password")',
+        'for _ in range(2):\n        await type_credential(ctx.device, ctx.vault, "password")',
     ), bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == (0 if status == 200 else 1)
     path = "/v1/credentials/packages/com.example"
@@ -220,7 +218,7 @@ def test_missing_account_or_field_never_fetches_values(
     focus_device(core)
     result = run_script(source(
         'device: Device\nvault: Credential = binding(package="com.example")',
-        f'await ctx.vault.type_field(ctx.device, "{field}")',
+        f'await type_credential(ctx.device, ctx.vault, "{field}")',
     ), bindings={"vault": account}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 1
     assert message in result.err
@@ -247,7 +245,7 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
     focus_device(core)
     result = run_script(source(
         'device: Device\nvault: Credential = binding(package="com.example")',
-        'await ctx.vault.type_field(ctx.device, "password")',
+        'await type_credential(ctx.device, ctx.vault, "password")',
     ), bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -273,7 +271,8 @@ def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
     ])
     result = run_script(source(
         'email: Mailbox',
-        'print(ctx.email.address, await ctx.email.wait_for_code(sender="sender@example.test"))',
+        'print(ctx.email.address, (await '
+        'ctx.email.wait_for_otp(sender="sender@example.test")).code)',
     ), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
     assert result.out == "example@example.test 001234\n"
@@ -321,7 +320,7 @@ def test_sync_main_mailbox_io_stays_on_the_runner_loop(sdk, run_script):
     responses, requests = sdk
     responses.extend([(200, mailbox_response()), (200, OTP_OK)])
     result = run_script(source(
-        'email: Mailbox', 'print(asyncio.run(ctx.email.wait_for_code()))',
+        'email: Mailbox', 'print(asyncio.run(ctx.email.wait_for_otp()).code)',
         before="\nimport asyncio\n",
     ).replace("async def main", "def main"), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
@@ -353,13 +352,13 @@ def test_mailbox_messages_are_read_on_the_runner_loop(sdk, run_script, through_c
         ])
         fields = "inboxes: Mailboxes"
         read = (
-            "    box = await ctx.inboxes.get((await ctx.inboxes.list())[0].id)\n"
-            "    print([m.id for m in await box.messages()])"
+            "    box = await ctx.inboxes.get(([item async for item in ctx.inboxes.list()])[0].id)\n"
+            "    print([m.id for m in [item async for item in box.messages.list()]])"
         )
     else:
         responses.extend([(200, mailbox_response()), (200, message_page("m-1", "m-2"))])
         fields = "email: Mailbox"
-        read = "    print([m.id for m in await ctx.email.messages()])"
+        read = "    print([m.id for m in [item async for item in ctx.email.messages.list()]])"
     before = f"\nimport asyncio\n\nasync def read(ctx):\n{read}\n"
     result = run_script(
         source(fields, "asyncio.run(read(ctx))", before=before).replace(
@@ -409,14 +408,16 @@ def test_tasks_run_and_poll_structured_output(sdk, core, run_script):
     ])
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'run = await ctx.tasks.run("read screen", device=ctx.device, output=Answer, max_steps=8)\n'
+        'run = await wait_or_stop(await ctx.tasks.run(task="read screen", '
+        'device_id=ctx.device.id, output_schema=Answer, max_steps=8))\n'
         '    print(run.model_dump_json())',
         before='\nclass Answer(BaseModel):\n    answer: str\n',
     ), extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 0, result.err
     assert json.loads(result.out) == {
-        "success": True, "answer": "done", "output": {"answer": "ready"}, "steps": 4,
-        "task_id": "task-1", "trajectory_path": None, "device": "dev-1",
+        **TaskGetStatusResponse(
+            status="completed", terminal=True, succeeded=True, message="done",
+            output={"answer": "ready"}, steps=4).model_dump(),
     }
     assert [(request.method, request.url.path) for request in requests] == [
         ("POST", "/v1/tasks"), ("GET", "/v1/tasks/task-1/status"),
@@ -426,7 +427,7 @@ def test_tasks_run_and_poll_structured_output(sdk, core, run_script):
     assert body["outputSchema"]["properties"]["answer"]["type"] == "string"
 
 
-def test_invalid_task_output_marks_execution_failed(sdk, core, run_script):
+def test_invalid_task_output_preserves_owner_status(sdk, core, run_script):
     responses, _ = sdk
     responses.extend([
         (200, {"id": "task-1", "status": "queued"}),
@@ -437,14 +438,16 @@ def test_invalid_task_output_marks_execution_failed(sdk, core, run_script):
     ])
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'run = await ctx.tasks.run("ready", device=ctx.device, output=Verdict)\n'
+        'run = await wait_or_stop(await ctx.tasks.run(task="ready", '
+        'device_id=ctx.device.id, output_schema=Verdict))\n'
         '    print(run.model_dump_json())',
         before="\nclass Verdict(BaseModel):\n    passed: bool\n",
     ), extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 0, result.err
     execution = json.loads(result.out)
-    assert execution["success"] is False and execution["output"] is None
-    assert execution["answer"] == "task output does not match the output schema"
+    assert execution["succeeded"] is True
+    assert execution["output"] is not None
+    assert execution["status"] == "completed"
 
 
 def run_device(device_id="dev-1"):
@@ -464,10 +467,10 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
         }}),
     ])
     pause = AsyncMock()
-    monkeypatch.setattr(asyncio, "sleep", pause)
+    monkeypatch.setattr("anyio.sleep", pause)
     result = run_script(source(
         'email: Mailbox',
-        'print(await ctx.email.wait_for_code(after=datetime(2026, 11, 24, tzinfo=UTC)))',
+        'print((await ctx.email.wait_for_otp(after=datetime(2026, 11, 24, tzinfo=UTC))).code)',
         before="\nfrom datetime import UTC, datetime\n",
     ), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
@@ -478,7 +481,7 @@ def test_mailbox_polls_after_no_code_and_forwards_after(sdk, monkeypatch, run_sc
         f"/v1/mailboxes/{MAILBOX_ID}/otp",
     ]
     assert requests[2].url.params["after"] == "2026-11-24T00:00:00+00:00"
-    pause.assert_awaited_once_with(2.0)
+    pause.assert_awaited_once_with(1)
 
 
 OTP_OK = {"data": {
@@ -578,7 +581,8 @@ def tasks_script(call_args=""):
     extra = f", {call_args}" if call_args else ""
     return source(
         "device: Device\ntasks: Tasks",
-        f'print((await ctx.tasks.run("read screen", device=ctx.device{extra})).model_dump_json())',
+        'print((await wait_or_stop(await ctx.tasks.run(task="read screen", '
+        f'device_id=ctx.device.id{extra}))).model_dump_json())',
         before="\nclass Answer(BaseModel):\n    answer: str\n",
     )
 
@@ -593,11 +597,12 @@ def test_platform_tasks_go_through_the_run_routes_and_poll(platform, run_script)
             taskId="task-9",
         )),
     ])
-    result = run_script(tasks_script("output=Answer, max_steps=8"), extra_args=PLATFORM_ARGS)
+    result = run_script(tasks_script("output_schema=Answer, max_steps=8"), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
     assert json.loads(result.out) == {
-        "success": True, "answer": "done", "output": {"answer": "ready"}, "steps": 4,
-        "task_id": "task-9", "trajectory_path": None, "device": "dev-1",
+        **TaskGetStatusResponse(
+            status="completed", terminal=True, succeeded=True, message="done",
+            output={"answer": "ready"}, steps=4).model_dump(),
     }
     assert [(request.method, request.url.path) for request in requests] == [
         ("POST", "/v1/compute/runs/run-1/tasks"),
@@ -613,13 +618,14 @@ def test_platform_tasks_go_through_the_run_routes_and_poll(platform, run_script)
     assert set(body) == {"task", "deviceId", "outputSchema", "maxSteps"}
 
 
-def test_platform_task_without_a_started_task_keeps_the_run_task_id(platform, run_script):
+def test_platform_task_without_a_public_task_returns_the_owner_failure(platform, run_script):
     responses, _ = platform
     lost = run_task("failed", succeeded=False, message="lost")
     responses.extend([(202, run_task()), (200, lost)])
     result = run_script(tasks_script(), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
-    assert json.loads(result.out)["task_id"] == "run-task-1"
+    assert json.loads(result.out)["status"] == "failed"
+    assert json.loads(result.out)["succeeded"] is False
 
 
 def test_platform_task_key_is_new_per_call(platform, run_script):
@@ -628,8 +634,8 @@ def test_platform_task_key_is_new_per_call(platform, run_script):
     responses.extend([(202, run_task()), (200, finished), (202, run_task()), (200, finished)])
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'await ctx.tasks.run("first", device=ctx.device)\n'
-        '    await ctx.tasks.run("second", device=ctx.device)',
+        'await wait_or_stop(await ctx.tasks.run(task="first", device_id=ctx.device.id))\n'
+        '    await wait_or_stop(await ctx.tasks.run(task="second", device_id=ctx.device.id))',
     ), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
     keys = [r.headers["idempotency-key"] for r in requests if r.method == "POST"]
@@ -638,21 +644,21 @@ def test_platform_task_key_is_new_per_call(platform, run_script):
     assert all("idempotency-key" not in r.headers for r in requests if r.method == "GET")
 
 
-@pytest.mark.parametrize("timeout,expected", [(0.2, 1), (10.2, 11), (3000, 2700)])
-def test_platform_task_timeout_is_whole_seconds_within_the_route_limits(
+@pytest.mark.parametrize("timeout,expected", [(1, 1), (11, 11), (2700, 2700)])
+def test_platform_task_execution_timeout_is_sent_to_the_owner(
     platform, run_script, timeout, expected
 ):
     responses, requests = platform
     responses.extend([(202, run_task()), (200, run_task("completed", succeeded=True))])
-    result = run_script(tasks_script(f"timeout={timeout}"), extra_args=PLATFORM_ARGS)
+    result = run_script(tasks_script(f"execution_timeout={timeout}"), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
     assert json.loads(requests[0].content)["timeoutS"] == expected
 
 
-def test_platform_task_timeout_of_zero_is_sent_as_one_second(platform, run_script):
+def test_platform_task_execution_timeout_accepts_one_second(platform, run_script):
     responses, requests = platform
     responses.extend([(202, run_task()), (200, run_task("completed", succeeded=True))])
-    result = run_script(tasks_script("timeout=0"), extra_args=PLATFORM_ARGS)
+    result = run_script(tasks_script("execution_timeout=1"), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
     assert json.loads(requests[0].content)["timeoutS"] == 1
 
@@ -675,21 +681,22 @@ def test_platform_task_ends_on_every_terminal_status(platform, run_script, statu
     result = run_script(tasks_script(), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
     execution = json.loads(result.out)
-    assert execution["success"] is False and execution["answer"] == "stopped"
+    assert execution["succeeded"] is False and execution["message"] == "stopped"
     assert len(requests) == 2
 
 
-def test_platform_invalid_task_output_marks_execution_failed(platform, run_script):
+def test_platform_invalid_task_output_preserves_owner_status(platform, run_script):
     responses, _ = platform
     responses.extend([
         (202, run_task()),
         (200, run_task("completed", succeeded=True, output={"answer": 1})),
     ])
-    result = run_script(tasks_script("output=Answer"), extra_args=PLATFORM_ARGS)
+    result = run_script(tasks_script("output_schema=Answer"), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
     execution = json.loads(result.out)
-    assert execution["success"] is False and execution["output"] is None
-    assert execution["answer"] == "task output does not match the output schema"
+    assert execution["succeeded"] is True
+    assert execution["output"] is not None
+    assert execution["status"] == "completed"
 
 
 @pytest.mark.parametrize("code,status", [
@@ -748,9 +755,15 @@ def test_platform_other_task_errors_are_not_reported_as_unavailable(platform, ru
 
 
 def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypatch):
+    import importlib
+
     from mobilerun_functions._internal.runtime.tasks import RunTasks
 
-    monkeypatch.setattr("mobilerun_functions._internal.runtime.tasks.POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(
+        importlib.import_module("mobilerun_core.domains.tasks.wait_or_stop"),
+        "TASK_POLL_INTERVAL_S",
+        0.01,
+    )
     requests = []
 
     async def handle(request):
@@ -766,7 +779,8 @@ def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypat
         )
         device = run_device()
         with pytest.raises(TimeoutError):
-            await RunTasks(client, device, "run-1").run("read screen", device=device, timeout=0.1)
+            await wait_or_stop(await RunTasks(client, device, "run-1").run(
+                task="read screen", device_id=device.id), timeout=0.1)
 
     asyncio.run(exercise())
     task_path = "/v1/compute/runs/run-1/tasks/run-task-1"
@@ -792,7 +806,7 @@ def test_task_on_another_device_fails_before_any_call(platform, run_script, extr
     _, requests = platform
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'await ctx.tasks.run("read screen", device=object())',
+        'await wait_or_stop(await ctx.tasks.run(task="read screen", device_id="another-device"))',
     ), extra_args=extra_args)
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -802,7 +816,7 @@ def test_task_on_another_device_fails_before_any_call(platform, run_script, extr
 
 
 @pytest.mark.parametrize("extra_args", [["--cloud", "--device-id", "dev-1"], PLATFORM_ARGS])
-def test_task_on_another_object_with_the_same_id_fails_before_any_call(
+def test_task_refuses_an_object_instead_of_a_device_id_before_any_call(
     platform, core, run_script, extra_args
 ):
     _, requests = platform
@@ -811,7 +825,7 @@ def test_task_on_another_object_with_the_same_id_fails_before_any_call(
         "from unittest.mock import AsyncMock\n"
         "    other = AsyncMock(spec=Device)\n"
         "    other.device_id = ctx.device.device_id\n"
-        '    await ctx.tasks.run("read screen", device=other)',
+        '    await wait_or_stop(await ctx.tasks.run(task="read screen", device_id=other))',
     ), extra_args=extra_args)
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -836,7 +850,7 @@ def test_tasks_route_by_the_native_device_id_not_the_observation_id(
         "device: Device\ntasks: Tasks",
         "observation = await ctx.device.observe()\n"
         '    assert observation.device_id != "routed-7"\n'
-        '    await ctx.tasks.run("read screen", device=ctx.device)',
+        '    await wait_or_stop(await ctx.tasks.run(task="read screen", device_id=ctx.device.id))',
     ), extra_args=extra_args)
     assert result.code == 0, result.err
     assert json.loads(requests[0].content)["deviceId"] == "routed-7"
@@ -849,7 +863,7 @@ def test_the_same_handle_keeps_working_after_a_run_task_and_no_lease_call_is_mad
     responses.extend([(202, run_task()), (200, run_task("completed", succeeded=True))])
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'await ctx.tasks.run("read screen", device=ctx.device)\n'
+        'await wait_or_stop(await ctx.tasks.run(task="read screen", device_id=ctx.device.id))\n'
         "    await ctx.device.tap(1, 2)",
     ), extra_args=PLATFORM_ARGS)
     assert result.code == 0, result.err
@@ -871,7 +885,8 @@ def test_a_lease_refusal_is_passed_through_and_the_handle_stays_usable(
     result = run_script(source(
         "device: Device\ntasks: Tasks",
         "try:\n"
-        '        await ctx.tasks.run("read screen", device=ctx.device)\n'
+        '        await wait_or_stop(await ctx.tasks.run(task="read screen", '
+        'device_id=ctx.device.id))\n'
         "    except Exception as exc:\n"
         "        print(exc)\n"
         "    await ctx.device.tap(1, 2)",
@@ -888,7 +903,9 @@ def test_tasks_may_be_declared_before_the_device(sdk, core, run_script):
         (200, {"status": "completed", "terminal": True}),
     ])
     result = run_script(source(
-        "tasks: Tasks\ndevice: Device", 'await ctx.tasks.run("x", device=ctx.device)',
+        "tasks: Tasks\ndevice: Device", 'await wait_or_stop(await '
+                                        'ctx.tasks.run(task="x", '
+                                        'device_id=ctx.device.id))',
     ), extra_args=["--cloud", "--device-id", "dev-1"])
     assert result.code == 0, result.err
     assert json.loads(requests[0].content)["deviceId"] == "dev-1"
@@ -1033,10 +1050,10 @@ def test_mailbox_collection_pages_and_selected_order(sdk, run_script):
     ])
     result = run_script(source(
         "pool: list[Mailbox]\ninboxes: Mailboxes",
-        "from mobilerun_functions import MailboxInfo\n    print([m.address for m in ctx.pool])"
-        "\n    boxes = await ctx.inboxes.list()"
-        "\n    assert all(isinstance(box, MailboxInfo) for box in boxes)"
-        "\n    print([(box.id, box.address, box.label) for box in boxes])"
+        "from mobilerun_sdk.sdk import AsyncMailbox\n    print([m.address for m in ctx.pool])"
+        "\n    boxes = [item async for item in ctx.inboxes.list()]"
+        "\n    assert all(box.info is not None for box in boxes)"
+        "\n    print([(box.id, box.address, box.info.label) for box in boxes])"
         "\n    print((await ctx.inboxes.get(boxes[1].id)).address)",
     ), bindings={"pool": [OTHER_MAILBOX_ID, MAILBOX_ID]})
     assert result.code == 0, result.err
@@ -1516,7 +1533,7 @@ def test_local_and_cloud_resolve_the_mailbox_the_same_way(
         monkeypatch.setenv(name, value)
     responses.extend([(200, mailbox_response()), (200, OTP_OK)])
     result = run_script(
-        source("email: Mailbox", "await ctx.email.wait_for_code()"),
+        source("email: Mailbox", "(await ctx.email.wait_for_otp()).code"),
         bindings={"email": MAILBOX_ID}, extra_args=flags,
     )
     assert result.code == 0, result.err
@@ -1597,7 +1614,8 @@ def test_local_device_and_mailbox_share_default_url(sdk, core, monkeypatch, run_
         bindings={"mailbox": MAILBOX_ID}, extra_args=["--device-id", "dev-1"],
     )
     assert result.code == 0, result.err
-    assert core.clients == [{"bearer": "test-key", "base_url": "https://api.mobilerun.ai/v1"}]
+    assert core.clients == []
+    assert str(requests[0].url).startswith("https://api.mobilerun.ai/v1/")
     assert str(requests[0].url) == f"https://api.mobilerun.ai/v1/mailboxes/{MAILBOX_ID}"
 
 
@@ -1676,8 +1694,8 @@ def test_an_id_binding_opens_the_credential_by_id_alone(sdk, core, run_script):
     focus_device(core)
     result = run_script(source(
         f"device: Device\n{VAULT}",
-        'print(ctx.vault.name, ctx.vault.id)\n'
-        '    await ctx.vault.type_field(ctx.device, "password")',
+        'print(ctx.vault.info.credential_name, ref(ctx.vault).id)\n'
+        '    await type_credential(ctx.device, ctx.vault, "password")',
     ), bindings={"vault": CREDENTIAL_ID}, extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 0, result.err
     assert result.out == f"work {CREDENTIAL_ID}\n"
@@ -1700,7 +1718,7 @@ def test_a_list_slot_opens_its_ids_in_order(sdk, run_script):
     ])
     result = run_script(source(
         'accounts: list[Credential] = binding(package="com.example")',
-        'print([account.name for account in ctx.accounts])',
+        'print([account.info.credential_name for account in ctx.accounts])',
     ), bindings={"accounts": [CREDENTIAL_ID, SECOND_CREDENTIAL_ID]}, extra_args=["--cloud"])
     assert result.code == 0, result.err
     assert result.out == "['work', 'shop']\n"
@@ -1739,7 +1757,7 @@ def test_an_id_is_matched_as_a_uuid_not_as_text(sdk, run_script):
     listed = credential_row(CREDENTIAL_ID, "work")
     responses.extend([(200, {"data": [listed]}), (200, credential_by_id(listed))])
     result = run_script(
-        source(VAULT, 'print(ctx.vault.id)'),
+        source(VAULT, 'print(ref(ctx.vault).id)'),
         bindings={"vault": CREDENTIAL_ID.upper()}, extra_args=["--cloud"],
     )
     assert result.code == 0, result.err
@@ -1753,11 +1771,11 @@ def test_an_id_listed_under_another_spelling_of_the_package_is_allowed(sdk, run_
     stored = credential_row(CREDENTIAL_ID, "work", "com-example")  # the id route's stored form
     responses.extend([(200, {"data": [listed]}), (200, credential_by_id(stored))])
     result = run_script(
-        source(VAULT, 'print(ctx.vault.package)'),
+        source(VAULT, 'print(ctx.vault.package_name)'),
         bindings={"vault": CREDENTIAL_ID}, extra_args=["--cloud"],
     )
     assert result.code == 0, result.err
-    assert result.out == "com.example\n"
+    assert result.out == "com-example\n"
 
 
 def test_a_local_file_credential_is_opened_by_its_package_name_id(tmp_path, run_script):
@@ -1765,7 +1783,7 @@ def test_a_local_file_credential_is_opened_by_its_package_name_id(tmp_path, run_
     path.write_text('com.example:\n  work:\n    password: "file-secret-value"\n')
     path.chmod(0o600)
     result = run_script(
-        source(VAULT, 'print(ctx.vault.id, ctx.vault.name)'),
+        source(VAULT, 'print(ctx.vault.id, ctx.vault.info.credential_name)'),
         bindings={"vault": {"file": str(path), "account": "com.example/work"}},
     )
     assert result.code == 0, result.err
@@ -1804,7 +1822,7 @@ def test_a_local_slot_opens_only_its_own_package(tmp_path, run_script):
     account, package = "app/work", "app"
     path = local_file(tmp_path)
     result = run_script(
-        source(LOCAL_SLOT, 'print(ctx.vault.id, ctx.vault.package)'),
+        source(LOCAL_SLOT, 'print(ctx.vault.id, ctx.vault.package_name)'),
         bindings={"vault": {"file": str(path), "account": account}},
     )
     assert result.code == 0, result.err
@@ -1827,8 +1845,8 @@ def test_a_local_id_of_another_case_is_refused_before_main(tmp_path, run_script)
 class ListedButOtherPackage(CoreFakeCredentials):
     """A source whose listing names `app/work` but whose `get` opens a package `APP` login."""
 
-    async def list(self, *, package=None):
-        return [CoreCredentialInfo("app/work", "app", "work", ("password",))]
+    async def list(self, *, package_name=None):
+        yield CoreFakeCredential("app", "work", ["password"])
 
 
 def test_a_local_credential_of_another_package_is_refused_after_opening():
@@ -1852,18 +1870,21 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
     async def attempt():
         store = credential_store(FileCredentials(path), "app", device, local=True)
         login = await store.get("app/work")
-        tasks = BoundTasks(CloudTasks(client=client), device)
+        tasks = AsyncTaskManager(client)
         with pytest.raises(NotCloudResolvable):
-            login.ref()
+            ref(login)
         with pytest.raises(NotCloudResolvable):
-            await tasks.run("sign in", device=device, resources=[login])
+            await wait_or_stop(
+                await tasks.run(
+                    task="sign in", device_id=device.id, credentials=[{"id": ref(login).id}]
+                )
+            )
 
     asyncio.run(attempt())
     assert [item for item in client.mock_calls if item[0] != "with_options"] == []
 
 
 def test_a_cloud_credential_ref_is_the_owners_reference():
-    from mobilerun_core.domains import CloudCredentials
 
     row = credential()
 
@@ -1872,14 +1893,16 @@ def test_a_cloud_credential_ref_is_the_owners_reference():
 
     client = AsyncMock()
     client.get.side_effect = get
-    store = credential_store(CloudCredentials(client=client), "com.example")
+    from mobilerun_sdk.types.credentials.package_list_response import PackageListResponse
+    client.credentials.packages.list.return_value = PackageListResponse.construct(**{"data": [row]})
+    store = credential_store(client, "com.example")
     login = asyncio.run(store.get(CREDENTIAL_ID))
-    assert login.ref() == ResourceRef("credential", CREDENTIAL_ID)
+    assert ref(login) == ResourceRef("credential", CREDENTIAL_ID)
 
 
 TYPE_ONCE = (
     f"device: Device\n{VAULT}",
-    'await ctx.vault.type_field(ctx.device, "password")',
+    'await type_credential(ctx.device, ctx.vault, "password")',
 )
 NAME_READS = [(200, {"data": [credential()]}), (200, credential_by_id(credential()))]
 
@@ -1942,7 +1965,7 @@ def test_a_sync_runner_called_from_a_running_loop_fails_without_io(sdk, run_scri
     responses, requests = sdk
     responses.append((200, mailbox_response()))
     inner = (
-        "async def inner():\n        wait = ctx.email.wait_for_code()\n        try:\n"
+        "async def inner():\n        wait = ctx.email.wait_for_otp()\n        try:\n"
         "            asyncio.run(wait)\n        except RuntimeError as exc:\n"
         "            wait.close()\n            print('refused', exc)\n"
         "    asyncio.run(inner())"
@@ -1962,7 +1985,8 @@ def test_a_sync_runner_called_from_a_running_loop_fails_without_io(sdk, run_scri
 
 RESOURCE_TASK = (
     f"device: Device\n{VAULT}\ntasks: Tasks",
-    'await ctx.tasks.run("log in", device=ctx.device, resources=[ctx.vault])\n'
+    'await wait_or_stop(await ctx.tasks.run(task="log in", device_id=ctx.device.id, '
+    'credentials=[{"id": ref(ctx.vault).id}]))\n'
     '    print("RAN")',
 )
 
@@ -1985,7 +2009,7 @@ def test_public_tasks_send_the_credential_as_an_id_reference_never_a_value(
     (post,) = [request for request in requests if request.method == "POST"]
     body = json.loads(post.content)
     assert body == {
-        "task": "log in", "deviceId": "dev-1", "credentialIds": [CREDENTIAL_ID],
+        "task": "log in", "deviceId": "dev-1", "credentials": [{"id": CREDENTIAL_ID}],
     }
     assert "never-sent" not in post.content.decode()
     assert not any("/fields/" in request.url.path for request in requests)
@@ -2002,7 +2026,8 @@ def test_public_tasks_pass_core_options_through_after_the_device_check(sdk, core
     responses.extend(TASK_DONE)
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'await ctx.tasks.run("tap", device=ctx.device, vision=True)\n    print("RAN")',
+        'await wait_or_stop(await ctx.tasks.run(task="tap", '
+        'device_id=ctx.device.id, vision=True))\n    print("RAN")',
     ), extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 0, result.err
     (post,) = [request for request in requests if request.method == "POST"]
@@ -2013,7 +2038,8 @@ def test_public_tasks_refuse_an_unknown_option_before_any_request(sdk, core, run
     responses, requests = sdk
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'await ctx.tasks.run("tap", device=ctx.device, colour="red")',
+        'await wait_or_stop(await ctx.tasks.run(task="tap", '
+        'device_id=ctx.device.id, colour="red"))',
     ), extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 1
     assert "colour" in result.envelope["error"]["message"]
@@ -2024,7 +2050,7 @@ def test_hosted_run_tasks_refuse_any_option_before_any_request(platform, run_scr
     responses, requests = platform
     result = run_script(source(
         "device: Device\ntasks: Tasks",
-        'await ctx.tasks.run("tap", device=ctx.device, vision=True)',
+        'await wait_or_stop(await ctx.tasks.run(task="tap", device_id=ctx.device.id, vision=True))',
     ), extra_args=PLATFORM_ARGS)
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -2038,7 +2064,8 @@ def test_public_tasks_refuse_a_mailbox_resource_before_any_task_request(sdk, cor
     responses.append((200, mailbox_response()))
     result = run_script(source(
         "device: Device\nemail: Mailbox\ntasks: Tasks",
-        'await ctx.tasks.run("read mail", device=ctx.device, resources=[ctx.email])',
+        'await wait_or_stop(await ctx.tasks.run(task="read mail", '
+        'device_id=ctx.device.id, resources=[ctx.email]))',
     ), bindings={"email": MAILBOX_ID}, extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 1
     assert [request.method for request in requests] == ["GET"]
@@ -2056,7 +2083,7 @@ def test_hosted_run_tasks_refuse_resources_before_any_request(platform, run_scri
     )
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.tasks hosted run tasks do not take resources yet"
+        "NotAvailableError: ctx.tasks hosted run tasks do not take task options: credentials"
     )
     assert [request.method for request in requests] == ["GET", "GET"]
     assert not any("/tasks" in request.url.path for request in requests)
@@ -2065,7 +2092,7 @@ def test_hosted_run_tasks_refuse_resources_before_any_request(platform, run_scri
 # the runner loop owns every core call and closes what it opened
 
 @pytest.mark.parametrize("body,code", [
-    ('print(await ctx.email.wait_for_code())', 0),
+    ('print((await ctx.email.wait_for_otp()).code)', 0),
     ('raise RuntimeError("boom")', 1),
 ], ids=["success", "script-error"])
 def test_the_sdk_client_is_closed_when_the_run_ends(monkeypatch, run_script, body, code):
@@ -2091,3 +2118,114 @@ def test_the_sdk_client_is_closed_when_the_run_ends(monkeypatch, run_script, bod
     assert result.code == code
     (built,) = clients
     assert built.is_closed()
+
+
+def test_two_packages_with_the_same_credential_name_round_trip_by_owner_uuid(sdk, run_script):
+    responses, requests = sdk
+    first = credential_row(CREDENTIAL_ID, "work", "com.example")
+    second = credential_row(SECOND_CREDENTIAL_ID, "work", "com.other")
+    responses.extend([
+        (200, {"data": [first]}), (200, {"data": [second]}),
+        (200, credential_by_id(first)), (200, credential_by_id(second)),
+    ])
+    result = run_script(source(
+        'first: Credentials = binding(package="com.example")\n'
+        'second: Credentials = binding(package="com.other")',
+        'one, = [c async for c in ctx.first.list()]\n'
+        '    two, = [c async for c in ctx.second.list()]\n'
+        '    assert one.id == two.id == "work"\n'
+        '    a = await ctx.first.get(ref(one).id)\n'
+        '    b = await ctx.second.get(ref(two).id)\n'
+        '    print(ref(a).id, ref(b).id)',
+    ), extra_args=["--cloud"])
+    assert result.code == 0, result.err
+    assert result.out == f"{CREDENTIAL_ID} {SECOND_CREDENTIAL_ID}\n"
+    assert package_reads(requests)[-2:] == [id_read(), id_read(SECOND_CREDENTIAL_ID)]
+
+
+def test_public_task_deadline_stops_the_started_task(monkeypatch):
+    import importlib
+
+    from mobilerun_functions._internal.runtime.api.context import RunInfo
+    from mobilerun_functions._internal.runtime.run.connection import Connection
+    from mobilerun_functions._internal.runtime.run.resolution import _tasks
+
+    monkeypatch.setattr(
+        importlib.import_module("mobilerun_core.domains.tasks.wait_or_stop"),
+        "TASK_POLL_INTERVAL_S", 0.01,
+    )
+    requests = []
+
+    async def handle(request):
+        requests.append((request.method, request.url.path))
+        if request.url.path.endswith("/cancel"):
+            return httpx.Response(200, json={"cancelled": True})
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "task-1", "status": "queued"})
+        return httpx.Response(200, json={"status": "running", "terminal": False})
+
+    async def exercise():
+        async with SDKClient(
+            api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        ) as client:
+            device = run_device()
+            tasks = _tasks(client, device, RunInfo(), Connection.capture(True))
+            started = await tasks.run(device_id=device.id, task="read screen")
+            with pytest.raises(TimeoutError):
+                await wait_or_stop(started, timeout=0.1)
+
+    asyncio.run(exercise())
+    assert requests[0] == ("POST", "/v1/tasks")
+    assert requests[1:-1].count(("GET", "/v1/tasks/task-1/status")) >= 2
+    assert requests[-1] == ("POST", "/v1/tasks/task-1/cancel")
+
+
+@pytest.mark.parametrize("denial", ["another-device", "another-foreground"])
+def test_listed_credentials_keep_run_device_and_package_guards(sdk, core, run_script, denial):
+    responses, requests = sdk
+    responses.append((200, {"data": [credential()]}))
+    foreground_device(core, "com.example" if denial == "another-device" else "com.other")
+    device = "object()" if denial == "another-device" else "ctx.device"
+    result = run_script(source(
+        'device: Device\nvault: Credentials = binding(package="com.example")',
+        'login, = [c async for c in ctx.vault.list()]\n'
+        f'    await type_credential({device}, login, "password")',
+    ), extra_args=CLOUD_DEVICE_ARGS)
+    reason = ("device is not the run's device" if denial == "another-device" else
+              "the credential's package is not in the foreground; open it first")
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.credentials {reason}"
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+    ]
+    core.device.type_secret.assert_not_awaited()
+
+
+def test_hosted_task_wait_failure_uses_the_sdk_exception_and_status():
+    from mobilerun_sdk.sdk import WaitFailureError
+
+    from mobilerun_functions._internal.runtime.tasks import RunTasks
+
+    async def handle(request):
+        return httpx.Response(200, json=run_task(
+            "failed" if request.method == "GET" else "pending",
+            succeeded=False, message="failed safely",
+        ))
+
+    async def exercise():
+        async with SDKClient(
+            api_key="test-key", base_url="https://api.example.test/v1", max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        ) as client:
+            device = run_device()
+            started = await RunTasks(client, device, "run-1").run(
+                device_id=device.id, task="read screen",
+            )
+            with pytest.raises(WaitFailureError) as failed:
+                await started.wait()
+            assert isinstance(failed.value.response, TaskGetStatusResponse)
+            assert failed.value.response.status == "failed"
+            assert failed.value.response.message == "failed safely"
+
+    asyncio.run(exercise())
