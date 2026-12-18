@@ -9,6 +9,8 @@ hosted task routes.
 
 | Previous surface | Core 3 surface |
 |---|---|
+| **Breaking** · `proxy: Proxy` and `await ctx.proxy.status()` | Declare `device: Device` and call `await ctx.device.proxy_status()`. In tests, configure the device’s `proxy_status()` result. `FakeProxy` was removed. |
+| `AccountProxy` (preview) | `Proxy` now exports Core’s account proxy. Its `status` property describes the account resource. |
 | `AsyncDevice` | `Device` (the async core interface) |
 | `CredentialInfo`, `MailboxInfo`, `MailboxMessage` exports | SDK object metadata at `.info`; message objects from `mailbox.messages.list()` |
 | `await collection.list()` returning rows | `async for resource in collection.list()` returning bound handles |
@@ -22,6 +24,9 @@ hosted task routes.
 | automatic typed output validation | caller uses `Model.model_validate(status.output)` |
 | task `resources=[credential]` | SDK `credentials=[{"id": ref(credential).id}]` on public tasks |
 | hosted task `timeout=` | `execution_timeout=` for the owner limit; `wait_or_stop(..., timeout=)` for the wait deadline |
+
+`Proxy`, `Proxies`, `PhoneNumber` and `PhoneNumbers` bindings are local-only.
+Select individual resources by ID in `--bindings-file` or declare a collection for account-wide access.
 
 Local file IDs stay `package/name`; local references are refused. Mailbox/credential misses
 keep the existing `not found` binding reason. Device connections use `CloudDevices.get`
