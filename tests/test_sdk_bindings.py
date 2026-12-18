@@ -2035,6 +2035,18 @@ def test_public_tasks_pass_core_options_through_after_the_device_check(sdk, core
     assert json.loads(post.content) == {"task": "tap", "deviceId": "dev-1", "vision": True}
 
 
+def test_local_task_rejects_extra_body_before_io(sdk, core, run_script):
+    _, requests = sdk
+    result = run_script(
+        tasks_script('extra_body={"deviceId": "another-device"}'), extra_args=CLOUD_DEVICE_ARGS,
+    )
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.tasks extra_body is not supported"
+    )
+    assert requests == []
+
+
 def test_public_tasks_refuse_an_unknown_option_before_any_request(sdk, core, run_script):
     responses, requests = sdk
     result = run_script(source(
@@ -2047,15 +2059,16 @@ def test_public_tasks_refuse_an_unknown_option_before_any_request(sdk, core, run
     assert requests == []
 
 
-def test_hosted_run_tasks_refuse_any_option_before_any_request(platform, run_script):
-    responses, requests = platform
-    result = run_script(source(
-        "device: Device\ntasks: Tasks",
-        'await wait_or_stop(await ctx.tasks.run(task="tap", device_id=ctx.device.id, vision=True))',
-    ), extra_args=PLATFORM_ARGS)
+@pytest.mark.parametrize(("option", "name"), [
+    ("vision=True", "vision"),
+    ('extra_body={"deviceId": "another-device"}', "extra_body"),
+])
+def test_hosted_run_tasks_refuse_any_option_before_any_request(platform, run_script, option, name):
+    _, requests = platform
+    result = run_script(tasks_script(option), extra_args=PLATFORM_ARGS)
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
-        "NotAvailableError: ctx.tasks hosted run tasks do not take task options: vision"
+        f"NotAvailableError: ctx.tasks hosted run tasks do not take task options: {name}"
     )
     assert not any("/tasks" in request.url.path for request in requests)
 
@@ -2182,8 +2195,37 @@ def test_public_task_deadline_stops_the_started_task(monkeypatch):
     assert requests[-1] == ("POST", "/v1/tasks/task-1/cancel")
 
 
+def test_bound_held_credential_uses_owner_loop_and_protected_input(core):
+    from mobilerun_core.domains import DictCredentials, masking_secrets, type_credential
+
+    from mobilerun_functions._internal.runtime.bindings import bind
+
+    focus_device(core)
+    secret = Secret("synthetic")
+    loops = []
+
+    async def record_loop(*args, **kwargs):
+        loops.append(asyncio.get_running_loop())
+
+    core.device.type_secret.side_effect = record_loop
+
+    async def exercise():
+        owner = asyncio.get_running_loop()
+        held = await DictCredentials({"work": secret}).get("/work")
+        login = bind(held, LoopOwner(owner), package="com.example", run_device=core.device)
+        await asyncio.to_thread(asyncio.run, type_credential(core.device, login, "password"))
+        assert loops == [owner]
+        core.device.type_secret.assert_awaited_once_with(secret, package="com.example")
+        assert masking_secrets(login) == (secret,)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("imports", ["", "from mobilerun_core.domains import type_credential"])
 @pytest.mark.parametrize("denial", ["another-device", "another-foreground"])
-def test_listed_credentials_keep_run_device_and_package_guards(sdk, core, run_script, denial):
+def test_listed_credentials_keep_run_device_and_package_guards(
+    sdk, core, run_script, denial, imports,
+):
     responses, requests = sdk
     responses.append((200, {"data": [credential()]}))
     foreground_device(core, "com.example" if denial == "another-device" else "com.other")
@@ -2192,6 +2234,7 @@ def test_listed_credentials_keep_run_device_and_package_guards(sdk, core, run_sc
         'device: Device\nvault: Credentials = binding(package="com.example")',
         'login, = [c async for c in ctx.vault.list()]\n'
         f'    await type_credential({device}, login, "password")',
+        before=imports,
     ), extra_args=CLOUD_DEVICE_ARGS)
     reason = ("device is not the run's device" if denial == "another-device" else
               "the credential's package is not in the foreground; open it first")

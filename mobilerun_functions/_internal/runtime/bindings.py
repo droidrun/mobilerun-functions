@@ -32,7 +32,7 @@ from mobilerun_core.domains.credentials.type_credential import REJECTED
 from mobilerun_core.errors.local import LocalValidationError
 from mobilerun_core.utils.cloud.resource_id import canonical_uuid
 from mobilerun_core.utils.quiet import quiet_logs
-from mobilerun_sdk.sdk import WaitFailureError
+from mobilerun_sdk.sdk import AsyncTaskManager, WaitFailureError
 
 from .api.errors import NotAvailableError
 from .common import NOT_THE_RUN_DEVICE, LoopOwner
@@ -103,6 +103,9 @@ class _Bound:
         self._interface = interface
         self._finished = False
 
+    async def _type_credential(self, device: Device, field: str) -> None:
+        await type_credential(device, self, field)
+
     def __getattr__(self, name: str) -> Any:
         interface = self._interface
         if interface is None:  # Message metadata has only id and info.
@@ -161,6 +164,11 @@ def _forward(original: Any) -> Any:
             if interface.cls is Tasks and name == "run":
                 if kwargs.get("device_id") != getattr(slot.run_device, "id", None):
                     raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
+                # SDK body extras can replace the checked deviceId during serialization.
+                if kwargs.get("extra_body") is not None and isinstance(
+                    self.__wrapped__, AsyncTaskManager
+                ):
+                    raise NotAvailableError("tasks", "extra_body is not supported")
             return await getattr(self.__wrapped__, name)(*args, **kwargs)
 
         try:

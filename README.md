@@ -617,7 +617,8 @@ the run ends, including on an error or cancellation, unless its wait already rep
 task on deadline or cancellation and returns the SDK `TaskGetStatusResponse`, including failed
 or cancelled statuses. Read `status`, `succeeded`, `message`, `output` and `steps`. The caller
 validates structured `output`; Functions does not rewrite the owner's status on validation errors.
-Public tasks accept the SDK's own options (for example `vision=True` and `execution_timeout=`).
+Public tasks accept typed SDK options such as `vision=True` and `execution_timeout=`.
+The binding rejects `extra_body` because it can override the run device.
 Hosted tasks accept `output_schema`, `max_steps` and `execution_timeout`; other options are refused.
 `task.id` uses the public task ID once the owner reports it; until then a hosted task uses its
 run-task ID. Public task collections support `get(id)` and asynchronous `list()`; these
