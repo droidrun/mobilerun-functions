@@ -2495,7 +2495,7 @@ def test_local_account_handles_are_read_only_and_keep_owner_loop(sdk, run_script
     ProxyRetrieveResponse.model_validate(proxy)
     NumberRetrieveResponse.model_validate(number)
     MessageListResponse.model_validate(messages)
-    responses.extend([(200, proxy), (200, number), (200, messages)])
+    responses.extend([(200, proxy), (200, number), (200, messages), (200, messages)])
     before = LOCAL_IMPORTS + '''
 import asyncio
 async def read(ctx):
@@ -2511,6 +2511,7 @@ async def read(ctx):
     message, = [row async for row in rows]
     assert not hasattr(message, "refresh")
     print(message.id, message.info.body)
+    assert [row.id async for row in n.messages.list()] == ["m1"]
 '''
     script = source("route: Proxy\nline: PhoneNumber", "asyncio.run(read(ctx))",
                     before=before).replace("async def main", "def main")
@@ -2524,8 +2525,39 @@ async def read(ctx):
         ("GET", "/v1/numbers/phones/n1", {}),
         ("GET", "/v1/numbers/phones/n1/messages",
          {"direction": "inbound", "since": "2026-01-01T00:00:00Z"}),
+        ("GET", "/v1/numbers/phones/n1/messages", {}),
     ]
     assert len({r.extensions["loop"] for r in requests}) == 1
+
+
+@pytest.mark.parametrize("kind", ["Proxies", "PhoneNumbers"])
+def test_local_collections_reject_options_before_io(kind, sdk, run_script):
+    _, requests = sdk
+    result = run_script(source(
+        f"items: {kind}", "await anext(ctx.items.list(page=2))", before=LOCAL_IMPORTS,
+    ))
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == "TypeError: list() takes no options"
+    assert requests == []
+
+
+@pytest.mark.parametrize(("kind", "resource_id", "payload", "path", "options"), [
+    ("PhoneNumber", "n1", {"data": NUMBER_ROW}, "/v1/numbers/phones/n1",
+     'direction="inbound", page=2'),
+    ("Mailbox", MAILBOX_ID, mailbox_response(), f"/v1/mailboxes/{MAILBOX_ID}",
+     'direction="inbound"'),
+])
+def test_messages_reject_options_before_listing(
+    kind, resource_id, payload, path, options, sdk, run_script,
+):
+    responses, requests = sdk
+    responses.append((200, payload))
+    result = run_script(source(
+        f"item: {kind}", f"await anext(ctx.item.messages.list({options}))", before=LOCAL_IMPORTS,
+    ), bindings={"item": resource_id})
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == "TypeError: unsupported message list options"
+    assert package_reads(requests) == [("GET", path, {})]
 
 
 def test_local_collections_only_list_and_open_existing_resources(sdk, run_script):
