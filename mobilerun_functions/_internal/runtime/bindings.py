@@ -123,8 +123,12 @@ class _Bound:
             if name == "get":
                 return MethodType(_forward(Collection.get), self)
             if name == "list":
-                return MethodType(_iterate, self)
+                return self._iterate
         raise AttributeError(name)
+
+    async def _iterate(self, **options: Any) -> AsyncIterator[Any]:
+        for resource in await self._slot.drain(lambda: self.__wrapped__.list(**options)):
+            yield _bind(resource, self._slot)
 
     @property
     def id(self) -> str:
@@ -159,9 +163,10 @@ def _forward(original: Any) -> Any:
         slot = self._slot
         interface = self._interface
         assert interface is not None
+        starts_task = interface.cls is Tasks and name == "run"
 
         async def work() -> Any:
-            if interface.cls is Tasks and name == "run":
+            if starts_task:
                 if kwargs.get("device_id") != getattr(slot.run_device, "id", None):
                     raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
                 # SDK body extras can replace the checked deviceId during serialization.
@@ -182,18 +187,13 @@ def _forward(original: Any) -> Any:
                 self._finished = bool(result.terminal)
             elif name == "stop":
                 self._finished = bool(result.cancelled)
-        if interface.cls is Tasks and name in ("run", "get"):
+        elif starts_task or (interface.cls is Tasks and name == "get"):
             result = _bind(result, slot)
-            if name == "run" and slot.stack is not None:
+            if starts_task and slot.stack is not None:
                 slot.stack.push_async_callback(_stop_unfinished, result)
         return result
 
     return call
-
-
-async def _iterate(self: _Bound, **options: Any) -> AsyncIterator[Any]:
-    for resource in await self._slot.drain(lambda: self.__wrapped__.list(**options)):
-        yield _bind(resource, self._slot)
 
 
 async def _message_metadata(self: _Bound, **options: Any) -> AsyncIterator[Any]:
