@@ -2079,7 +2079,7 @@ def test_public_tasks_refuse_a_mailbox_resource_before_any_task_request(sdk, cor
     result = run_script(source(
         "device: Device\nemail: Mailbox\ntasks: Tasks",
         'await wait_or_stop(await ctx.tasks.run(task="read mail", '
-        'device_id=ctx.device.id, resources=[ctx.email]))',
+        'device_id=ctx.device.id, extensions=[ctx.email]))',
     ), bindings={"email": MAILBOX_ID}, extra_args=CLOUD_DEVICE_ARGS)
     assert result.code == 1
     assert [request.method for request in requests] == ["GET"]
