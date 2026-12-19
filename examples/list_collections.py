@@ -35,13 +35,15 @@ class Ctx(Context):
 
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
-    accounts = await ctx.store.list()
-    boxes = await ctx.inboxes.list()
-    account = next((a for a in accounts if a.name.startswith(input.account_prefix)), None)
-    box = next((b for b in boxes if b.label == input.mailbox_label), None)
+    accounts = [item async for item in ctx.store.list()]
+    boxes = [item async for item in ctx.inboxes.list()]
+    account = next(
+        (a for a in accounts if a.info.credential_name.startswith(input.account_prefix)), None
+    )
+    box = next((b for b in boxes if b.info.label == input.mailbox_label), None)
     return Output(
-        accounts={a.name: a.fields for a in accounts},
+        accounts={a.info.credential_name: [f.field_type for f in a.info.fields] for a in accounts},
         mailbox_ids=[b.id for b in boxes],
-        selected_account=account.name if account else None,
+        selected_account=account.info.credential_name if account else None,
         selected_mailbox=box.id if box else None,
     )

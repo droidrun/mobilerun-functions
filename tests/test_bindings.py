@@ -6,9 +6,11 @@ import pytest
 
 PRELUDE = '''
 from pydantic import BaseModel
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from mobilerun_functions import (
-    Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxy, Tasks, binding, script,
+    ref, type_credential, wait_or_stop,
+    Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxies, Proxy, Tasks,
+    binding, script,
 )
 
 class Input(BaseModel):
@@ -26,7 +28,7 @@ def source(fields, body="pass", *, before=""):
 
 def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
     code, out, err = inspect_source(source(
-        'phone: AsyncDevice\ntasks: Tasks = binding()\n'
+        'phone: Device\ntasks: Tasks = binding()\n'
         'netflix: Credentials = binding(package="com.netflix.mediaclient")\n'
         'gmail: Credentials = binding(package="com.google.android.gm")\n'
         'email: Mailbox\nproxy: Proxy\n'
@@ -38,7 +40,7 @@ def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
         "device": True,
         "credentials": ["com.google.android.gm", "com.netflix.mediaclient"],
         "mailbox": True,
-        "proxy": True,
+        "proxy": False,
         "tasks": True,
         "ai": True,
         "slots": [
@@ -55,10 +57,10 @@ def test_inspect_bindings_requires_and_keeps_business_input(inspect_source):
 
 
 def test_optionless_binding_equals_bare_annotation(inspect_source):
-    code, bare, err = inspect_source(source("phone: AsyncDevice\nemail: Mailbox\nproxy: Proxy"))
+    code, bare, err = inspect_source(source("phone: Device\nemail: Mailbox\nproxy: Proxy"))
     assert code == 0, err
     code, explicit, err = inspect_source(source(
-        "phone: AsyncDevice = binding()\nemail: Mailbox = binding()\nproxy: Proxy = binding()"
+        "phone: Device = binding()\nemail: Mailbox = binding()\nproxy: Proxy = binding()"
     ))
     assert code == 0, err
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
@@ -108,8 +110,8 @@ def test_legacy_and_no_context_require_nothing(inspect_source, signature):
 
 
 @pytest.mark.parametrize("field", [
-    "phone: dict", "phone: Concrete", "phone: AsyncDevice = Concrete()",
-    'phone: AsyncDevice = "cloud"', 'phone: AsyncDevice = {}', "phone: list[AsyncDevice]",
+    "phone: dict", "phone: Concrete", "phone: Device = Concrete()",
+    'phone: Device = "cloud"', 'phone: Device = {}', "phone: list[Device]",
 ])
 def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     code, out, err = inspect_source(source(field, before="\nclass Concrete:\n    pass\n"))
@@ -122,10 +124,10 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
 
 
 @pytest.mark.parametrize("fields,message", [
-    ("phone: AsyncDevice\nsecond: AsyncDevice", "at most one AsyncDevice"),
-    ("phone: AsyncDevice\na: Tasks\nb: Tasks", "at most one Tasks"),
+    ("phone: Device\nsecond: Device", "at most one Device"),
+    ("phone: Device\na: Tasks\nb: Tasks", "at most one Tasks"),
     ("a: Mailbox\na: Mailbox", "duplicate slot"),
-    ("phone: AsyncDevice\na: Proxy\nb: Proxy", "at most one Proxy"),
+    ("a: Proxy\na: Proxy", "duplicate slot"),
     ("a: AI\nb: AI", "at most one AI"),
     ("ai: AI = binding(package='pkg')", "accepts only binding()"),
     ("email: Mailbox = binding(package='pkg')", "accepts only binding()"),
@@ -133,14 +135,14 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
     ("store: list[Credentials]", "declare the interface"),
     ("login: Credential", "requires binding"),
     ("pool: list[Credential]", "requires binding"),
-    ("phone: AsyncDevice\nproxy: Proxy = binding(package='pkg')",
+    ("phone: Device\nproxy: Proxy = binding(package='pkg')",
      "proxy: Proxy accepts only binding()"),
-    ("tasks: Tasks", "tasks: requires an AsyncDevice binding"),
+    ("tasks: Tasks", "tasks: requires a Device binding"),
     ("vault: Credentials", 'Credentials requires binding(package="...")'),
-    ('phone: AsyncDevice = binding(package="pkg")', "accepts only binding()"),
-    ('phone: AsyncDevice\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
-    ("proxy: Proxy", "proxy: requires an AsyncDevice binding"),
-    ("email: Mailbox\nproxy: Proxy", "proxy: requires an AsyncDevice binding"),
+    ('phone: Device = binding(package="pkg")', "accepts only binding()"),
+    ('phone: Device\ntasks: Tasks = "cloud"', "tasks: the implementation belongs"),
+    ("proxies: list[Proxies]", "declare the interface"),
+    ("pool: Proxies = binding(package='pkg')", "accepts only binding()"),
 ])
 def test_invalid_declarations_fail_at_inspect_and_run(inspect_source, run_script, fields, message):
     script = source(fields)
@@ -156,8 +158,8 @@ def test_invalid_declarations_fail_at_inspect_and_run(inspect_source, run_script
 
 @pytest.mark.parametrize("field", [
     'email: Mailbox = binding(input="mailbox_id")',
-    'phone: AsyncDevice\nproxy: Proxy = binding(input="proxy_id")',
-    'phone: AsyncDevice = binding(input="x")',
+    'phone: Device\nproxy: Proxy = binding(input="proxy_id")',
+    'phone: Device = binding(input="x")',
 ])
 def test_input_bound_declarations_are_refused_at_inspect_and_run(inspect_source, run_script, field):
     script = source(field, 'raise AssertionError("main was called")')
@@ -177,7 +179,7 @@ def test_business_fields_named_like_resources_stay_in_the_schema(inspect_source)
 
 
 def test_subclass_inherits_declarations(inspect_source):
-    script = source("pass", before="\nclass Parent(Context):\n    phone: AsyncDevice\n")
+    script = source("pass", before="\nclass Parent(Context):\n    phone: Device\n")
     script = script.replace("class Ctx(Context)", "class Ctx(Parent)")
     code, out, _ = inspect_source(script)
     assert code == 0
@@ -185,7 +187,7 @@ def test_subclass_inherits_declarations(inspect_source):
 
 
 def test_missing_device_fails_before_main(run_script):
-    result = run_script(source("device: AsyncDevice", 'raise AssertionError("main was called")'))
+    result = run_script(source("device: Device", 'raise AssertionError("main was called")'))
     assert result.code == 1
     assert result.envelope["error"] == {
         "code": "script_error",
@@ -196,7 +198,7 @@ def test_missing_device_fails_before_main(run_script):
 
 
 def test_local_tasks_fail_before_main(run_script):
-    result = run_script(source("device: AsyncDevice\ntasks: Tasks", 'print("MAIN")'))
+    result = run_script(source("device: Device\ntasks: Tasks", 'print("MAIN")'))
     assert result.code == 1
     assert result.envelope["error"]["message"] == "NotAvailableError: ctx.tasks needs --cloud"
     assert result.out == ""
@@ -217,7 +219,7 @@ def test_sync_empty_context_can_run_its_own_event_loop(run_script):
     "_private", "_device", "__dict__",
 ])
 def test_reserved_context_binding_names_are_rejected(inspect_source, run_script, name):
-    script = source(f"{name}: AsyncDevice")
+    script = source(f"{name}: Device")
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["message"] == (
@@ -230,7 +232,7 @@ def test_reserved_context_binding_names_are_rejected(inspect_source, run_script,
 
 
 def test_postponed_annotations_declare_the_same_device(inspect_source):
-    script = "from __future__ import annotations\n" + source("any_name: AsyncDevice")
+    script = "from __future__ import annotations\n" + source("any_name: Device")
     code, out, err = inspect_source(script)
     assert code == 0, err
     assert json.loads(out)["requires"] == {
@@ -240,7 +242,7 @@ def test_postponed_annotations_declare_the_same_device(inspect_source):
 
 
 def test_a_subclass_of_the_core_device_is_not_a_device_binding(inspect_source):
-    script = source("phone: Sub", before="\nclass Sub(AsyncDevice):\n    pass\n")
+    script = source("phone: Sub", before="\nclass Sub(Device):\n    pass\n")
     code, out, _ = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["message"].startswith("phone: the implementation belongs")
@@ -248,37 +250,60 @@ def test_a_subclass_of_the_core_device_is_not_a_device_binding(inspect_source):
 
 @pytest.mark.parametrize("extra", ["", "\ntasks: Tasks", "\nproxy: Proxy"])
 def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script, extra):
-    script = source("phone: AsyncDevice" + extra).replace("async def main", "def main")
+    script = source("phone: Device" + extra).replace("async def main", "def main")
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["code"] == "entry_point_invalid"
-    assert "an AsyncDevice binding needs an async entry point" in err
+    assert "a Device binding needs an async entry point" in err
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
 
 
 @pytest.mark.parametrize("annotation", [
-    "mobilerun_core.Device", "AsyncCloudDevice", "AsyncDevice | None",
+    "mobilerun_core.BlockingDevice", "CloudDevice", "Device | None",
 ])
 def test_another_core_type_is_not_a_device_binding(inspect_source, run_script, annotation):
     script = source(
         f"phone: {annotation}",
-        before="\nimport mobilerun_core\nfrom mobilerun_core import AsyncCloudDevice\n",
+        before="\nimport mobilerun_core\nfrom mobilerun_core import CloudDevice\n",
     )
     code, out, err = inspect_source(script)
     assert code == 3
     document = json.loads(out)["error"]
     assert document["code"] == "entry_point_invalid"
-    assert document["message"] == "phone: declare the device as mobilerun_core.AsyncDevice"
+    assert document["message"] == "phone: declare the device as mobilerun_core.Device"
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None
 
 
+def test_core_domain_interfaces_are_slot_annotations_but_concrete_implementations_are_not(
+    inspect_source,
+):
+    """Interfaces (Mailbox, Tasks, ...) declare slots; a concrete core class such as
+    CloudMailbox is rejected as a slot annotation with the implementation hint."""
+    code, out, err = inspect_source(source(
+        'phone: Device\ntasks: Tasks\nemail: Mailbox\ninboxes: Mailboxes\n'
+        'login: Credential = binding(package="app")',
+        before="\nfrom mobilerun_core.domains import Device, Credential, Mailbox, Tasks\n",
+    ))
+    assert code == 0, err
+    document = json.loads(out)
+    assert document["requires"]["device"] is True
+    assert [slot["kind"] for slot in document["requires"]["slots"]] == [
+        "mailbox", "mailboxes", "credential",
+    ]
+    code, out, _ = inspect_source(source(
+        "inbox: AsyncMailbox", before="\nfrom mobilerun_sdk.sdk import AsyncMailbox\n"
+    ))
+    assert code == 3
+    assert json.loads(out)["error"]["message"].startswith("inbox: the implementation belongs")
+
+
 @pytest.mark.parametrize("field,line", [
     ("signup: Mailbox", "signup: MAILBOX_ID"),
-    ('accounts: list[Credential] = binding(package="app")', "accounts: [ACCOUNT_NAME]"),
+    ('accounts: list[Credential] = binding(package="app")', "accounts: [CREDENTIAL_ID]"),
 ])
 def test_unbound_slots_name_the_missing_line(run_script, field, line):
     result = run_script(source(field, 'print("MAIN")'))
@@ -330,20 +355,21 @@ def test_local_yaml_slots_keep_order_and_allow_empty_lists(tmp_path, run_script)
     path.chmod(0o600)
     config = tmp_path / "slots.yaml"
     config.write_text(
-        f"sender: {{file: {path}, account: one}}\n"
-        f"accounts: {{file: {path}, accounts: [two, one]}}\n"
+        f"sender: {{file: {path}, account: app/one}}\n"
+        f"accounts: {{file: {path}, accounts: [app/two, app/one]}}\n"
         f"store: {{file: {path}}}\npool: []\n"
     )
     script = source(
         'sender: Credential = binding(package="app")\n'
         'accounts: list[Credential] = binding(package="app")\n'
         'store: Credentials = binding(package="app")\npool: list[Mailbox]',
-        'print(ctx.sender.package, ctx.sender.name, [a.name for a in ctx.accounts], ctx.pool)'
-        '\n    print((await ctx.store.get("two")).fields)',
+        'print(ctx.sender.package_name, ctx.sender.info.credential_name, '
+        '[a.info.credential_name for a in ctx.accounts], ctx.pool)'
+        '\n    print(tuple(f.field_type for f in (await ctx.store.get("app/two")).info.fields))',
     )
     result = run_script(script, extra_args=["--bindings-file", str(config)])
     assert result.code == 0, result.err
-    assert result.out == "app one ['two', 'one'] []\n['user']\n"
+    assert result.out == "app one ['two', 'one'] []\n('user',)\n"
 
 
 @pytest.mark.parametrize("annotation,many", [("Mailbox", False), ("list[Mailbox]", True)])
@@ -364,9 +390,11 @@ def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, ru
     credentials = config / "credentials.yaml"
     credentials.write_text("app: {work: {user: example}}")
     credentials.chmod(0o600)
-    (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: work}")
+    (config / "bindings.yaml").write_text("sender: {file: credentials.yaml, account: app/work}")
     result = run_script(
-        source('sender: Credential = binding(package="app")', "print(ctx.sender.name)"),
+        source(
+            'sender: Credential = binding(package="app")', "print(ctx.sender.info.credential_name)"
+        ),
         extra_args=["--bindings-file", "conf/bindings.yaml"],
     )
     assert result.code == 0, result.err
@@ -378,3 +406,65 @@ def test_binding_rejects_removed_label():
 
     with pytest.raises(EntryPointError, match=r"binding\(label=\.\.\.\) was removed"):
         binding(label="work")
+
+
+ID = "94805d07-f463-4a2d-b84d-bc4563049fe4"
+SECOND_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
+
+
+@pytest.fixture
+def read(tmp_path, write_script):
+    from mobilerun_functions._internal.run.bindings_file import read_bindings
+    from mobilerun_functions._internal.script.loader import load_script
+
+    def _read(mapping, *, cloud=True):
+        entry = load_script(write_script(source(
+            'one: Credential = binding(package="app")\n'
+            'many: list[Credential] = binding(package="app")\n'
+            'store: Credentials = binding(package="app")\npool: list[Mailbox]\nemail: Mailbox'
+        )))
+        path = tmp_path / "bindings.json"
+        path.write_text(json.dumps(mapping))
+        return read_bindings(entry, str(path), cloud=cloud)
+
+    return _read
+
+
+def test_a_plain_string_is_an_id(read):
+    from mobilerun_functions._internal.run.bindings_file import Selection
+
+    assert read({"one": ID, "many": [ID, SECOND_ID], "email": ID}) == {
+        "one": Selection([ID]),
+        "many": Selection([ID, SECOND_ID]),
+        "email": Selection([ID]),
+    }
+
+
+def test_a_local_file_binding_names_the_credential_by_its_package_name_id(read, tmp_path):
+    from mobilerun_functions._internal.run.bindings_file import Selection
+
+    file = tmp_path / "credentials.yaml"
+    assert read({"one": {"file": str(file), "account": "app/work"}}, cloud=False) == {
+        "one": Selection(["app/work"], file),
+    }
+
+
+@pytest.mark.parametrize("mapping", [
+    {"one": {"id": ""}},
+    {"one": {"id": "  "}},
+    {"one": {"id": 7}},
+    {"one": {"id": ID, "name": "work"}},
+    {"one": {"name": "work"}},
+    {"one": [{"id": ID}]},
+    {"many": {"id": ID}},
+    {"many": [{"id": ID, "name": "work"}]},
+    {"many": [["work"]]},
+    {"email": {"id": ID}},
+    {"pool": [{"id": ID}]},
+    {"store": {"id": ID}},
+])
+def test_other_id_shapes_are_usage_errors(read, mapping):
+    from mobilerun_functions import RunnerFault
+
+    with pytest.raises(RunnerFault, match="use references only"):
+        read(mapping)

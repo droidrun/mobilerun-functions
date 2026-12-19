@@ -16,18 +16,18 @@ ROOT_EXPORTS = [
     "ArtifactFileNotReadyError",
     "ArtifactLimitReachedError",
     "ArtifactRef",
+    "Device",
     "Context",
     "Credential",
-    "CredentialInfo",
     "Credentials",
     "DATASET_MAX_BYTES",
     "Dataset",
     "DatasetItemInvalidError",
     "DatasetSink",
     "DatasetTooLargeError",
+    "Devices",
     "ERROR_MESSAGE_MAX_CHARS",
     "EntryPointError",
-    "ExecutionResult",
     "File",
     "FileUploadError",
     "IdempotencyKeyReusedError",
@@ -35,14 +35,19 @@ ROOT_EXPORTS = [
     "LocalFiles",
     "Log",
     "Mailbox",
-    "MailboxInfo",
     "Mailboxes",
     "NotAvailableError",
+    "NotCloudResolvable",
     "PendingUploadsLimitError",
+    "PhoneNumber",
+    "PhoneNumbers",
+    "Proxies",
     "Proxy",
     "RESERVED_ERROR_CODES",
     "RESULT_MAX_BYTES",
     "RecordedUpload",
+    "Resource",
+    "ResourceRef",
     "RunArtifacts",
     "RunFileInvalidError",
     "RunFileNotFoundError",
@@ -64,14 +69,20 @@ ROOT_EXPORTS = [
     "binding",
     "key_field",
     "script",
+    "ref",
+    "interface_of",
+    "type_credential",
+    "wait_or_stop",
 ]
 
 TESTING_EXPORTS = [
     "FakeAI",
     "FakeCredential",
     "FakeCredentials",
+    "FakeDevice",
+    "FakeDevices",
     "FakeMailbox",
-    "FakeProxy",
+    "FakeMailboxes",
     "FakeTasks",
     "RunnerFault",
     "input_schema",
@@ -95,3 +106,31 @@ def test_top_level_package_layout():
     assert {item.name for item in package.iterdir() if item.name != "__pycache__"} == {
         "__init__.py", "__main__.py", "testing.py", "_version.py", "py.typed", "_internal",
     }
+
+
+def test_internal_holds_only_the_runtime():
+    internal = Path(mobilerun_functions.__file__).parent / "_internal"
+    assert {item.name for item in internal.iterdir() if item.name != "__pycache__"} == {
+        "__init__.py", "ai.py", "api", "bindings.py", "cli.py", "common.py", "connection.py",
+        "constants.py", "device.py", "files", "io.py", "run", "script", "tasks.py",
+    }
+
+
+def test_functions_reexports_the_core_domains_as_the_same_objects():
+    import mobilerun_core
+    import mobilerun_core.domains as domains
+    import mobilerun_core.testing as core_testing
+
+    assert mobilerun_functions.Proxy is domains.Proxy
+    for name in ("PhoneNumber", "PhoneNumbers", "Proxies",
+                 "Device", "Devices", "Mailbox", "Mailboxes",
+                 "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable",
+                 "ref", "interface_of"):
+        assert getattr(mobilerun_functions, name) is getattr(domains, name), name
+    assert mobilerun_functions.Device is mobilerun_core.Device
+    for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeMailboxes"):
+        assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name
+    for name in ("FakeCredential", "FakeCredentials", "FakeTasks"):
+        assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name
+    for name in ("Credentials",):
+        assert getattr(mobilerun_functions, name) is getattr(domains, name), name

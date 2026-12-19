@@ -16,7 +16,7 @@ from ..constants import STATE_MAX_BYTES as STATE_MAX_BYTES
 from ..files.dataset import DatasetSink
 from ..files.local import LocalArtifacts, LocalFiles
 from ..files.port import RunArtifacts, RunFiles
-from ..run.io import atomic_write_text, dumps_json, one_line
+from ..io import atomic_write_text, dumps_json, one_line
 from .errors import NotAvailableError
 
 STATUS_FILE_ENV = "MOBILERUN_FUNCTIONS_STATUS_FILE"

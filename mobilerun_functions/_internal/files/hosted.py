@@ -9,9 +9,9 @@ from uuid import uuid4
 
 from ..api.errors import FileUploadError, RunOutputError
 from ..common import api_path
-from ..run.connection import Connection
-from ..run.payload import Payload, UploadData
+from ..connection import Connection
 from .local import LocalArtifacts, LocalFiles
+from .payload import Payload, UploadData
 from .port import ArtifactRef, File, RunArtifacts, RunFiles, file_id_of
 
 RUN_FILES_PATH = "/compute/runs/{run_id}/files"

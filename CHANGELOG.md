@@ -1,0 +1,40 @@
+# Changelog
+
+## Unreleased — core 3 migration
+
+Requires `mobilerun-core>=3.0.0,<4` in the base dependency and every extra/group.
+Cloud mailbox, credential and task resources follow the SDK contract. The runner keeps
+credential package admission, foreground and run-device checks, quiet errors, and run-owned
+hosted task routes.
+
+| Previous surface | Core 3 surface |
+|---|---|
+| **Breaking** · `proxy: Proxy` and `await ctx.proxy.status()` | Declare `device: Device` and call `await ctx.device.proxy_status()`. In tests, configure the device’s `proxy_status()` result. `FakeProxy` was removed. |
+| `AccountProxy` (preview) | `Proxy` now exports Core’s account proxy. Its `status` property describes the account resource. |
+| `AsyncDevice` | `Device` (the async core interface) |
+| `CredentialInfo`, `MailboxInfo`, `MailboxMessage` exports | SDK object metadata at `.info`; message objects from `mailbox.messages.list()` |
+| `await collection.list()` returning rows | `async for resource in collection.list()` returning bound handles |
+| `credential.name`, `.package`, `.fields` | `.info.credential_name`, `.package_name`, `.info.fields[].field_type` |
+| `resource.ref()` | `ref(resource)`; credential references use the owner's UUID, not the SDK name |
+| `credential.type_field(device, field)` | `type_credential(device, credential, field)` |
+| `mailbox.wait_for_code()` | `(await mailbox.wait_for_otp()).code` (SDK default timeout 120 seconds) |
+| `mailbox.messages()` | `mailbox.messages.list()` (async iteration of metadata views with SDK rows at `.info`; no message I/O) |
+| `tasks.run(task, device=..., output=...)` | `tasks.run(task=..., device_id=..., output_schema=...)` returns a task |
+| `ExecutionResult` / `success` / `answer` | `await wait_or_stop(task)` returns SDK status (`status`, `succeeded`, `message`, `output`, `steps`) |
+| automatic typed output validation | caller uses `Model.model_validate(status.output)` |
+| task `resources=[credential]` | SDK `credentials=[{"id": ref(credential).id}]` on public tasks |
+| hosted task `timeout=` | `execution_timeout=` for the owner limit; `wait_or_stop(..., timeout=)` for the wait deadline |
+
+`Proxy`, `Proxies`, `PhoneNumber` and `PhoneNumbers` bindings are local-only.
+Select individual resources by ID in `--bindings-file` or declare a collection for account-wide access.
+
+Local file IDs stay `package/name`; local references are refused. Mailbox/credential misses
+keep the existing `not found` binding reason. Device connections use `CloudDevices.get`
+or `LocalDevices.get` and close the handle before its SDK client.
+
+The lockfile is intentionally unchanged until core 3 is available from the package index.
+
+Review fixes restore device reachability checks before `main`, public task IDs on hosted
+tasks, and cleanup of unfinished started tasks at run exit (including errors and cancellation).
+Task collection reads forward the inherited core collection contract; hosted collection reads
+fail explicitly when unavailable. Listed credential UUIDs are canonicalized before selection.

@@ -3,34 +3,48 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
+from mobilerun_core import CloudLifecycleError
+from mobilerun_core.domains import (
+    Credential,
+    FileCredentials,
+    Mailbox,
+    PhoneNumber,
+    PhoneNumbers,
+    Proxies,
+    Proxy,
+    ResourceNotFound,
+    Tasks,
+)
+from mobilerun_core.errors import CloudRequestError
+from mobilerun_sdk import APIStatusError, NotFoundError
+from mobilerun_sdk.sdk import (
+    AsyncConnectProxyManager,
+    AsyncMailboxManager,
+    AsyncPhoneNumberManager,
+    AsyncTaskManager,
+)
 from pydantic import BaseModel
 
 from ..ai import AI, AIAdapter, ai_base_url
 from ..api.context import Context, DeviceTarget, RunInfo
 from ..api.errors import NotAvailableError
+from ..bindings import bind, bind_collection
 from ..common import LoopOwner
-from ..credentials.adapter import CredentialsAdapter
-from ..credentials.cloud import CloudSource
-from ..credentials.file import FileSource
+from ..connection import Connection
 from ..device import connect_device
-from ..mailboxes.cloud import MailboxesAdapter
-from ..proxy import Proxy, ProxyAdapter
-from ..script.declarations import MAILBOX_KINDS, is_device
+from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
-from ..tasks.cloud import CloudTasks, RunTasks
-from ..tasks.port import Tasks
+from ..tasks import RunTasks
 from .bindings_file import Selection, check_bound
-from .connection import Connection
 
 if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
+    from mobilerun_core import Device
 
 LOCAL_TASKS_REASON = "needs --cloud"
+NOT_FOUND_REASON = "not found"
 
 
 async def call_bound(
@@ -70,12 +84,12 @@ async def _resolve(
             continue
         package = item.options.package
         selection = bindings.get(member, Selection([]))
-        empty_remote_list = item.many and not selection.refs and selection.file is None
+        empty_remote_list = item.many and not selection.ids and selection.file is None
         if empty_remote_list:
             setattr(ctx, member, [])
             continue
         try:
-            remote_resource = item.interface in (*MAILBOX_KINDS, Proxy, Tasks)
+            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Tasks)
             remote_credentials = package is not None and selection.file is None
             needs_client = client is None and (remote_resource or remote_credentials)
             if needs_client:
@@ -86,24 +100,27 @@ async def _resolve(
                     AsyncMobilerun(api_key=api_key, base_url=base_url)
                 )
             if package is not None:
-                source: FileSource | CloudSource = (
-                    FileSource(package, selection.file) if selection.file
-                    else CloudSource(package, client, owner)
+                source = (
+                    FileCredentials(selection.file) if selection.file
+                    else client
                 )
-                store = CredentialsAdapter(package, source, device)
+                store = bind_collection(
+                    source, Credential, owner, package=package, run_device=device,
+                    local=selection.file is not None,
+                )
                 value: Any = store
-                if item.many and not selection.refs:
+                if item.many and not selection.ids:
                     # Even an empty local list validates its credentials file.
-                    await store.list()
+                    [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
-                value = MailboxesAdapter(client, owner)
-            elif item.interface is Proxy:
-                device_id = ctx.run.device_id
-                assert device_id is not None
-                value = ProxyAdapter(client, device_id)
+                value = bind_collection(AsyncMailboxManager(client), Mailbox, owner)
+            elif item.interface in (Proxy, Proxies):
+                value = bind_collection(AsyncConnectProxyManager(client), Proxy, owner)
+            elif item.interface in (PhoneNumber, PhoneNumbers):
+                value = bind_collection(AsyncPhoneNumberManager(client), PhoneNumber, owner)
             elif item.interface is Tasks:
                 assert device is not None
-                value = _tasks(client, device, ctx.run, connection)
+                value = _tasks(client, device, ctx.run, connection, owner=owner, stack=stack)
             elif item.interface is AI:
                 base_url, api_key = connection.require_cloud(member)
                 value = AIAdapter(ai_base_url(base_url), api_key)
@@ -111,7 +128,7 @@ async def _resolve(
                 device = await _device(stack, ctx, connection)
                 value = device
             if item.singular:
-                value = await _pick(value.get, selection, item.many)
+                value = await _pick(value, selection, item.many)
             setattr(ctx, item.name, value)
         except NotAvailableError as exc:
             raise NotAvailableError(member, exc.reason) from None
@@ -123,26 +140,25 @@ async def _resolve(
 
 def _check_local(entry: EntryPoint, ctx: Context, connection: Connection) -> None:
     """Refuse a binding the run cannot satisfy before any remote call, whatever the order."""
-    run = ctx.run
     for item in entry.bindings:
         name = item.name
+        if connection.hosted and item.interface in LOCAL_DOMAINS:
+            raise NotAvailableError(name, "only available in local runs")
         if name in ctx._provided:
             continue
         if item.interface is Tasks and not connection.cloud:
             raise NotAvailableError(name, LOCAL_TASKS_REASON)
-        if item.interface is Proxy:
-            if not _cloud_device(run, connection):
-                raise NotAvailableError(
-                    name, "needs a cloud device (use --cloud or --device-target cloud)"
-                )
-            if not run.device_id:
-                raise NotAvailableError(name, "this run has no device")
 
 
-def _tasks(client: Any, device: AsyncDevice, run: RunInfo, connection: Connection) -> Any:
-    if connection.platform:
-        return RunTasks(client, device, run.run_id)
-    return CloudTasks(client, device)
+def _tasks(
+    client: Any, device: Device, run: RunInfo, connection: Connection,
+    *, owner: LoopOwner | None = None, stack: AsyncExitStack | None = None,
+) -> Any:
+    tasks = (
+        RunTasks(client, device, run.run_id) if connection.platform else AsyncTaskManager(client)
+    )
+    return bind(tasks, owner or LoopOwner(asyncio.get_running_loop()),
+                run_device=device, stack=stack)
 
 
 def _cloud_device(run: RunInfo, connection: Connection) -> bool:
@@ -151,7 +167,7 @@ def _cloud_device(run: RunInfo, connection: Connection) -> bool:
 
 async def _device(
     stack: AsyncExitStack, ctx: Context, connection: Connection
-) -> AsyncDevice:
+) -> Device:
     run = ctx.run
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
     return await connect_device(
@@ -161,13 +177,17 @@ async def _device(
 
 
 def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
-    status_error = getattr(sys.modules.get("mobilerun_sdk"), "APIStatusError", ())
-    if isinstance(exc, status_error):
-        return f"API returned {getattr(exc, 'status_code', None)}"
+    if isinstance(exc, (ResourceNotFound, NotFoundError)):
+        return NOT_FOUND_REASON
+    if isinstance(exc, (APIStatusError, CloudRequestError, CloudLifecycleError)):
+        if exc.status_code is not None:
+            return f"API returned {exc.status_code}"
     if reading_credentials:
         return "binding could not be resolved"
     return type(exc).__name__
 
 
-async def _pick(get: Callable[[str], Awaitable[Any]], selection: Selection, many: bool) -> Any:
-    return [await get(ref) for ref in selection.refs] if many else await get(selection.refs[0])
+async def _pick(collection: Any, selection: Selection, many: bool) -> Any:
+    if many:
+        return [await collection.get(id) for id in selection.ids]
+    return await collection.get(selection.ids[0])

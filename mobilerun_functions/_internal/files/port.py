@@ -14,7 +14,7 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
-from ..run.payload import UploadData
+from .payload import UploadData
 
 
 class _ApiModel(BaseModel):

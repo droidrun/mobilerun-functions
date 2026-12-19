@@ -1,6 +1,6 @@
-"""Functions on real mobilerun-core 2: native observations, protected credential typing.
+"""Functions on real mobilerun-core: native observations, protected credential typing.
 
-The device is the real `AsyncDevice` core returns; only the platform's HTTP exchange is faked
+The device is the real `Device` core returns; only the platform's HTTP exchange is faked
 (`native_core.CloudPhone`). Core's own conversion and focus checks decide what the credential
 binding sees; no case here recomputes them.
 """
@@ -15,9 +15,11 @@ from typing import Any
 from unittest.mock import AsyncMock, call
 
 import pytest
-from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core import Device, Secret
 from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
+from mobilerun_core.domains import Credential
 from native_core import (
+    CREDENTIAL_ID,
     DEVICE_ID,
     FOCUSED_FIELD,
     PACKAGE,
@@ -30,16 +32,12 @@ from native_core import (
 )
 from test_bindings import source
 
-from mobilerun_functions import NotAvailableError
+from mobilerun_functions import NotAvailableError, type_credential
+from mobilerun_functions._internal.bindings import bind_collection
 from mobilerun_functions._internal.common import LoopOwner
-from mobilerun_functions._internal.credentials.adapter import (
-    CloudSource,
-    CredentialAdapter,
-    CredentialsAdapter,
-)
 
 NOT_FOCUSED = "no text field is focused; tap the field before typing a credential"
-NOT_FOREGROUND = "the bound package is not in the foreground; open it first"
+NOT_FOREGROUND = "the credential's package is not in the foreground; open it first"
 UNKNOWN_FOREGROUND = "the foreground app is unknown; credentials are not typed"
 REJECTED = "device rejected credential input"
 PASSWORD = "file-secret-value"
@@ -53,13 +51,13 @@ def credentials_file(tmp_path):
     path.write_text(f'com.example:\n  work:\n    password: "{PASSWORD}"\n')
     path.chmod(0o600)
     bindings = tmp_path / "bindings.json"
-    bindings.write_text(json.dumps({"vault": {"file": str(path), "account": "work"}}))
+    bindings.write_text(json.dumps({"vault": {"file": str(path), "account": "com.example/work"}}))
     return ["--bindings-file", str(bindings)]
 
 
-def type_script(body: str = 'await ctx.vault.type_field(ctx.device, "password")') -> str:
+def type_script(body: str = 'await type_credential(ctx.device, ctx.vault, "password")') -> str:
     return source(
-        'device: AsyncDevice\nvault: Credential = binding(package="com.example")', body
+        'device: Device\nvault: Credential = binding(package="com.example")', body
     )
 
 
@@ -85,10 +83,10 @@ print(json.dumps({
 def test_the_script_gets_the_native_async_device_and_typed_values(cloud_phone, run_script):
     with warnings.catch_warnings():
         warnings.simplefilter("error", MobilerunCoreDeprecationWarning)
-        result = run_script(source("device: AsyncDevice", NATIVE_BODY), extra_args=CLI)
+        result = run_script(source("device: Device", NATIVE_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     report = json.loads(result.out)
-    assert report["type"] == "AsyncDevice"
+    assert report["type"] == "DriverDevice"
     assert report["package"] == PACKAGE
     assert report["geometry"] == [10, 10]
     assert report["device_id"] == DEVICE_ID
@@ -100,7 +98,7 @@ def test_the_script_gets_the_native_async_device_and_typed_values(cloud_phone, r
 
 
 def test_a_cloud_device_is_connected_without_humanization(cloud_phone, run_script):
-    result = run_script(source("device: AsyncDevice", "await ctx.device.tap(1, 2)"), extra_args=CLI)
+    result = run_script(source("device: Device", "await ctx.device.tap(1, 2)"), extra_args=CLI)
     assert result.code == 0, result.err
     assert cloud_phone.actions("POST", "/tap") == [{"x": 1, "y": 2}]  # no `humanize` in the body
 
@@ -122,9 +120,10 @@ def test_a_matching_app_and_a_focused_editable_field_dispatch_one_protected_inpu
 
 def test_a_credential_list_has_field_names_only(cloud_phone, run_script, credentials_file):
     result = run_script(
-        type_script("print(ctx.vault.fields)"), extra_args=[*CLI, *credentials_file]
+        type_script("print(tuple(f.field_type for f in ctx.vault.info.fields))"),
+        extra_args=[*CLI, *credentials_file],
     )
-    assert result.out == "['password']\n"
+    assert result.out == "('password',)\n"
 
 
 # E2-focus: core's tree evidence decides, whatever the phone state claims
@@ -189,57 +188,65 @@ def test_the_local_portal_payload_reads_the_same_native_facts():
 
 # The adapter alone, against a spec'd mock: only the named guard can fail in each row
 
-def adapter(device: Any = None, value: str = PASSWORD) -> CredentialAdapter:
-    client = AsyncMock()
-    client.get.return_value = {"data": [credential(value=value)]}
-    store = CredentialsAdapter(PACKAGE, CloudSource(PACKAGE, client, LoopOwner()), device)
-    return CredentialAdapter(store, "work", ["password"])
+def adapter(device: Any = None, value: str = PASSWORD) -> Any:
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.types.credential_retrieve_field_response import (
+        CredentialRetrieveFieldResponse,
+    )
+    from mobilerun_sdk.types.credential_retrieve_response import CredentialRetrieveResponse
+    from mobilerun_sdk.types.credentials.package_list_response import PackageListResponse
+
+    sdk = AsyncMock(spec=AsyncMobilerun)
+    sdk.credentials = AsyncMock()
+    sdk.credentials.packages.list.return_value = PackageListResponse.construct(
+        data=[credential()]
+    )
+    sdk.credentials.retrieve.return_value = CredentialRetrieveResponse.model_validate(
+        {"data": credential()}
+    )
+    # with_options is synchronous and returns a separate client for field reads.
+    scoped = sdk.with_options.return_value
+    scoped.credentials = AsyncMock()
+    scoped.credentials.retrieve_field.return_value = CredentialRetrieveFieldResponse.model_validate(
+        {"data": credential(value=value)}
+    )
+    store = bind_collection(
+        sdk, Credential, LoopOwner(), package=PACKAGE,
+        run_device=device,
+    )
+    return asyncio.run(store.get(CREDENTIAL_ID))
 
 
 def mock_device(**state: Any) -> AsyncMock:
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     device.observe.return_value = real_observation(
         local_payload(phone_state(**state), FOCUSED_FIELD)
     )
     return device
 
 
-def refusal(guard: CredentialAdapter, device: Any) -> str:
+def refusal(guard: Any, device: Any) -> str:
     with pytest.raises(NotAvailableError) as refused:
-        asyncio.run(guard.type_field(device, "password"))
+        asyncio.run(type_credential(device, guard, "password"))
     return str(refused.value)
 
 
 def test_the_adapter_types_a_secret_through_core_and_never_raw_text():
     device = mock_device()
-    asyncio.run(adapter(device).type_field(device, "password"))
+    asyncio.run(type_credential(device, adapter(device), "password"))
     assert device.observe.await_args_list == [call(screenshot=False)] * 2
     (secret,), kwargs = device.type_secret.await_args
-    assert isinstance(secret, Secret) and secret.reveal() == PASSWORD and kwargs == {}
+    assert isinstance(secret, Secret) and secret.reveal() == PASSWORD
+    assert kwargs == {"package": "com.example"}
     device.type.assert_not_awaited()
     assert PASSWORD not in repr(device.mock_calls)
-
-
-def test_foreground_change_during_fetch_prevents_typing():
-    device = mock_device()
-    changed = mock_device(package="com.other").observe.return_value
-    login = adapter(device)
-
-    async def fetch(*args, **kwargs):
-        device.observe.return_value = changed
-        return {"data": [credential(value=PASSWORD)]}
-
-    login._store._source._client.get.side_effect = fetch
-    assert refusal(login, device) == f"ctx.credentials {NOT_FOREGROUND}"
-    login._store._source._client.get.assert_awaited_once()
-    device.type_secret.assert_not_awaited()
 
 
 def test_failed_typing_traceback_has_no_plaintext():
     device = mock_device()
     device.type_secret.side_effect = RuntimeError("typing failed")
     with pytest.raises(NotAvailableError, match=REJECTED) as refused:
-        asyncio.run(adapter(device).type_field(device, "password"))
+        asyncio.run(type_credential(device, adapter(device), "password"))
     device.type_secret.assert_awaited_once()
     frame = refused.value.__traceback__
     while frame is not None:
@@ -257,7 +264,7 @@ def test_the_adapter_refuses_another_device_even_with_valid_focus():
 
 
 def test_the_adapter_refuses_an_observation_without_phone_state():
-    device = AsyncMock(spec=AsyncDevice)
+    device = AsyncMock(spec=Device)
     device.observe.return_value = real_observation({"a11y_tree": FOCUSED_FIELD})
     assert UNKNOWN_FOREGROUND in refusal(adapter(device), device)
     device.type_secret.assert_not_awaited()
@@ -274,7 +281,7 @@ def test_credentials_without_a_run_device_refuse(device):
 def test_an_empty_stored_field_is_refused_by_core_before_any_dispatch():
     device = mock_device()
     guard = adapter(device, "")
-    assert REJECTED in refusal(guard, device)
+    assert refusal(guard, device) == "ctx.credentials credential field could not be read"
     device.type_secret.assert_not_awaited()
     device.type.assert_not_awaited()
 
@@ -300,7 +307,7 @@ handler = Collect()
 logging.getLogger().addHandler(handler)  # attached after the run started
 try:
     await ctx.device.type("control-secret-value")
-    await ctx.vault.type_field(ctx.device, "password")
+    await type_credential(ctx.device, ctx.vault, "password")
 finally:
     logging.getLogger().removeHandler(handler)
 print(any("control-secret-value" in line for line in records))
@@ -336,14 +343,45 @@ def test_the_adapter_keeps_a_chatty_driver_from_logging_the_value(monkeypatch, c
     caplog.set_level(logging.DEBUG)
     device = mock_device()
 
-    async def chatty(secret: Secret) -> None:
+    async def chatty(secret: Secret, **kwargs: Any) -> None:
         for name in names:
             logging.getLogger(name).debug("request body %s", secret.reveal())
 
     device.type_secret.side_effect = chatty
-    asyncio.run(adapter(device).type_field(device, "password"))
+    asyncio.run(type_credential(device, adapter(device), "password"))
     assert PASSWORD not in caplog.text
     assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)
+
+
+def test_the_slot_gate_reads_the_first_screen_under_quiet_logs(monkeypatch, caplog):
+    import logging
+
+    logger = logging.getLogger("mobilerun_sdk.ui")
+    monkeypatch.setattr(logger, "level", logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+    reads = []
+
+    def chatty(package: str) -> AsyncMock:
+        device = mock_device(package=package)
+        screen = device.observe.return_value
+
+        async def observe(**kwargs: Any) -> Any:
+            reads.append(kwargs)
+            logger.debug("ui tree read %s: screen-text-marker", len(reads))
+            return screen
+
+        device.observe.side_effect = observe
+        return device
+
+    device = chatty("com.example")
+    asyncio.run(type_credential(device, adapter(device), "password"))
+    assert len(reads) == 2
+    other = chatty("com.other")
+    assert NOT_FOREGROUND in refusal(adapter(other), other)
+    assert "screen-text-marker" not in caplog.text
+    logger.debug("after-marker")
+    assert "after-marker" in caplog.text
+    assert logger.level == logging.DEBUG
 
 
 # Core's approval gate: the factory Functions builds approves `tap_element` and nothing else
@@ -365,14 +403,14 @@ except HitlDenied as denied:
 
 
 def test_tap_element_is_approved_through_the_functions_built_factory(cloud_phone, run_script):
-    result = run_script(source("device: AsyncDevice", TAP_ELEMENT_BODY), extra_args=CLI)
+    result = run_script(source("device: Device", TAP_ELEMENT_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     assert result.out == "(5, 5)\n"
     assert cloud_phone.actions("POST", "/tap") == [{"x": 5, "y": 5}]
 
 
 def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, run_script):
-    result = run_script(source("device: AsyncDevice", GATED_BODY), extra_args=CLI)
+    result = run_script(source("device: Device", GATED_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     assert result.out == (
         "device.delete_file\n"
@@ -380,7 +418,8 @@ def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, r
         "installs by app identifier (AppIdentity) without reinstall from the device owner's "
         "app library or the Mobilerun store are approved\n"
     )
-    assert [method for method, _, _ in cloud_phone.requests] == ["GET", "GET"]  # connect only
+    # Eager inventory, capabilities and state; no write.
+    assert [method for method, _, _ in cloud_phone.requests] == ["GET"] * 3
 
 
 # B1: a real core handle whose backend has no protected input
@@ -407,13 +446,13 @@ class RawDriver:
 
 def test_a_backend_without_protected_input_is_refused_with_zero_raw_writes():
     driver = RawDriver()
-    device = AsyncDevice.from_driver(driver, platform_hint="android")
+    device = __import__("mobilerun_core").DriverDevice.from_driver(driver, platform_hint="android")
     guard = adapter(device)
 
     async def attempt() -> None:
         observation = await device.observe(screenshot=False)  # package and focus are valid
         assert observation.phone_state.package_name == PACKAGE
-        await guard.type_field(device, "password")
+        await type_credential(device, guard, "password")
 
     with pytest.raises(NotAvailableError) as refused:
         asyncio.run(attempt())
@@ -424,7 +463,7 @@ def test_a_backend_without_protected_input_is_refused_with_zero_raw_writes():
 # B2: Core's public action hooks see masked arguments; a failing hook leaks nothing
 
 HOOK_BODY = """
-from mobilerun_functions import NotAvailableError
+from mobilerun_functions import NotAvailableError, type_credential, ref, wait_or_stop
 seen = []
 
 async def before(device, call):
@@ -438,7 +477,7 @@ async def after(device, event):
 
 async with ctx.device.use_action_hooks(before=before, after=after):
     try:
-        await ctx.vault.type_field(ctx.device, "password")
+        await type_credential(ctx.device, ctx.vault, "password")
     except NotAvailableError as exc:
         print("refused", exc, exc.__cause__, exc.__context__)
 print(seen)
@@ -469,35 +508,45 @@ def test_action_hooks_see_a_masked_secret_and_failures_stay_safe(
     assert [logging.getLogger(name).level for name in names] == [logging.DEBUG] * len(names)
 
 
-def test_overlapping_field_reads_restore_debug_only_after_both_finish(monkeypatch):
+def test_overlapping_field_reads_keep_sdk_debug_logs_quiet_and_levels_untouched(monkeypatch):
     import logging
 
     logger = logging.getLogger("mobilerun_sdk")
     monkeypatch.setattr(logger, "level", logging.DEBUG)
+    seen = []
 
+    class Collect(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    handler = Collect(logging.DEBUG)
+    logger.addHandler(handler)
     device = mock_device()
+    login = adapter(device)
 
     async def exercise():
         both_typing = asyncio.Event()
         first_done = asyncio.Event()
-        levels = []
 
-        async def type_secret(secret):
+        async def type_secret(secret, **kwargs):
+            logger.debug("body %s", secret.reveal())
             if device.type_secret.await_count == 1:
                 await both_typing.wait()
                 return
             both_typing.set()
             await first_done.wait()
-            levels.append(logger.getEffectiveLevel())
+            logger.debug("second body %s", secret.reveal())
 
         device.type_secret.side_effect = type_secret
-        login = adapter(device)
-        first = asyncio.create_task(login.type_field(device, "password"))
-        second = asyncio.create_task(login.type_field(device, "password"))
+        first = asyncio.create_task(type_credential(device, login, "password"))
+        second = asyncio.create_task(type_credential(device, login, "password"))
         await first
         first_done.set()
         await second
-        return levels
 
-    assert asyncio.run(exercise()) == [logging.INFO]
+    try:
+        asyncio.run(exercise())
+    finally:
+        logger.removeHandler(handler)
+    assert seen == []
     assert logger.level == logging.DEBUG

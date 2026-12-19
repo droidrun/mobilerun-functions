@@ -6,18 +6,30 @@ import json
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from mobilerun_core.domains import interface_of
+
 from ..api.errors import NotAvailableError, RunnerFault
-from ..mailboxes.port import Mailbox
 from ..script.entry import EntryPoint
 
 
 class Selection(NamedTuple):
-    refs: list[str]
+    """The ids selected for one slot; `file` is a local credentials file."""
+
+    ids: list[str]
     file: Path | None = None
 
 
 def _reference(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _slot_ids(value: Any, many: bool) -> list[str] | None:
+    entries = value if many else [value]
+    if not isinstance(entries, list):
+        return None
+    if not all(_reference(entry) for entry in entries):
+        return None
+    return list(entries)
 
 
 def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str, Selection]:
@@ -66,11 +78,10 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
             value = value[key]
         if not singular:
             raise RunnerFault(invalid)
-        refs = value if item.many else [value]
-        valid = isinstance(refs, list) and all(_reference(ref) for ref in refs)
-        if not valid:
+        ids = _slot_ids(value, item.many)
+        if ids is None:
             raise RunnerFault(invalid)
-        result[name] = Selection(refs, file)
+        result[name] = Selection(ids, file)
     return result
 
 
@@ -79,7 +90,7 @@ def check_bound(entry: EntryPoint, ports: frozenset[str], bindings: dict[str, Se
         skip = item.name in ports or not item.singular or item.name in bindings
         if skip:
             continue
-        ref = "MAILBOX_ID" if item.interface is Mailbox else "ACCOUNT_NAME"
+        ref = f"{interface_of(item.interface).kind.upper()}_ID"
         if item.many:
             ref = f"[{ref}]"
         raise NotAvailableError(item.name, f"add '{item.name}: {ref}' to --bindings-file")

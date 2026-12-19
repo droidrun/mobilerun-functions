@@ -12,9 +12,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
-from mobilerun_functions import MailboxInfo
 from mobilerun_functions._internal import cli
-from mobilerun_functions._internal.run.bindings_file import Selection, read_bindings
+from mobilerun_functions._internal.run.bindings_file import (
+    Selection,
+    read_bindings,
+)
 from mobilerun_functions._internal.script.loader import load_script
 from mobilerun_functions.testing import (
     FakeAI,
@@ -120,7 +122,7 @@ EXPECTED_REQUIRES = {
             },
             {"name": "mailbox", "kind": "mailbox", "many": False},
         ],
-        "proxy": True,
+        "proxy": False,
         "tasks": True,
         "ai": True,
     },
@@ -176,7 +178,15 @@ class FakeMailboxes:
     """The public Mailboxes protocol has no bundled collection fake."""
 
     async def list(self):
-        return [MailboxInfo("mailbox-demo", "signup@example.test", "signup")]
+        from mobilerun_sdk.sdk import AsyncMailbox
+        from mobilerun_sdk.types.mailbox_list_response import Item
+        from test_sdk_bindings import mailbox_item
+
+        yield AsyncMailbox(
+            None,
+            "mailbox-demo",
+            Item.model_validate(mailbox_item("mailbox-demo", "signup", "signup@example.test")),
+        )
 
     async def get(self, id):
         assert id == "mailbox-demo"
@@ -260,7 +270,13 @@ def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
         {"sender": "no-reply@example.test"},
         signup=mailbox,
     )
-    assert mailbox.waits == [{"sender": "no-reply@example.test", "timeout": 60, "after": None}]
+    assert mailbox.waits == [
+        {
+            "sender": "no-reply@example.test",
+            "timeout": 60,
+            "after": __import__("mobilerun_sdk").omit,
+        }
+    ]
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"address": "signup@example.test", "code_arrived": True}
     assert "482915" not in json.dumps(envelope)
@@ -317,20 +333,28 @@ def test_private_credentials_copy_is_ignored():
         (
             "bindings",
             {
-                "credentials": Selection(["work"]),
+                "credentials": Selection(["00000000-0000-0000-0000-000000000002"]),
                 "mailbox": Selection(["00000000-0000-0000-0000-000000000001"]),
             },
         ),
         (
             "login_credential",
-            {"login": Selection(["work"], EXAMPLES / "bindings" / "../credentials.yaml")},
+            {
+                "login": Selection(
+                    ["com.example.app/work"], EXAMPLES / "bindings" / "../credentials.yaml"
+                )
+            },
         ),
-        ("signup_mailbox", {"signup": Selection(["00000000-0000-0000-0000-000000000001"])}),
+        (
+            "signup_mailbox",
+            {"signup": Selection(["00000000-0000-0000-0000-000000000001"])},
+        ),
         (
             "many_accounts",
             {
                 "accounts": Selection(
-                    ["work", "shop"], EXAMPLES / "bindings" / "../credentials.yaml"
+                    ["com.example.app/work", "com.example.app/shop"],
+                    EXAMPLES / "bindings" / "../credentials.yaml",
                 ),
                 "pool": Selection(["00000000-0000-0000-0000-000000000001"]),
             },

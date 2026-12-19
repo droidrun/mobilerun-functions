@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_serializer, field_validator
 from mobilerun_functions import (
+    ref, type_credential, wait_or_stop,
     RESULT_MAX_BYTES, STATE_MAX_BYTES, Context, Dataset, NotAvailableError, ScriptError, script,
 )
 """

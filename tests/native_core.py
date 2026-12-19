@@ -1,6 +1,6 @@
 """Real mobilerun-core 2 over a faked cloud HTTP transport.
 
-The device under test is the real `AsyncDevice` that `AsyncMobilerun.connect` returns; only the
+The device under test is the real `Device` that `AsyncMobilerun.connect` returns; only the
 HTTP exchange with the platform is faked. Payloads are the cloud JSON as sent and are checked
 against the generated SDK models, so the fake cannot drift from the contract.
 """
@@ -16,8 +16,22 @@ from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from mobilerun_sdk.types.devices.state_ui_response import StateUiResponse
 
 PACKAGE = "com.example"
+CREDENTIAL_ID = "94805d07-f463-4a2d-b84d-bc4563049fe4"
 DEVICE_ID = "dev-1"
 PNG = b"\x89PNG-placeholder"
+
+
+def spec_device(device_id=DEVICE_ID):
+    """A spec'd mock of core's device that a task run can name: it has a kind and a reference."""
+    from unittest.mock import AsyncMock
+
+    from mobilerun_core import Device
+
+    device = AsyncMock(spec=Device)
+    device.kind = "device"
+    device.device_id = device_id
+    device.id = device_id
+    return device
 
 
 def credential(package=PACKAGE, name="work", *, value=None):
@@ -26,7 +40,7 @@ def credential(package=PACKAGE, name="work", *, value=None):
 
     stored = value if value is not None else "placeholder"
     row = {
-        "id": "94805d07-f463-4a2d-b84d-bc4563049fe4", "ownerId": "org-1",
+        "id": CREDENTIAL_ID, "ownerId": "org-1",
         "createdBy": None, "userId": None, "secretPath": "vault/reference",
         "packageName": package, "credentialName": name,
         "fields": [{"fieldType": "password", "value": stored}],
@@ -137,6 +151,7 @@ class CloudPhone:
         self.platform = platform
         self.requests: list[tuple[str, str, Any]] = []  # method, path?query, JSON body
         self.keyboard_status = 200
+        self.proxy_connected: bool | None = None
         AppListResponseItem.model_validate(APP_ROW)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -148,8 +163,13 @@ class CloudPhone:
             record = {"id": DEVICE_ID, "platform": self.platform, "state": "ready"}
             return httpx.Response(200, json=record)
         if path.endswith("/capabilities"):
-            capabilities = {"capabilities": {"proxy": False}, "deviceType": "emulated"}
+            capabilities = {
+                "capabilities": {"proxy": self.proxy_connected is not None},
+                "deviceType": "emulated",
+            }
             return httpx.Response(200, json=capabilities)
+        if path.endswith("/proxy") and self.proxy_connected is not None:
+            return httpx.Response(200, json={"connected": self.proxy_connected})
         if path.endswith("/ui-state"):
             return httpx.Response(200, json=self.payload)
         if path.endswith("/screenshots"):

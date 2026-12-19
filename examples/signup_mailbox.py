@@ -31,7 +31,9 @@ class Ctx(Context):
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     try:
-        await ctx.signup.wait_for_code(sender=input.sender, timeout=60)
+        await ctx.signup.wait_for_otp(
+            **({"sender": input.sender} if input.sender is not None else {}), timeout=60,
+        )
     except TimeoutError:
         return Output(address=ctx.signup.address, code_arrived=False)
     return Output(address=ctx.signup.address, code_arrived=True)

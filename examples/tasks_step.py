@@ -15,10 +15,9 @@ python -m mobilerun_functions run examples/tasks_step.py \
 Bindings: none.
 """
 
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
-from mobilerun_functions import Context, Tasks, script
+from mobilerun_functions import Context, Device, Tasks, script, wait_or_stop
 
 
 class Input(BaseModel):
@@ -34,19 +33,21 @@ class Output(BaseModel):
 
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
     tasks: Tasks
 
 
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     await ctx.device.start_app(input.package)
-    result = await ctx.tasks.run(
-        "Check whether the screen shows a signed-in account; do not change anything.",
-        device=ctx.device,
-        output=Check,
+    result = await wait_or_stop(await ctx.tasks.run(
+        task="Check whether the screen shows a signed-in account; do not change anything.",
+        device_id=ctx.device.id,
+        output_schema=Check,
         max_steps=5,
-    )
+    ))
     return Output(
-        signed_in=result.success and result.output is not None and result.output.signed_in
+        signed_in=result.status == "completed"
+        and result.output is not None
+        and Check.model_validate(result.output).signed_in
     )
