@@ -22,8 +22,8 @@ from mobilerun_sdk.sdk import AsyncMailbox
 from native_core import FOCUSED_FIELD, local_payload, phone_state, real_observation
 
 from mobilerun_functions import NotAvailableError, type_credential
-from mobilerun_functions._internal.runtime.bindings import bind, bind_collection
-from mobilerun_functions._internal.runtime.common import LoopOwner
+from mobilerun_functions._internal.bindings import bind, bind_collection
+from mobilerun_functions._internal.common import LoopOwner
 
 FOREGROUND_OTHER = "the credential's package is not in the foreground; open it first"
 

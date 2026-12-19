@@ -20,14 +20,14 @@ from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
 from test_bindings import source
 
 from mobilerun_functions import Context, EntryPointError, NotAvailableError, RunInfo
-from mobilerun_functions._internal.runtime.device import (
-    connect_device,
-    device_gate,
-)
-from mobilerun_functions._internal.runtime.run.connection import (
+from mobilerun_functions._internal.connection import (
     API_BASE_URL_ENV,
     API_KEY_ENV,
     Connection,
+)
+from mobilerun_functions._internal.device import (
+    connect_device,
+    device_gate,
 )
 from mobilerun_functions.testing import run_script as run_with_ports
 
@@ -156,9 +156,8 @@ class FakeCore:
         self.factory = Devices
 
     def install(self, monkeypatch, *, client=True):
-        from mobilerun_core.local import devices
         monkeypatch.setattr("mobilerun_core.domains.CloudDevices", self.factory)
-        monkeypatch.setattr(devices, "LocalDevices", self.factory)
+        monkeypatch.setattr("mobilerun_core.LocalDevices", self.factory)
         if client:
             monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", self.client)
 
@@ -601,8 +600,8 @@ def test_a_local_factory_is_closed_on_the_runner_loop_after_the_run(
 def test_a_file_credential_and_its_wrapper_hide_values_in_repr(tmp_path):
     from mobilerun_core.domains import FileCredentials
 
-    from mobilerun_functions._internal.runtime.bindings import bind_collection
-    from mobilerun_functions._internal.runtime.common import LoopOwner
+    from mobilerun_functions._internal.bindings import bind_collection
+    from mobilerun_functions._internal.common import LoopOwner
 
     path = tmp_path / "credentials.yaml"
     value = "synthetic-credential-for-repr-check"

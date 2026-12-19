@@ -111,7 +111,8 @@ def test_top_level_package_layout():
 def test_internal_holds_only_the_runtime():
     internal = Path(mobilerun_functions.__file__).parent / "_internal"
     assert {item.name for item in internal.iterdir() if item.name != "__pycache__"} == {
-        "__init__.py", "runtime",
+        "__init__.py", "ai.py", "api", "bindings.py", "cli.py", "common.py", "connection.py",
+        "constants.py", "device.py", "files", "io.py", "run", "script", "tasks.py",
     }
 
 

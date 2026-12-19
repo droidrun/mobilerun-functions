@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...._version import SDK_VERSION
+from ..._version import SDK_VERSION
 from ..api.schema import dataset_key, model_schema
 from .check import RETURN_ANNOTATION_MISSING, Issue
 from .declarations import requirements

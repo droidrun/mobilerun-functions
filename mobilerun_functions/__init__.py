@@ -20,10 +20,10 @@ from mobilerun_core.domains import (
     wait_or_stop,
 )
 
-from ._internal.runtime.ai import AI
-from ._internal.runtime.api.binding import binding
-from ._internal.runtime.api.context import Context, Log, RunInfo, State
-from ._internal.runtime.api.errors import (
+from ._internal.ai import AI
+from ._internal.api.binding import binding
+from ._internal.api.context import Context, Log, RunInfo, State
+from ._internal.api.errors import (
     RESERVED_ERROR_CODES,
     ArtifactFileExpiredError,
     ArtifactFileNotEligibleError,
@@ -49,13 +49,13 @@ from ._internal.runtime.api.errors import (
     UploadMismatchError,
     UploadUnavailableError,
 )
-from ._internal.runtime.api.schema import ALLOWED_FORMATS
-from ._internal.runtime.bindings import type_credential
-from ._internal.runtime.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
-from ._internal.runtime.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
-from ._internal.runtime.files.local import LocalArtifacts, LocalFiles, RecordedUpload
-from ._internal.runtime.files.port import ArtifactRef, File, RunArtifacts, RunFiles
-from ._internal.runtime.script.entry import script
+from ._internal.api.schema import ALLOWED_FORMATS
+from ._internal.bindings import type_credential
+from ._internal.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
+from ._internal.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
+from ._internal.files.local import LocalArtifacts, LocalFiles, RecordedUpload
+from ._internal.files.port import ArtifactRef, File, RunArtifacts, RunFiles
+from ._internal.script.entry import script
 from ._version import SDK_VERSION as __version__
 
 __all__ = [

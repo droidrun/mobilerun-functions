@@ -6,6 +6,7 @@ import asyncio
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
+from mobilerun_core import CloudLifecycleError
 from mobilerun_core.domains import (
     Credential,
     FileCredentials,
@@ -17,8 +18,7 @@ from mobilerun_core.domains import (
     ResourceNotFound,
     Tasks,
 )
-from mobilerun_core.errors.cloud import CloudRequestError
-from mobilerun_core.errors.phones import CloudLifecycleError
+from mobilerun_core.errors import CloudRequestError
 from mobilerun_sdk import APIStatusError, NotFoundError
 from mobilerun_sdk.sdk import (
     AsyncConnectProxyManager,
@@ -33,12 +33,12 @@ from ..api.context import Context, DeviceTarget, RunInfo
 from ..api.errors import NotAvailableError
 from ..bindings import bind, bind_collection
 from ..common import LoopOwner
+from ..connection import Connection
 from ..device import connect_device
 from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
 from ..tasks import RunTasks
 from .bindings_file import Selection, check_bound
-from .connection import Connection
 
 if TYPE_CHECKING:
     from mobilerun_core import Device

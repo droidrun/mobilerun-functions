@@ -39,8 +39,8 @@ from test_bindings import source
 from test_device import FakeCore
 
 from mobilerun_functions import NotAvailableError, ref, wait_or_stop
-from mobilerun_functions._internal.runtime.bindings import bind_collection
-from mobilerun_functions._internal.runtime.common import LoopOwner
+from mobilerun_functions._internal.bindings import bind_collection
+from mobilerun_functions._internal.common import LoopOwner
 
 
 @pytest.fixture
@@ -748,7 +748,7 @@ def test_platform_other_task_errors_are_not_reported_as_unavailable(platform, ru
 def test_platform_task_deadline_spans_polling_and_cancels_the_run_task(monkeypatch):
     import importlib
 
-    from mobilerun_functions._internal.runtime.tasks import RunTasks
+    from mobilerun_functions._internal.tasks import RunTasks
 
     monkeypatch.setattr(
         importlib.import_module("mobilerun_core.domains.tasks.wait_or_stop"),
@@ -985,7 +985,7 @@ def test_ai_openai_names_the_extra_when_it_is_missing(sdk, monkeypatch, run_scri
 
 
 def test_ai_adapter_repr_hides_the_key():
-    from mobilerun_functions._internal.runtime.ai import AIAdapter
+    from mobilerun_functions._internal.ai import AIAdapter
 
     text = repr(AIAdapter("https://api.example.test/v1", "secret-key"))
     assert "secret-key" not in text
@@ -1634,7 +1634,7 @@ def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
         raise DisplayError("mailbox", "resource is unavailable")
 
     monkeypatch.setattr(
-        "mobilerun_functions._internal.runtime.bindings.BoundCollection.get", unavailable
+        "mobilerun_functions._internal.bindings.BoundCollection.get", unavailable
     )
     result = run_script(
         source("signup: Mailbox", 'print("MAIN")'), bindings={"signup": MAILBOX_ID},
@@ -1648,7 +1648,7 @@ def test_slot_error_uses_structured_reason(sdk, monkeypatch, run_script):
 @pytest.mark.parametrize("segment", ["", ".", ".."])
 def test_api_path_refuses_non_resource_segments(segment):
     from mobilerun_functions import NotAvailableError
-    from mobilerun_functions._internal.runtime.common import api_path
+    from mobilerun_functions._internal.common import api_path
 
     with pytest.raises(
         NotAvailableError, match="ctx.tasks run or task id is not a valid path segment"
@@ -1657,7 +1657,7 @@ def test_api_path_refuses_non_resource_segments(segment):
 
 
 def test_api_path_escapes_slashes():
-    from mobilerun_functions._internal.runtime.common import api_path
+    from mobilerun_functions._internal.common import api_path
 
     path = api_path("/tasks/{id}", member="tasks", what="run or task id", id="a/b")
     assert path == "/tasks/a%2Fb"
@@ -2160,9 +2160,9 @@ def test_two_packages_with_the_same_credential_name_round_trip_by_owner_uuid(sdk
 def test_public_task_deadline_stops_the_started_task(monkeypatch):
     import importlib
 
-    from mobilerun_functions._internal.runtime.api.context import RunInfo
-    from mobilerun_functions._internal.runtime.run.connection import Connection
-    from mobilerun_functions._internal.runtime.run.resolution import _tasks
+    from mobilerun_functions._internal.api.context import RunInfo
+    from mobilerun_functions._internal.connection import Connection
+    from mobilerun_functions._internal.run.resolution import _tasks
 
     monkeypatch.setattr(
         importlib.import_module("mobilerun_core.domains.tasks.wait_or_stop"),
@@ -2198,7 +2198,7 @@ def test_public_task_deadline_stops_the_started_task(monkeypatch):
 def test_bound_held_credential_uses_owner_loop_and_protected_input(core):
     from mobilerun_core.domains import DictCredentials, masking_secrets, type_credential
 
-    from mobilerun_functions._internal.runtime.bindings import bind
+    from mobilerun_functions._internal.bindings import bind
 
     focus_device(core)
     secret = Secret("synthetic")
@@ -2249,7 +2249,7 @@ def test_listed_credentials_keep_run_device_and_package_guards(
 def test_hosted_task_wait_failure_uses_the_sdk_exception_and_status():
     from mobilerun_sdk.sdk import WaitFailureError
 
-    from mobilerun_functions._internal.runtime.tasks import RunTasks
+    from mobilerun_functions._internal.tasks import RunTasks
 
     async def handle(request):
         return httpx.Response(200, json=run_task(
@@ -2462,10 +2462,10 @@ def test_hosted_task_collection_methods_refuse_before_io(
 def test_cancellation_during_task_cleanup_is_not_swallowed(hosted):
     from contextlib import AsyncExitStack
 
-    from mobilerun_functions._internal.runtime.api.context import RunInfo
-    from mobilerun_functions._internal.runtime.run.connection import Connection
-    from mobilerun_functions._internal.runtime.run.resolution import _tasks
-    from mobilerun_functions._internal.runtime.tasks import RunTasks
+    from mobilerun_functions._internal.api.context import RunInfo
+    from mobilerun_functions._internal.connection import Connection
+    from mobilerun_functions._internal.run.resolution import _tasks
+    from mobilerun_functions._internal.tasks import RunTasks
 
     requests = []
 
@@ -2487,8 +2487,8 @@ def test_cancellation_during_task_cleanup_is_not_swallowed(hosted):
             ))
             device = run_device()
             if hosted:
-                from mobilerun_functions._internal.runtime.bindings import bind
-                from mobilerun_functions._internal.runtime.common import LoopOwner
+                from mobilerun_functions._internal.bindings import bind
+                from mobilerun_functions._internal.common import LoopOwner
 
                 tasks = bind(RunTasks(client, device, "run-1"), LoopOwner(),
                              run_device=device, stack=stack)

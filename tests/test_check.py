@@ -6,7 +6,7 @@ import textwrap
 
 import pytest
 
-from mobilerun_functions._internal.runtime.script.check import SCRIPT_HINT
+from mobilerun_functions._internal.script.check import SCRIPT_HINT
 
 MODELS = """\
 from pydantic import BaseModel
@@ -200,7 +200,7 @@ def test_the_decorator_applied_as_a_call_is_an_entry_point(inspect_source):
 
 
 def test_the_starter_passes_with_no_warnings(tmp_path, capsys):
-    from mobilerun_functions._internal.runtime import cli
+    from mobilerun_functions._internal import cli
 
     path = tmp_path / "hello.py"
     assert cli.main(["new", str(path)]) == 0
@@ -266,8 +266,8 @@ def test_other_import_failures_have_a_line_and_no_hint(inspect_source):
 
 
 def test_unreadable_diagnostic_source_keeps_generic_failure(tmp_path):
-    from mobilerun_functions._internal.runtime.api.errors import NoEntryPointError
-    from mobilerun_functions._internal.runtime.script.check import issues_for
+    from mobilerun_functions._internal.api.errors import NoEntryPointError
+    from mobilerun_functions._internal.script.check import issues_for
 
     issues = issues_for(NoEntryPointError(), str(tmp_path / "missing.py"))
     assert [issue.code for issue in issues] == ["no_entry_point"]

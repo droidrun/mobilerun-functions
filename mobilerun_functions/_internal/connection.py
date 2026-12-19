@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-from ..api.errors import NotAvailableError
+from .api.errors import NotAvailableError
 
 # Set by the platform. The key is a placeholder; the platform attaches the real credential
 # to outbound API requests, so this package never handles a real one.

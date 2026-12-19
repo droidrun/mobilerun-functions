@@ -7,11 +7,10 @@ from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 from .api.errors import NotAvailableError
-from .run.connection import Connection
+from .connection import Connection
 
 if TYPE_CHECKING:
-    from mobilerun_core import Device
-    from mobilerun_core.config import BackendKind
+    from mobilerun_core import BackendKind, Device
 
     from .api.context import DevicePlatform, DeviceTarget
 
@@ -86,7 +85,7 @@ async def _connect_local(
         raise _missing(_LOCAL_HINT) from None
     # An explicit backend means a local run can never reach the cloud. No bearer: local
     # devices need none, and Portal tokens come from core's own environment variables.
-    from mobilerun_core.local.devices import LocalDevices
+    from mobilerun_core import LocalDevices
 
     devices = LocalDevices(hitl_gate=device_gate)
     backend = _local_backend(platform, url)

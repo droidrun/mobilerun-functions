@@ -414,8 +414,8 @@ SECOND_ID = "7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c"
 
 @pytest.fixture
 def read(tmp_path, write_script):
-    from mobilerun_functions._internal.runtime.run.bindings_file import read_bindings
-    from mobilerun_functions._internal.runtime.script.loader import load_script
+    from mobilerun_functions._internal.run.bindings_file import read_bindings
+    from mobilerun_functions._internal.script.loader import load_script
 
     def _read(mapping, *, cloud=True):
         entry = load_script(write_script(source(
@@ -431,7 +431,7 @@ def read(tmp_path, write_script):
 
 
 def test_a_plain_string_is_an_id(read):
-    from mobilerun_functions._internal.runtime.run.bindings_file import Selection
+    from mobilerun_functions._internal.run.bindings_file import Selection
 
     assert read({"one": ID, "many": [ID, SECOND_ID], "email": ID}) == {
         "one": Selection([ID]),
@@ -441,7 +441,7 @@ def test_a_plain_string_is_an_id(read):
 
 
 def test_a_local_file_binding_names_the_credential_by_its_package_name_id(read, tmp_path):
-    from mobilerun_functions._internal.runtime.run.bindings_file import Selection
+    from mobilerun_functions._internal.run.bindings_file import Selection
 
     file = tmp_path / "credentials.yaml"
     assert read({"one": {"file": str(file), "account": "app/work"}}, cloud=False) == {

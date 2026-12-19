@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ..api.errors import DatasetItemInvalidError, DatasetTooLargeError, NotAvailableError
 from ..constants import DATASET_MAX_BYTES as DATASET_MAX_BYTES
-from ..run.io import dumps_json
+from ..io import dumps_json
 from ..script.validate import revalidate, validation_details
 
 KEY_MARKER = "x-mobilerun-key"

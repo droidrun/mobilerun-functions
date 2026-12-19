@@ -19,16 +19,17 @@ from pydantic import BaseModel, ValidationError
 
 from ..api.context import Context, RunInfo
 from ..api.errors import RunnerFault as RunnerFault
+from ..connection import Connection
 from ..constants import RESULT_MAX_BYTES, STATE_MAX_BYTES
 from ..files.dataset import DatasetFile, DatasetSink
 from ..files.hosted import run_outputs
+from ..io import atomic_write_text, dumps_json, one_line
 from ..script.contract import inspect_entry
 from ..script.entry import EntryPoint
 from ..script.loader import ScriptImportError, load_script
 from ..script.validate import validation_details
 from .bindings_file import Selection, read_bindings
 from .cancellation import CANCELLED_MESSAGE, _Cancellation, _Cancelled
-from .connection import Connection
 from .envelope import (
     _echo_input,
     _failure,
@@ -37,7 +38,6 @@ from .envelope import (
     _size_failure,
     _success_envelope,
 )
-from .io import atomic_write_text, dumps_json, one_line
 from .resolution import call_bound
 from .state_file import _read_state
 
