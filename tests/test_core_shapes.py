@@ -198,8 +198,8 @@ def adapter(device: Any = None, value: str = PASSWORD) -> Any:
 
     sdk = AsyncMock(spec=AsyncMobilerun)
     sdk.credentials = AsyncMock()
-    sdk.credentials.packages.list.return_value = PackageListResponse.model_validate(
-        {"data": [credential()]}
+    sdk.credentials.packages.list.return_value = PackageListResponse.construct(
+        data=[credential()]
     )
     sdk.credentials.retrieve.return_value = CredentialRetrieveResponse.model_validate(
         {"data": credential()}
