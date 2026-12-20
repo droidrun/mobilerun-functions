@@ -2,6 +2,7 @@
 
 import ast
 import tomllib
+from importlib import import_module
 from pathlib import Path
 
 from packaging.requirements import Requirement
@@ -22,9 +23,10 @@ def _imports(tree):
     loaders = {"__import__", "import_module"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            yield from (alias.name for alias in node.names)
+            for alias in node.names:
+                yield alias.name, ()
         elif isinstance(node, ast.ImportFrom):
-            yield node.module or ""
+            yield node.module or "", node.names
             if node.module in {"importlib", "builtins"}:
                 for alias in node.names:
                     if alias.name in loaders and alias.asname:
@@ -38,16 +40,18 @@ def _imports(tree):
         args = node.args[:1] or [kw.value for kw in node.keywords if kw.arg == "name"]
         for arg in args:
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                yield arg.value
+                yield arg.value, ()
 
 
 def test_production_imports_use_only_public_core_modules():
     for path in (ROOT / "mobilerun_functions").rglob("*.py"):
-        for module in _imports(ast.parse(path.read_text())):
+        for module, members in _imports(ast.parse(path.read_text())):
             package = module.partition(".")[0]
             assert package != "mobilerun_sdk", (path, module)
             if package == "mobilerun_core":
                 assert module in PUBLIC_CORE_MODULES, (path, module)
+                for member in members:
+                    assert member.name in import_module(module).__all__, (path, module, member.name)
 
 
 def test_sdk_dependency_belongs_to_core():
@@ -57,6 +61,7 @@ def test_sdk_dependency_belongs_to_core():
         project["dependencies"],
         *project.get("optional-dependencies", {}).values(),
         *data.get("dependency-groups", {}).values(),
+        data.get("tool", {}).get("uv", {}).get("dev-dependencies", []),
         data["build-system"]["requires"],
     ]
     for group in groups:
