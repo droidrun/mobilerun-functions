@@ -13,7 +13,9 @@ Run-bound resources still accept the 0.2.0 calls `mailbox.wait_for_code()` (60 s
 and returns `ExecutionResult` with validated output. The Core contracts and their fakes
 use the new methods below. Existing `from mobilerun_core import AsyncDevice` annotations
 still work through Core's deprecated alias. Use `Device` from Functions in new scripts.
-Replace mailbox labels with explicit IDs in the bindings file.
+Local runs accept a single mailbox by `{label: signup}` and a credential by
+`{name: instagram-main}` within its declared package. A mailbox can again declare
+`binding(label="signup")`. Explicit selections override defaults. Hosted runs require IDs.
 Use the run device for proxy status. A credential list now requires async iteration.
 Protected input requires a focused field and an allowed app. If multiple credentials match,
 `type_field` refuses before reading values. Select a credential by ID and use `type_credential`.

@@ -2837,3 +2837,155 @@ def test_published_task_refuses_ungranted_options(platform, run_script, extra):
     ), extra_args=PLATFORM_ARGS)
     assert "unexpected keyword argument" in result.envelope["error"]["message"]
     assert requests == []
+
+
+def test_named_mailboxes_share_one_lookup_per_run(sdk, run_script, tmp_path):
+    responses, requests = sdk
+    first = mailbox_item(label="Work")
+    second = mailbox_item(OTHER_MAILBOX_ID)
+    responses.extend([
+        (200, mailbox_page(first, has_next=True)), (200, mailbox_page(second, page=2)),
+        (200, mailbox_response(second)),
+        (200, mailbox_page(mailbox_item())), (200, mailbox_response()),
+    ])
+    config = tmp_path / "slots.yaml"
+    config.write_text("other: {label: work}")
+    script = source(
+        'box: Mailbox = binding(label="work")\nother: Mailbox = binding(label="fallback")',
+        "print(ctx.box.id, ctx.other.id)",
+    )
+    args = ["--cloud", "--bindings-file", str(config)]
+    one = run_script(script, extra_args=args)
+    two = run_script(script, extra_args=args)
+    assert one.out == f"{OTHER_MAILBOX_ID} {OTHER_MAILBOX_ID}\n", one.err
+    assert two.out == f"{MAILBOX_ID} {MAILBOX_ID}\n", two.err
+    assert package_reads(requests) == [
+        ("GET", "/v1/mailboxes", {}), ("GET", "/v1/mailboxes", {"page": "2"}),
+        ("GET", f"/v1/mailboxes/{OTHER_MAILBOX_ID}", {}),
+        ("GET", "/v1/mailboxes", {}), ("GET", f"/v1/mailboxes/{MAILBOX_ID}", {}),
+    ]
+
+
+def test_named_credentials_use_package_metadata_and_uuid(sdk, run_script):
+    responses, requests = sdk
+    other = credential_row(SECOND_CREDENTIAL_ID, package="com.other")
+    responses.extend([
+        (200, {"data": [credential(), credential_row(SECOND_CREDENTIAL_ID, "Work")]}),
+        (200, credential_by_id(credential())),
+        (200, {"data": [other]}), (200, credential_by_id(other)),
+    ])
+    result = run_script(source(
+        VAULT + '\ncopy: Credential = binding(package="com.example")\n'
+        'other: Credential = binding(package="com.other")',
+        'print(ref(ctx.vault).id, ref(ctx.copy).id, ref(ctx.other).id)\n'
+        '    print(ctx.vault._slot.listing, hasattr(ctx.vault, "list"))',
+    ), bindings={key: {"name": "work"} for key in ("vault", "copy", "other")})
+    assert result.code == 0, result.err
+    assert result.out == f"{CREDENTIAL_ID} {CREDENTIAL_ID} {SECOND_CREDENTIAL_ID}\nNone False\n"
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}), id_read(),
+        ("GET", "/v1/credentials/packages/com.other", {"values": "false"}),
+        id_read(SECOND_CREDENTIAL_ID),
+    ]
+
+
+@pytest.mark.parametrize("rows,reason", [
+    ([credential("com.example", "Work")], "not found"),
+    ([credential(), credential_row(SECOND_CREDENTIAL_ID)], "multiple matches"),
+])
+def test_named_credential_requires_one_match(sdk, run_script, rows, reason):
+    responses, requests = sdk
+    responses.append((200, {"data": rows}))
+    result = run_script(source(VAULT, 'print("MAIN")'), bindings={"vault": {"name": "work"}})
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.vault {reason}"
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+    ]
+
+
+@pytest.mark.parametrize("status,payload,reason", [
+    (403, {"detail": "body-canary"}, "API returned 403"),
+    (200, credential_by_id(credential("com.other")), "not found"),
+    (200, credential_by_id(credential(name="renamed")), "not found"),
+    (200, credential_by_id(credential_row(SECOND_CREDENTIAL_ID)),
+     "credential not found for the declared package"),
+])
+def test_named_credential_rechecks_open(sdk, run_script, status, payload, reason):
+    responses, requests = sdk
+    responses.extend([(200, {"data": [credential()]}), (status, payload)])
+    result = run_script(source(VAULT, 'print("MAIN")'), bindings={"vault": {"name": "work"}})
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.vault {reason}"
+    assert "body-canary" not in result.err + json.dumps(result.envelope)
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}), id_read(),
+    ]
+
+
+@pytest.mark.parametrize("second,reason,count", [
+    (mailbox_page(mailbox_item(OTHER_MAILBOX_ID), page=2), "multiple matches", 2),
+    (mailbox_page(page=2), "not found", 3),
+])
+def test_label_checks_all_pages_and_returned_id(sdk, run_script, second, reason, count):
+    responses, requests = sdk
+    responses.extend([
+        (200, mailbox_page(mailbox_item(), has_next=True)), (200, second),
+        (200, mailbox_response(mailbox_item(OTHER_MAILBOX_ID))),
+    ])
+    result = run_script(source('box: Mailbox = binding(label="work")', 'print("MAIN")'))
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.box {reason}"
+    assert len(requests) == count
+
+
+@pytest.mark.parametrize("args", [[], ["--cloud"]])
+@pytest.mark.parametrize("field,bindings", [
+    ('box: Mailbox = binding(label="work")', None),
+    ("box: Mailbox", {"box": {"label": "work"}}),
+    (VAULT, {"vault": {"name": "work"}}),
+])
+def test_hosted_named_selection_stops_before_device(
+    sdk, core, monkeypatch, run_script, args, field, bindings,
+):
+    _, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    result = run_script(source("device: Device\n" + field, 'print("MAIN")'),
+                        bindings=bindings, extra_args=[*args, "--device-id", "dev-1"])
+    assert result.code == 1
+    assert "requires an explicit ID" in result.err
+    assert result.out == ""
+    assert core.connects == []
+    assert requests == []
+
+
+def test_hosted_id_overrides_label(sdk, monkeypatch, run_script):
+    responses, requests = sdk
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    responses.append((200, mailbox_response()))
+    result = run_script(source('box: Mailbox = binding(label="other")', "print(ctx.box.id)"),
+                        bindings={"box": MAILBOX_ID})
+    assert result.out == MAILBOX_ID + "\n", result.err
+    assert package_reads(requests) == [("GET", f"/v1/mailboxes/{MAILBOX_ID}", {})]
+
+
+def test_named_mailbox_denied_on_later_page_closes_client(
+    sdk, monkeypatch, run_script, caplog,
+):
+    caplog.set_level(logging.DEBUG)
+    close = AsyncMock()
+    monkeypatch.setattr(httpx.MockTransport, "aclose", close)
+    responses, requests = sdk
+    responses.extend([
+        (200, mailbox_page(mailbox_item(label="label-canary"), has_next=True)),
+        (403, {"detail": "body-canary"}),
+    ])
+    result = run_script(source("box: Mailbox", 'print("MAIN")'),
+                        bindings={"box": {"label": "label-canary"}})
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == "NotAvailableError: ctx.box API returned 403"
+    captured = result.err + json.dumps(result.envelope) + caplog.text
+    assert "canary" not in captured
+    assert MAILBOX_ID not in captured
+    assert [r.url.params.get("page") for r in requests] == [None, "2"]
+    close.assert_awaited_once()

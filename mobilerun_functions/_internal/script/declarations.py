@@ -22,7 +22,7 @@ from mobilerun_core.domains import (
 )
 
 from ..ai import AI
-from ..api.binding import Binding
+from ..api.binding import LABEL_ERROR, Binding, valid_reference
 from ..api.context import Context, RunInfo
 from ..api.errors import EntryPointError
 
@@ -116,7 +116,7 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         duplicate_resource = interface in seen and interface not in SLOTS
         if duplicate_resource:
             raise EntryPointError(f"{name}: at most one {interface.__name__} binding is allowed")
-        _validate_options(name, interface, default)
+        _validate_options(name, interface, default, many)
         seen.add(interface)
         result.append(Declaration(name, interface, default, many))
     has_device = declares_device(seen)
@@ -125,10 +125,14 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
     return tuple(result)
 
 
-def _validate_options(name: str, interface: type, options: Binding) -> None:
+def _validate_options(name: str, interface: type, options: Binding, many: bool) -> None:
+    if options.label is not None:
+        valid_label = interface is Mailbox and not many and options.package is None
+        if not valid_label:
+            raise EntryPointError(f"{name}: {LABEL_ERROR}")
+        return
     if interface in (Credential, Credentials):
-        valid_package = isinstance(options.package, str) and options.package.strip()
-        if not valid_package:
+        if not valid_reference(options.package):
             raise EntryPointError(
                 f"{name}: {'Credential' if interface is Credential else 'Credentials'} "
                 'requires binding(package="...")'

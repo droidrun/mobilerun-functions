@@ -1,6 +1,7 @@
 """Read a selected mailbox address and wait for a fresh code without returning it.
 
-Replace the sample mailbox ID with one you already own and set MOBILERUN_API_KEY.
+Set MOBILERUN_API_KEY and replace the sample ID with a mailbox you own.
+For a local run with exactly one mailbox labeled "signup", omit --bindings-file.
 
 python -m mobilerun_functions inspect examples/signup_mailbox.py
 python -m mobilerun_functions run examples/signup_mailbox.py \
@@ -12,7 +13,7 @@ Bindings: examples/bindings/signup_mailbox.yaml.
 
 from pydantic import BaseModel
 
-from mobilerun_functions import Context, Mailbox, script
+from mobilerun_functions import Context, Mailbox, binding, script
 
 
 class Input(BaseModel):
@@ -25,7 +26,7 @@ class Output(BaseModel):
 
 
 class Ctx(Context):
-    signup: Mailbox
+    signup: Mailbox = binding(label="signup")
 
 
 @script

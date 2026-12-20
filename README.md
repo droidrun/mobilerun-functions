@@ -462,13 +462,13 @@ provide no purchase, send, update, delete or device connection operations.
 #### Selecting accounts and mailboxes
 
 Use a field name for each role. Every credential field requires a package. Several roles can
-share one package. Mailbox fields take no package or label.
+share one package. A single mailbox can declare a default label.
 
 ```python
 from mobilerun_functions import Context, Credential, Credentials, Mailbox, Mailboxes, binding
 
 class Ctx(Context):
-    signup: Mailbox
+    signup: Mailbox = binding(label="signup")
     inbox_pool: list[Mailbox]
     inboxes: Mailboxes
     sender: Credential = binding(package="com.example.app")
@@ -491,14 +491,30 @@ sender: 94805d07-f463-4a2d-b84d-bc4563049fe4
 accounts: [94805d07-f463-4a2d-b84d-bc4563049fe4, 7a6b5c4d-3e2f-4a10-9b8c-7d6e5f4a3b2c]
 ```
 
-Use a mailbox ID or credential ID for one role and an ordered list for several. An empty list
-is valid. Every plain string is an **ID**; there is no lookup by name. The credential ID must be
-one the credential owner lists for the slot's package, otherwise the run fails before `main`. A script gets the selected
-credential with `ref(ctx.sender).id`. Public tasks accept SDK `credentials=[{"id": ref(ctx.sender).id}]`,
-never credential values; hosted run tasks do not accept that option yet. Locally, a missing role or list fails before `main` with the missing line.
-Before calling `main`, the runtime retrieves each selected mailbox by ID and checks each account
-against its package’s metadata using the run key. If any selection is missing or inaccessible,
-the run fails with a `NotAvailableError` naming the slot, even if the script never uses it.
+A plain string always selects an **ID**. Lists take ordered IDs and can be empty.
+The run key must have access to each resource. A credential ID must appear in the
+metadata for the declared package. Use `ref(ctx.sender).id` to get its UUID.
+Public tasks accept SDK `credentials=[{"id": ref(ctx.sender).id}]`.
+Hosted run tasks do not accept that option yet.
+
+For local runs, including `--cloud`, you can replace the two single-resource entries
+above with exact selectors. Keep the list entries as they are.
+
+```yaml
+signup: {label: signup}
+sender: {name: instagram-main}
+```
+
+The runner looks for exactly one case-sensitive match among accessible mailboxes or
+within the credential's declared package. It reads metadata only, then opens the resource
+by ID. Repeated selectors share a lookup within one run. Missing, ambiguous or inaccessible
+resources fail before `main` with a `NotAvailableError` naming the slot.
+
+Omit `signup` to use the declared default label. An explicit selection always overrides it.
+Without a default, even a single available mailbox needs a selection. On hosted runs the
+platform must supply IDs, including for fields with defaults. Hosted runs reject unresolved
+selectors before connecting a device, even with `--cloud`. Local scripts run as trusted Python.
+
 Collections load on demand and need no selection.
 Iterate `ctx.inboxes.list()` with `async for` to receive mailbox handles; metadata such as
 labels is in `box.info.label`. `await ctx.inboxes.get(box.id)` opens a mailbox by ID.

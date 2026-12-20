@@ -91,10 +91,12 @@ store: Credentials = binding(package="com.x")
     }
 
 
-def test_old_forms_have_repairs(inspect_source):
-    code, out, _ = inspect_source(source('email: Mailbox = binding(label="work")'))
-    assert code == 3
-    assert "--bindings-file" in json.loads(out)["error"]["repair"]["hint"]
+def test_label_default_keeps_the_hosted_slot_shape(inspect_source):
+    code, out, err = inspect_source(source('email: Mailbox = binding(label="work")'))
+    assert code == 0, err
+    assert json.loads(out)["requires"]["slots"] == [
+        {"name": "email", "kind": "mailbox", "many": False},
+    ]
 
 
 @pytest.mark.parametrize("signature", ["input: Input", "input: Input, ctx: Context"])
@@ -401,11 +403,19 @@ def test_relative_credentials_file_is_next_to_bindings(tmp_path, monkeypatch, ru
     assert result.out == "work\n"
 
 
-def test_binding_rejects_removed_label():
-    from mobilerun_functions import EntryPointError, binding
-
-    with pytest.raises(EntryPointError, match=r"binding\(label=\.\.\.\) was removed"):
-        binding(label="work")
+@pytest.mark.parametrize("field", [
+    'email: Mailbox = binding(label=" ")',
+    'email: Mailbox = binding(label=42)',
+    'email: Mailbox = binding(label=None)',
+    'email: Mailbox = binding(label="work", package="app")',
+    'pool: list[Mailbox] = binding(label="work")',
+    'boxes: Mailboxes = binding(label="work")',
+    'login: Credential = binding(package="app", label="work")',
+])
+def test_invalid_label_declaration(inspect_source, field):
+    code, out, _ = inspect_source(source(field))
+    assert code == 3
+    assert "single Mailbox" in json.loads(out)["error"]["message"]
 
 
 ID = "94805d07-f463-4a2d-b84d-bc4563049fe4"
@@ -454,7 +464,6 @@ def test_a_local_file_binding_names_the_credential_by_its_package_name_id(read, 
     {"one": {"id": "  "}},
     {"one": {"id": 7}},
     {"one": {"id": ID, "name": "work"}},
-    {"one": {"name": "work"}},
     {"one": [{"id": ID}]},
     {"many": {"id": ID}},
     {"many": [{"id": ID, "name": "work"}]},
@@ -468,3 +477,22 @@ def test_other_id_shapes_are_usage_errors(read, mapping):
 
     with pytest.raises(RunnerFault, match="use references only"):
         read(mapping)
+
+
+@pytest.mark.parametrize("mapping", [
+    {"one": {"name": " "}},
+    {"one": {"name": 1}},
+    {"one": {"name": "work", "file": "x", "account": "app/work"}},
+    {"one": {"label": "work"}},
+    {"email": {"name": "work"}},
+    {"email": {"label": "work", "extra": True}},
+    {"email": {"label": None}},
+    {"store": {"name": "work"}},
+    {"many": {"name": "work"}},
+    {"pool": [{"label": "work"}]},
+])
+def test_invalid_named_selection(read, mapping):
+    from mobilerun_functions import RunnerFault
+
+    with pytest.raises(RunnerFault, match="use references only"):
+        read(mapping, cloud=False)

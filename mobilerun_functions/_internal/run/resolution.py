@@ -19,15 +19,17 @@ from mobilerun_core.domains import (
     Proxy,
     ResourceNotFound,
     Tasks,
+    ref,
 )
 from mobilerun_core.domains.cloud import APIStatusError, NotFoundError
 from mobilerun_core.errors import CloudRequestError
+from mobilerun_core.utils import quiet_logs
 from pydantic import BaseModel
 
 from ..ai import AI, AIAdapter, ai_base_url
 from ..api.context import Context, DeviceTarget, RunInfo
 from ..api.errors import NotAvailableError
-from ..bindings import bind, bind_collection
+from ..bindings import BoundCollection, bind, bind_collection
 from ..common import LoopOwner
 from ..connection import Connection
 from ..device import connect_device
@@ -69,7 +71,8 @@ async def _resolve(
     client: Any = None
     device = None
     provided = ctx._provided
-    check_bound(entry, provided, bindings)
+    check_bound(entry, provided, bindings, hosted=connection.hosted)
+    resolved: dict[tuple[type, str | None, str], Any] = {}
     devices = [item for item in entry.bindings if is_device(item.interface)]
     others = [item for item in entry.bindings if not is_device(item.interface)]
     for item in (*devices, *others):
@@ -123,7 +126,13 @@ async def _resolve(
             else:
                 device = await _device(stack, ctx, connection)
                 value = device
-            if item.singular:
+            if selection.selector is not None:
+                key = (item.interface, package, selection.selector)
+                if key not in resolved:
+                    with quiet_logs():
+                        resolved[key] = await _named(value, selection.selector, member)
+                value = resolved[key]
+            elif item.singular:
                 value = await _pick(value, selection, item.many)
             setattr(ctx, item.name, value)
         except NotAvailableError as exc:
@@ -187,3 +196,29 @@ async def _pick(collection: Any, selection: Selection, many: bool) -> Any:
     if many:
         return [await collection.get(id) for id in selection.ids]
     return await collection.get(selection.ids[0])
+
+
+async def _named(collection: BoundCollection, selector: str, member: str) -> Any:
+    """Use the package listing for both name selection and UUID admission."""
+    package = collection.package_name
+    match = None
+    async for row in collection.list():
+        name = row.info.label if package is None else row.info.credential_name
+        if name != selector:
+            continue
+        if match is not None:
+            raise NotAvailableError(member, "multiple matches")
+        match = ref(row).id
+    if match is None:
+        raise NotAvailableError(member, NOT_FOUND_REASON)
+    resource = await collection.get(match)
+    if package is None:
+        # The SDK handle echoes the requested ID. Check the returned metadata.
+        data = resource.info.data
+        valid = data.id == match and data.label == selector
+    else:
+        # Core already validates the returned UUID.
+        valid = resource.package_name == package and resource.info.credential_name == selector
+    if not valid:
+        raise NotAvailableError(member, NOT_FOUND_REASON)
+    return resource

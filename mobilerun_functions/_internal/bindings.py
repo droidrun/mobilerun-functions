@@ -6,7 +6,7 @@ import asyncio
 import functools
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextlib import AsyncExitStack, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from types import MethodType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -313,7 +313,8 @@ class BoundCollection:
                 raise NotAvailableError(CREDENTIALS, NOT_FOUND)
         else:
             resource = await slot.owner.run(self._collection.get(id))
-        return _bind(resource, slot)
+        # Keep package membership rows on the collection, never on a selected handle.
+        return _bind(resource, replace(slot, listing=None))
 
 
 def bind_collection(

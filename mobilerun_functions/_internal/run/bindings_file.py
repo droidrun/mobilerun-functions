@@ -6,28 +6,29 @@ import json
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from mobilerun_core.domains import interface_of
+from mobilerun_core.domains import Credential, Mailbox, interface_of
 
+from ..api.binding import valid_reference
 from ..api.errors import NotAvailableError, RunnerFault
 from ..script.entry import EntryPoint
 
 
 class Selection(NamedTuple):
-    """The ids selected for one slot; `file` is a local credentials file."""
+    """IDs or an exact selector for one slot, optionally backed by a local credentials file."""
 
     ids: list[str]
     file: Path | None = None
+    selector: str | None = None
 
 
-def _reference(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
+_SELECTOR_KEYS: dict[type, str] = {Mailbox: "label", Credential: "name"}
 
 
 def _slot_ids(value: Any, many: bool) -> list[str] | None:
     entries = value if many else [value]
     if not isinstance(entries, list):
         return None
-    if not all(_reference(entry) for entry in entries):
+    if not all(valid_reference(entry) for entry in entries):
         return None
     return list(entries)
 
@@ -63,7 +64,14 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
         key = "accounts" if item.many else "account"
         invalid = f"invalid binding for {name}; use references only"
         if isinstance(value, dict):
-            local_source = not cloud and item.options.package and _reference(value.get("file"))
+            selector = _SELECTOR_KEYS.get(item.interface)
+            named = not item.many and selector is not None and value.keys() == {selector}
+            if named:
+                if not valid_reference(value[selector]):
+                    raise RunnerFault(invalid)
+                result[name] = Selection([], selector=value[selector])
+                continue
+            local_source = not cloud and item.options.package and valid_reference(value.get("file"))
             keys = {"file", key} if singular else {"file"}
             valid_source = local_source and value.keys() == keys
             if not valid_source:
@@ -85,10 +93,19 @@ def read_bindings(entry: EntryPoint, path: str | None, cloud: bool) -> dict[str,
     return result
 
 
-def check_bound(entry: EntryPoint, ports: frozenset[str], bindings: dict[str, Selection]) -> None:
+def check_bound(
+    entry: EntryPoint, ports: frozenset[str], bindings: dict[str, Selection], *, hosted: bool,
+) -> None:
     for item in entry.bindings:
-        skip = item.name in ports or not item.singular or item.name in bindings
+        skip = item.name in ports or not item.singular
         if skip:
+            continue
+        if item.options.label is not None:
+            bindings.setdefault(item.name, Selection([], selector=item.options.label))
+        if item.name in bindings:
+            unresolved = hosted and bindings[item.name].selector is not None
+            if unresolved:
+                raise NotAvailableError(item.name, "hosted run requires an explicit ID")
             continue
         ref = f"{interface_of(item.interface).kind.upper()}_ID"
         if item.many:
