@@ -145,8 +145,10 @@ def package_reads(requests):
 
 
 def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script, monkeypatch):
-    collection = MagicMock(wraps=Credentials)
-    monkeypatch.setattr("mobilerun_core.Credentials", collection)
+    from mobilerun_core.domains import cloud
+
+    client = MagicMock(wraps=cloud.CloudClient)
+    monkeypatch.setattr(cloud, "CloudClient", client)
     responses, requests = sdk
     responses.extend([
         (200, {"data": [credential()]}),
@@ -161,8 +163,7 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script, monk
         f'\n    print((await ctx.second.get("{CREDENTIAL_ID}")).info.credential_name)',
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
-    collection.assert_called_once()
-    assert collection.call_args.kwargs["client"].is_closed()
+    client.assert_called_once()
     assert result.out.splitlines() == ["[('work', ('password',))]", "other"]
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
@@ -264,7 +265,11 @@ def test_filtered_read_without_requested_field_is_safe(sdk, core, run_script, mi
     core.device.type_secret.assert_not_awaited()
 
 
-def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
+@pytest.mark.parametrize("wait", [
+    '(await ctx.email.wait_for_otp(sender="sender@example.test")).code',
+    'await ctx.email.wait_for_code(sender="sender@example.test")',
+])
+def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script, wait):
     responses, requests = sdk
     responses.extend([
         (200, mailbox_response()),
@@ -275,8 +280,7 @@ def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
     ])
     result = run_script(source(
         'email: Mailbox',
-        'print(ctx.email.address, (await '
-        'ctx.email.wait_for_otp(sender="sender@example.test")).code)',
+        f"print(ctx.email.address, {wait})",
     ), bindings={"email": MAILBOX_ID})
     assert result.code == 0, result.err
     assert result.out == "example@example.test 001234\n"
@@ -698,10 +702,14 @@ def test_platform_invalid_task_output_preserves_owner_status(platform, run_scrip
     ("device_lease_not_held", 409), ("tasks_not_declared", 403), ("run_not_active", 409),
     ("device_not_in_run", 422),
 ])
-def test_platform_task_refusals_become_not_available(platform, run_script, code, status):
+@pytest.mark.parametrize("call", [
+    tasks_script(),
+    source("device: Device\ntasks: Tasks", 'await ctx.tasks.run("check", device=ctx.device)'),
+])
+def test_platform_task_refusals_become_not_available(platform, run_script, code, status, call):
     responses, requests = platform
     responses.append((status, {"code": code, "message": "refused"}))
-    result = run_script(tasks_script(), extra_args=PLATFORM_ARGS)
+    result = run_script(call, extra_args=PLATFORM_ARGS)
     assert result.code == 1
     assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.tasks {code}"
     assert len(requests) == 1
@@ -2707,4 +2715,125 @@ def test_local_handle_needs_explicit_selection(kind, hint, sdk, run_script):
     assert result.envelope["error"]["message"] == (
         f"NotAvailableError: ctx.item add 'item: {hint}' to --bindings-file"
     )
+    assert requests == []
+
+
+@pytest.mark.parametrize("hosted", [True, False])
+@pytest.mark.parametrize("valid", [True, False])
+def test_published_task_call_waits_and_validates_output(platform, run_script, hosted, valid):
+    responses, requests = platform
+    fields = dict(succeeded=True, message="done", output={"answer": "yes"} if valid else {})
+    if hosted:
+        responses.extend([
+            (202, run_task()), (200, run_task("completed", taskId="task-1", **fields)),
+        ])
+    else:
+        responses.extend([TASK_DONE[0], (200, {"status": "completed", "terminal": True, **fields})])
+    result = run_script(source(
+        "device: Device\ntasks: Tasks",
+        'r = await ctx.tasks.run("check", device=ctx.device, output=A, max_steps=3, timeout=5)\n'
+        '    assert isinstance(r, ExecutionResult)\n'
+        '    print(r.task_id, r.success, r.output and r.output.answer)',
+        before="from mobilerun_functions import ExecutionResult\n"
+               "class A(BaseModel):\n    answer: str",
+    ), extra_args=PLATFORM_ARGS if hosted else ["--cloud", *PLATFORM_ARGS])
+    assert result.code == 0, result.err
+    assert result.out.strip() == ("task-1 True yes" if valid else "task-1 False None")
+    assert [r.method for r in requests] == ["POST", "GET"]
+    body = json.loads(requests[0].content)
+    assert body["maxSteps"] == 3
+    assert body.get("timeoutS") == (5 if hosted else None)
+
+
+def test_published_task_call_requires_the_run_device(platform, run_script):
+    _, requests = platform
+    result = run_script(source(
+        "device: Device\ntasks: Tasks",
+        'from copy import copy\n    await ctx.tasks.run("check", device=copy(ctx.device))',
+    ), extra_args=PLATFORM_ARGS)
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.tasks device is not the run's device"
+    )
+    assert requests == []
+
+
+def test_published_type_field_keeps_package_and_device_checks(sdk, core, run_script):
+    responses, requests = sdk
+    responses.append((200, {"data": [credential()]}))
+    foreground_device(core, "com.other")
+    result = run_script(source(
+        'device: Device\nvault: Credentials = binding(package="com.example")',
+        'await ctx.vault.type_field(ctx.device, "password", name="work")',
+    ), extra_args=CLOUD_DEVICE_ARGS)
+    assert "not in the foreground" in result.envelope["error"]["message"]
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+    ]
+    core.device.type_secret.assert_not_awaited()
+
+
+def test_published_type_field_uses_protected_input(sdk, core, run_script, caplog):
+    caplog.set_level(logging.DEBUG)
+    responses, requests = sdk
+    responses.extend([
+        (200, {"data": [credential()]}),
+        (200, {"data": credential(value="hidden-canary")}),
+    ])
+    focus_device(core)
+    result = run_script(source(
+        'device: Device\nvault: Credentials = binding(package="com.example")',
+        'await ctx.vault.type_field(ctx.device, "password")',
+    ), extra_args=CLOUD_DEVICE_ARGS)
+    assert result.code == 0, result.err
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}), field_read(),
+    ]
+    core.device.type_secret.assert_awaited_once()
+    core.device.type.assert_not_awaited()
+    captured = caplog.text + result.err + result.out + json.dumps(result.envelope)
+    assert "hidden-canary" not in captured
+
+
+@pytest.mark.parametrize("selection", ["", ', name="work"'])
+def test_type_field_refuses_ambiguous_metadata_before_read(sdk, core, run_script, selection):
+    responses, requests = sdk
+    rows = [credential_row(CREDENTIAL_ID), credential_row(SECOND_CREDENTIAL_ID)]
+    responses.append((200, {"data": rows}))
+    focus_device(core)
+    result = run_script(source(
+        'device: Device\nvault: Credentials = binding(package="com.example")',
+        f'await ctx.vault.type_field(ctx.device, "password"{selection})',
+    ), extra_args=CLOUD_DEVICE_ARGS)
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.credentials multiple credentials match the field"
+    )
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
+    ]
+    core.device.type_secret.assert_not_awaited()
+
+
+def test_published_task_deadline_cancels_once(sdk, core, monkeypatch, run_script):
+    monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
+    responses, requests = sdk
+    responses.extend([
+        (202, run_task()), (200, run_task("running")), (200, run_task("cancelling")),
+    ])
+    result = run_script(source(
+        "device: Device\ntasks: Tasks",
+        'await ctx.tasks.run("check", device=ctx.device, timeout=0.1)',
+    ), extra_args=PLATFORM_ARGS)
+    assert result.envelope["error"]["message"].startswith("TimeoutError:")
+    assert [r.method for r in requests] == ["POST", "GET", "POST"]
+    assert requests[-1].url.path.endswith("/run-task-1/cancel")
+
+
+@pytest.mark.parametrize("extra", ["extensions=[]", "extensions=()", "extra_body={}"])
+def test_published_task_refuses_ungranted_options(platform, run_script, extra):
+    _, requests = platform
+    result = run_script(source(
+        "device: Device\ntasks: Tasks",
+        f'await ctx.tasks.run("check", device=ctx.device, {extra})',
+    ), extra_args=PLATFORM_ARGS)
+    assert "unexpected keyword argument" in result.envelope["error"]["message"]
     assert requests == []

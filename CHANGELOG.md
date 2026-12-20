@@ -7,9 +7,20 @@ Cloud mailbox, credential and task resources follow the SDK contract. The runner
 credential package admission, foreground and run-device checks, quiet errors, and run-owned
 hosted task routes.
 
+Run-bound resources still accept the 0.2.0 calls `mailbox.wait_for_code()` (60 seconds),
+`credentials.type_field(device, field, name=...)` and
+`tasks.run(task, device=..., output=..., max_steps=..., timeout=...)`. The last call waits
+and returns `ExecutionResult` with validated output. The Core contracts and their fakes
+use the new methods below. For an existing script, replace Core 2's `AsyncDevice` import
+with `Device` from Functions. Replace mailbox labels with explicit IDs in the bindings file.
+Use the run device for proxy status. A credential list now requires async iteration.
+Protected input requires a focused field and an allowed app. If multiple credentials match,
+`type_field` refuses before reading values. Select a credential by ID and use `type_credential`.
+The hosted service validates the requested timeout in whole seconds.
+
 | Previous surface | Core 3 surface |
 |---|---|
-| **Breaking** · `proxy: Proxy` and `await ctx.proxy.status()` | Declare `device: Device` and call `await ctx.device.proxy_status()`. In tests, configure the device’s `proxy_status()` result. `FakeProxy` was removed. |
+| **Breaking** · `proxy: Proxy` and `await ctx.proxy.status()` | Declare `device: Device` and call `await ctx.device.proxy_status()`. The 0.2.0 `FakeProxy` was retired with device-bound `Proxy.status()`. Set `device.proxy_status.return_value` on an `AsyncMock(spec=Device)` to a Core `ProxyStatus` in tests. |
 | `AccountProxy` (preview) | `Proxy` now exports Core’s account proxy. Its `status` property describes the account resource. |
 | `AsyncDevice` | `Device` (the async core interface) |
 | `CredentialInfo`, `MailboxInfo`, `MailboxMessage` exports | SDK object metadata at `.info`; message objects from `mailbox.messages.list()` |

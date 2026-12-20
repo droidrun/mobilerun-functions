@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import AsyncIterator, Awaitable
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from uuid import uuid4
 
-from mobilerun_core.domains import Task, Tasks
+from mobilerun_core.domains import Task, Tasks, wait_or_stop
 from mobilerun_core.domains.cloud import TaskStatus, TaskStop, WaitFailureError
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from .api.errors import NotAvailableError
-from .common import api_path
+from .common import NOT_THE_RUN_DEVICE, api_path
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
@@ -125,3 +126,60 @@ class _RunTask(Task):
         )
         self._public_id = state.get("taskId") or self._public_id
         return TaskStop(cancelled=True)
+
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class ExecutionResult(BaseModel, Generic[T]):
+    success: bool
+    answer: str | None = None
+    output: T | None = None
+    steps: int | None = None
+    task_id: str | None = None
+    trajectory_path: str | None = None
+    device: str
+
+
+async def run_for_result(
+    bound: Any,
+    task: str,
+    *,
+    device: Device,
+    output: type[T] | None = None,
+    max_steps: int | None = None,
+    timeout: float | None = None,
+) -> ExecutionResult[T]:
+    """The published device-object call waits for completion on the same bound task."""
+    if device is None or device is not bound._slot.run_device:
+        raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
+    options: dict[str, Any] = {}
+    if output is not None:
+        options["output_schema"] = output.model_json_schema()
+    if max_steps is not None:
+        options["max_steps"] = max_steps
+    if isinstance(bound.__wrapped__, RunTasks):
+        if timeout is not None:
+            options["execution_timeout"] = math.ceil(timeout)
+    else:
+        options["timeout"] = TASK_START_TIMEOUT
+    handle = await bound.run(task=task, device_id=device.id, **options)
+    if timeout is None:
+        status = await wait_or_stop(handle)
+    else:
+        status = await wait_or_stop(handle, timeout=timeout)
+    success = bool(status.succeeded)
+    answer = status.message
+    parsed = None
+    has_output = output is not None and status.output is not None
+    if has_output:
+        assert output is not None
+        try:
+            parsed = output.model_validate(status.output)
+        except ValidationError:
+            success = False
+            answer = "task output does not match the output schema"
+    return ExecutionResult[T](
+        success=success, answer=answer, output=parsed, steps=status.steps,
+        task_id=handle.id, device="CloudDevice",
+    )

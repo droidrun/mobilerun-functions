@@ -7,6 +7,7 @@ import functools
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from types import MethodType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +18,7 @@ from mobilerun_core.domains import (
     Credential,
     CredentialFieldMissing,
     Interface,
+    Mailbox,
     PhoneNumber,
     Proxy,
     ResourceNotFound,
@@ -27,12 +29,13 @@ from mobilerun_core.domains import (
     require_foreground,
 )
 from mobilerun_core.domains import type_credential as core_type_credential
-from mobilerun_core.domains.cloud import TaskManager, WaitFailureError
+from mobilerun_core.domains.cloud import TaskManager, WaitFailureError, omit
 from mobilerun_core.errors import LocalValidationError
 from mobilerun_core.utils import canonical_uuid, quiet_logs
 
 from .api.errors import NotAvailableError
-from .common import NOT_THE_RUN_DEVICE, LoopOwner
+from .common import NOT_THE_RUN_DEVICE, POLL_INTERVAL, LoopOwner
+from .tasks import run_for_result
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
@@ -107,6 +110,8 @@ class _Bound:
         interface = self._interface
         if interface is None:  # Message metadata has only id and info.
             raise AttributeError(name)
+        if interface.cls is Mailbox and name == "wait_for_code":
+            return self._wait_for_code
         if name == "kind":
             return interface.kind
         if name in interface.properties:
@@ -122,6 +127,16 @@ class _Bound:
             if name == "list":
                 return self._iterate
         raise AttributeError(name)
+
+    async def _wait_for_code(
+        self, *, sender: str | None = None, timeout: float = 60, after: datetime | None = None,
+    ) -> str:
+        otp = await self.wait_for_otp(
+            sender=sender if sender is not None else omit,
+            after=after if after is not None else omit,
+            timeout=timeout, poll_interval=POLL_INTERVAL,
+        )
+        return str(otp.code)
 
     async def _iterate(self, **options: Any) -> AsyncIterator[Any]:
         for resource in await self._slot.drain(lambda: self.__wrapped__.list(**options)):
@@ -161,6 +176,9 @@ def _forward(original: Any) -> Any:
         interface = self._interface
         assert interface is not None
         starts_task = interface.cls is Tasks and name == "run"
+
+        if starts_task and "device" in kwargs:
+            return await run_for_result(self, *args, **kwargs)
 
         async def work() -> Any:
             if starts_task:
@@ -227,6 +245,22 @@ class BoundCollection:
     @property
     def package_name(self) -> str | None:
         return self._slot.package
+
+    async def type_field(self, device: Device, field: str, *, name: str | None = None) -> None:
+        if self._interface is not Credential:
+            raise AttributeError("type_field")
+        if device is None or device is not self._slot.run_device:
+            raise NotAvailableError(CREDENTIALS, NOT_THE_RUN_DEVICE)
+        matches = [
+            login async for login in self.list()
+            if name is None or login.info.credential_name == name
+            if any(row.field_type == field for row in login.info.fields)
+        ]
+        if not matches:
+            raise NotAvailableError(CREDENTIALS, "credential field not found")
+        if len(matches) > 1:
+            raise NotAvailableError(CREDENTIALS, "multiple credentials match the field")
+        await type_credential(device, matches[0], field)
 
     async def _rows(self, options: dict[str, Any]) -> list[Any]:
         slot = self._slot

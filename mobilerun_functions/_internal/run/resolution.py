@@ -67,7 +67,6 @@ async def _resolve(
     _check_local(entry, ctx, connection)
     owner = LoopOwner(asyncio.get_running_loop())
     client: Any = None
-    credentials = None
     device = None
     provided = ctx._provided
     check_bound(entry, provided, bindings)
@@ -97,12 +96,10 @@ async def _resolve(
                     CloudClient(api_key=api_key, base_url=base_url)
                 )
             if package is not None:
-                if selection.file is not None:
-                    source: Credentials = FileCredentials(selection.file)
-                else:
-                    if credentials is None:
-                        credentials = core.Credentials(client=client)
-                    source = credentials
+                source: Credentials = (
+                    FileCredentials(selection.file) if selection.file is not None
+                    else core.Credentials(client=client)
+                )
                 store = bind_collection(
                     source, Credential, owner, package=package, run_device=device,
                     local=selection.file is not None,

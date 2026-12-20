@@ -56,6 +56,7 @@ from ._internal.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, ke
 from ._internal.files.local import LocalArtifacts, LocalFiles, RecordedUpload
 from ._internal.files.port import ArtifactRef, File, RunArtifacts, RunFiles
 from ._internal.script.entry import script
+from ._internal.tasks import ExecutionResult
 from ._version import SDK_VERSION as __version__
 
 __all__ = [
@@ -79,6 +80,7 @@ __all__ = [
     "Devices",
     "ERROR_MESSAGE_MAX_CHARS",
     "EntryPointError",
+    "ExecutionResult",
     "File",
     "FileUploadError",
     "IdempotencyKeyReusedError",

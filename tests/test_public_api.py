@@ -28,6 +28,7 @@ ROOT_EXPORTS = [
     "Devices",
     "ERROR_MESSAGE_MAX_CHARS",
     "EntryPointError",
+    "ExecutionResult",
     "File",
     "FileUploadError",
     "IdempotencyKeyReusedError",
