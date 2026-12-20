@@ -11,12 +11,14 @@ Run-bound resources still accept the 0.2.0 calls `mailbox.wait_for_code()` (60 s
 `credentials.type_field(device, field, name=...)` and
 `tasks.run(task, device=..., output=..., max_steps=..., timeout=...)`. The last call waits
 and returns `ExecutionResult` with validated output. The Core contracts and their fakes
-use the new methods below. For an existing script, replace Core 2's `AsyncDevice` import
-with `Device` from Functions. Replace mailbox labels with explicit IDs in the bindings file.
+use the new methods below. Existing `from mobilerun_core import AsyncDevice` annotations
+still work through Core's deprecated alias. Use `Device` from Functions in new scripts.
+Replace mailbox labels with explicit IDs in the bindings file.
 Use the run device for proxy status. A credential list now requires async iteration.
 Protected input requires a focused field and an allowed app. If multiple credentials match,
 `type_field` refuses before reading values. Select a credential by ID and use `type_credential`.
-The hosted service validates the requested timeout in whole seconds.
+For the 0.2.0 task call, hosted runs round the requested timeout up to whole seconds.
+The runner no longer clamps it to 1–2700 seconds. The service validates the request.
 
 | Previous surface | Core 3 surface |
 |---|---|

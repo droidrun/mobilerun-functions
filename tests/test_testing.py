@@ -286,7 +286,7 @@ assert envelope["ok"] is True, envelope
 
 
 OBSERVE_SCRIPT = """
-from mobilerun_core import Device
+from mobilerun_core import {annotation}
 from pydantic import BaseModel
 from mobilerun_functions import wait_or_stop, Context, script
 class Input(BaseModel):
@@ -294,7 +294,7 @@ class Input(BaseModel):
 class Output(BaseModel):
     tapped: str
 class Ctx(Context):
-    device: Device
+    device: {annotation}
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
     observation = await ctx.device.observe(screenshot=False)
@@ -304,7 +304,8 @@ async def main(input: Input, ctx: Ctx) -> Output:
 """
 
 
-def test_a_script_reads_typed_observations_from_a_spec_mock_device(tmp_path):
+@pytest.mark.parametrize("annotation", ["Device", "AsyncDevice"])
+def test_a_script_reads_typed_observations_from_a_spec_mock_device(tmp_path, annotation):
     node = {
         "boundsInScreen": {"bottom": 10, "left": 0, "right": 10, "top": 0},
         "className": "android.widget.Button", "text": "Continue", "isClickable": True,
@@ -315,7 +316,7 @@ def test_a_script_reads_typed_observations_from_a_spec_mock_device(tmp_path):
     device = spec_device()
     device.observe.return_value = observation
     script_file = tmp_path / "observe.py"
-    script_file.write_text(OBSERVE_SCRIPT)
+    script_file.write_text(OBSERVE_SCRIPT.format(annotation=annotation))
     envelope = run_script(script_file, {}, device=device)
     assert envelope["result"] == {"tapped": "Continue"}
     device.observe.assert_awaited_once_with(screenshot=False)
