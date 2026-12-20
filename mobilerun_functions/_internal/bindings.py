@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from mobilerun_core import SecretInputRejected
 from mobilerun_core.domains import (
+    CREDENTIAL_INPUT_REJECTED,
     CloudTasks,
     Collection,
     Credential,
@@ -30,10 +31,8 @@ from mobilerun_core.domains import (
 )
 from mobilerun_core.domains import type_credential as core_type_credential
 from mobilerun_core.domains.cloud import WaitFailureError
-from mobilerun_core.domains.credentials.type_credential import REJECTED
-from mobilerun_core.errors.local import LocalValidationError
-from mobilerun_core.utils.cloud.resource_id import canonical_uuid
-from mobilerun_core.utils.quiet import quiet_logs
+from mobilerun_core.errors import LocalValidationError
+from mobilerun_core.utils import canonical_uuid, quiet_logs
 
 from .api.errors import NotAvailableError
 from .common import NOT_THE_RUN_DEVICE, LoopOwner
@@ -78,7 +77,7 @@ async def type_credential(device: Device, credential: Any, field: str) -> None:
             except SecretInputRejected:
                 raise
             except Exception:  # the driver's message may carry a secret
-                raise SecretInputRejected(REJECTED) from None
+                raise SecretInputRejected(CREDENTIAL_INPUT_REJECTED) from None
         resource = credential.__wrapped__ if isinstance(credential, _Bound) else credential
         await core_type_credential(device, resource, field)
 

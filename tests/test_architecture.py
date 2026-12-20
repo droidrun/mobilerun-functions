@@ -8,6 +8,14 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 ROOT = Path(__file__).resolve().parents[1]
+PUBLIC_CORE_MODULES = {
+    "mobilerun_core",
+    "mobilerun_core.domains",
+    "mobilerun_core.domains.cloud",
+    "mobilerun_core.errors",
+    "mobilerun_core.utils",
+    "mobilerun_core.testing",
+}
 
 
 def _imports(tree):
@@ -33,10 +41,13 @@ def _imports(tree):
                 yield arg.value
 
 
-def test_sdk_imports_belong_to_core():
+def test_production_imports_use_only_public_core_modules():
     for path in (ROOT / "mobilerun_functions").rglob("*.py"):
         for module in _imports(ast.parse(path.read_text())):
-            assert module.partition(".")[0] != "mobilerun_sdk", (path, module)
+            package = module.partition(".")[0]
+            assert package != "mobilerun_sdk", (path, module)
+            if package == "mobilerun_core":
+                assert module in PUBLIC_CORE_MODULES, (path, module)
 
 
 def test_sdk_dependency_belongs_to_core():
