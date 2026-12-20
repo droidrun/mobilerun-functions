@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from mobilerun_core import Secret
+from mobilerun_core import Credentials, Secret
 from mobilerun_core.domains import Credential, ResourceRef
 from mobilerun_core.testing import FakeCredential as CoreFakeCredential
 from mobilerun_core.testing import FakeCredentials as CoreFakeCredentials
@@ -144,7 +144,9 @@ def package_reads(requests):
     return [(r.method, r.url.path, dict(r.url.params)) for r in requests]
 
 
-def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
+def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script, monkeypatch):
+    collection = MagicMock(wraps=Credentials)
+    monkeypatch.setattr("mobilerun_core.Credentials", collection)
     responses, requests = sdk
     responses.extend([
         (200, {"data": [credential()]}),
@@ -159,6 +161,8 @@ def test_cloud_credentials_read_only_the_declared_packages(sdk, run_script):
         f'\n    print((await ctx.second.get("{CREDENTIAL_ID}")).info.credential_name)',
     ), extra_args=["--cloud"])
     assert result.code == 0, result.err
+    collection.assert_called_once()
+    assert collection.call_args.kwargs["client"].is_closed()
     assert result.out.splitlines() == ["[('work', ('password',))]", "other"]
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}),
@@ -1888,7 +1892,8 @@ def test_a_cloud_credential_ref_is_the_owners_reference(sdk):
 
     async def open_login():
         async with cloud.CloudClient(base_url="https://api.example.test/v1") as client:
-            return await credential_store(client, "com.example").get(CREDENTIAL_ID)
+            store = credential_store(Credentials(client=client), "com.example")
+            return await store.get(CREDENTIAL_ID)
 
     login = asyncio.run(open_login())
     assert package_reads(requests) == [

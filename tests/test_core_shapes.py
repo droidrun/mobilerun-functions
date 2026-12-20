@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, call
 
 import pytest
-from mobilerun_core import Device, Secret
+from mobilerun_core import Credentials, Device, Secret
 from mobilerun_core.compat.warning import MobilerunCoreDeprecationWarning
 from mobilerun_core.domains import Credential
 from native_core import (
@@ -211,7 +211,7 @@ def adapter(device: Any = None, value: str = PASSWORD) -> Any:
         {"data": credential(value=value)}
     )
     store = bind_collection(
-        sdk, Credential, LoopOwner(), package=PACKAGE,
+        Credentials(client=sdk), Credential, LoopOwner(), package=PACKAGE,
         run_device=device,
     )
     return asyncio.run(store.get(CREDENTIAL_ID))

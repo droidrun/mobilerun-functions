@@ -22,9 +22,7 @@ from mobilerun_core.domains import (
     ResourceNotFound,
     Task,
     Tasks,
-    get_credential,
     interface_of,
-    list_credentials,
     ref,
     require_foreground,
 )
@@ -236,9 +234,7 @@ class BoundCollection:
         def source() -> Any:
             if self._interface is not Credential:
                 return self._collection.list(**options)
-            if slot.local:
-                return self._collection.list(package_name=slot.package)
-            return list_credentials(self._collection, package_name=slot.package)
+            return self._collection.list(package_name=slot.package)
 
         try:
             return await slot.drain(source)
@@ -274,9 +270,7 @@ class BoundCollection:
             else:
                 raise NotAvailableError(CREDENTIALS, NOT_FOUND)
             try:
-                work = (self._collection.get(wanted) if slot.local
-                        else get_credential(self._collection, wanted))
-                resource = await slot.owner.run(work)
+                resource = await slot.owner.run(self._collection.get(wanted))
             except ResourceNotFound:
                 raise NotAvailableError(CREDENTIALS, NOT_FOUND) from None
             except LocalValidationError as exc:
