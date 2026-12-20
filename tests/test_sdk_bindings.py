@@ -2906,37 +2906,55 @@ def test_named_credential_requires_one_match(sdk, run_script, rows, reason):
 
 @pytest.mark.parametrize("status,payload,reason", [
     (403, {"detail": "body-canary"}, "API returned 403"),
-    (200, credential_by_id(credential("com.other")), "not found"),
+    (200, credential_by_id(credential("com.other", "name-canary")), "not found"),
     (200, credential_by_id(credential(name="renamed")), "not found"),
-    (200, credential_by_id(credential_row(SECOND_CREDENTIAL_ID)),
+    (200, credential_by_id(credential_row(SECOND_CREDENTIAL_ID, "name-canary")),
      "credential not found for the declared package"),
 ])
-def test_named_credential_rechecks_open(sdk, run_script, status, payload, reason):
+def test_named_credential_rechecks_open(sdk, run_script, caplog, status, payload, reason):
+    caplog.set_level(logging.DEBUG)
     responses, requests = sdk
-    responses.extend([(200, {"data": [credential()]}), (status, payload)])
-    result = run_script(source(VAULT, 'print("MAIN")'), bindings={"vault": {"name": "work"}})
+    responses.extend([(200, {"data": [credential(name="name-canary")]}), (status, payload)])
+    result = run_script(source(VAULT, 'print("MAIN")'),
+                        bindings={"vault": {"name": "name-canary"}})
     assert result.out == ""
     assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.vault {reason}"
-    assert "body-canary" not in result.err + json.dumps(result.envelope)
+    captured = result.err + json.dumps(result.envelope) + caplog.text
+    assert "canary" not in captured
+    assert CREDENTIAL_ID not in captured
     assert package_reads(requests) == [
         ("GET", "/v1/credentials/packages/com.example", {"values": "false"}), id_read(),
     ]
 
 
-@pytest.mark.parametrize("second,reason,count", [
-    (mailbox_page(mailbox_item(OTHER_MAILBOX_ID), page=2), "multiple matches", 2),
-    (mailbox_page(page=2), "not found", 3),
+def test_missing_label_never_opens_the_only_mailbox(sdk, run_script):
+    responses, requests = sdk
+    responses.append((200, mailbox_page(mailbox_item(label="Work"))))
+    result = run_script(source('box: Mailbox = binding(label="work")', 'print("MAIN")'))
+    assert result.code == 1
+    assert result.out == ""
+    assert result.envelope["error"]["message"] == "NotAvailableError: ctx.box not found"
+    assert package_reads(requests) == [("GET", "/v1/mailboxes", {})]
+
+
+@pytest.mark.parametrize("second,opened,reason,paths", [
+    (mailbox_page(mailbox_item(OTHER_MAILBOX_ID), page=2), mailbox_item(), "multiple matches", []),
+    (mailbox_page(page=2), mailbox_item(OTHER_MAILBOX_ID), "not found",
+     [f"/v1/mailboxes/{MAILBOX_ID}"]),
+    (mailbox_page(page=2), mailbox_item(label="renamed"), "not found",
+     [f"/v1/mailboxes/{MAILBOX_ID}"]),
 ])
-def test_label_checks_all_pages_and_returned_id(sdk, run_script, second, reason, count):
+def test_label_checks_all_pages_and_returned_id(sdk, run_script, second, opened, reason, paths):
     responses, requests = sdk
     responses.extend([
         (200, mailbox_page(mailbox_item(), has_next=True)), (200, second),
-        (200, mailbox_response(mailbox_item(OTHER_MAILBOX_ID))),
+        (200, mailbox_response(opened)),
     ])
     result = run_script(source('box: Mailbox = binding(label="work")', 'print("MAIN")'))
+    assert result.code == 1
     assert result.out == ""
     assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.box {reason}"
-    assert len(requests) == count
+    assert [r.url.path for r in requests] == ["/v1/mailboxes", "/v1/mailboxes", *paths]
 
 
 @pytest.mark.parametrize("args", [[], ["--cloud"]])

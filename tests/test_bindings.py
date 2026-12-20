@@ -487,8 +487,12 @@ def test_other_id_shapes_are_usage_errors(read, mapping):
     {"email": {"name": "work"}},
     {"email": {"label": "work", "extra": True}},
     {"email": {"label": None}},
+    {"email": {"label": " "}},
+    {"email": {"label": ["work"]}},
+    {"email": {"label": 1}},
     {"store": {"name": "work"}},
     {"many": {"name": "work"}},
+    {"pool": {"label": "work"}},
     {"pool": [{"label": "work"}]},
 ])
 def test_invalid_named_selection(read, mapping):
