@@ -39,7 +39,7 @@ from test_bindings import source
 from test_device import FakeCore
 
 from mobilerun_functions import NotAvailableError, ref, wait_or_stop
-from mobilerun_functions._internal.bindings import bind_collection
+from mobilerun_functions._internal.bindings import bind, bind_collection
 from mobilerun_functions._internal.common import LoopOwner
 
 
@@ -2032,6 +2032,24 @@ def test_public_tasks_pass_core_options_through_after_the_device_check(sdk, core
     assert result.code == 0, result.err
     (post,) = [request for request in requests if request.method == "POST"]
     assert json.loads(post.content) == {"task": "tap", "deviceId": "dev-1", "vision": True}
+
+
+def test_raw_sdk_task_manager_rejects_extra_body_before_io(sdk):
+    from mobilerun_core.domains.cloud import CloudClient
+
+    _, requests = sdk
+    device = spec_device()
+
+    async def attempt():
+        async with CloudClient() as client:
+            tasks = bind(AsyncTaskManager(client), LoopOwner(), run_device=device)
+            with pytest.raises(NotAvailableError, match="extra_body is not supported"):
+                await tasks.run(
+                    task="tap", device_id=device.id, extra_body={"deviceId": "another-device"}
+                )
+
+    asyncio.run(attempt())
+    assert requests == []
 
 
 def test_local_task_rejects_extra_body_before_io(sdk, core, run_script):

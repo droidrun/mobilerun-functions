@@ -105,12 +105,12 @@ async def _connect_cloud(
 ) -> Device:
     if not device_id:
         raise _missing("is not available: this run has no device")
-    from mobilerun_core.domains import CloudDevices
+    from mobilerun_core import Devices
     from mobilerun_core.domains.cloud import CloudClient
 
     base_url, api_key = connection.require_cloud("device")
     client = await stack.enter_async_context(CloudClient(api_key=api_key, base_url=base_url))
-    device = await CloudDevices(client=client, hitl_gate=device_gate).get(device_id)
+    device = await Devices(client=client, hitl_gate=device_gate).get(device_id)
     stack.push_async_callback(device.aclose)
     await device.observe(screenshot=False)
     return device

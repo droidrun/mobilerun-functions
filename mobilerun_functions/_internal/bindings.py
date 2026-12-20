@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 from mobilerun_core import SecretInputRejected
 from mobilerun_core.domains import (
     CREDENTIAL_INPUT_REJECTED,
-    CloudTasks,
     Collection,
     Credential,
     CredentialFieldMissing,
@@ -30,7 +29,7 @@ from mobilerun_core.domains import (
     require_foreground,
 )
 from mobilerun_core.domains import type_credential as core_type_credential
-from mobilerun_core.domains.cloud import WaitFailureError
+from mobilerun_core.domains.cloud import TaskManager, WaitFailureError
 from mobilerun_core.errors import LocalValidationError
 from mobilerun_core.utils import canonical_uuid, quiet_logs
 
@@ -171,7 +170,7 @@ def _forward(original: Any) -> Any:
                     raise NotAvailableError("tasks", NOT_THE_RUN_DEVICE)
                 # SDK body extras can replace the checked deviceId during serialization.
                 if kwargs.get("extra_body") is not None and isinstance(
-                    self.__wrapped__, CloudTasks
+                    self.__wrapped__, TaskManager
                 ):
                     raise NotAvailableError("tasks", "extra_body is not supported")
             return await getattr(self.__wrapped__, name)(*args, **kwargs)

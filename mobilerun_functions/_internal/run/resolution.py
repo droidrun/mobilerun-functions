@@ -6,12 +6,9 @@ import asyncio
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
+import mobilerun_core as core
 from mobilerun_core import CloudLifecycleError
 from mobilerun_core.domains import (
-    CloudMailboxes,
-    CloudPhoneNumbers,
-    CloudProxies,
-    CloudTasks,
     Credential,
     FileCredentials,
     Mailbox,
@@ -111,11 +108,11 @@ async def _resolve(
                     # Even an empty local list validates its credentials file.
                     [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
-                value = bind_collection(CloudMailboxes(client), Mailbox, owner)
+                value = bind_collection(core.Mailboxes(client=client), Mailbox, owner)
             elif item.interface in (Proxy, Proxies):
-                value = bind_collection(CloudProxies(client), Proxy, owner)
+                value = bind_collection(core.Proxies(client=client), Proxy, owner)
             elif item.interface in (PhoneNumber, PhoneNumbers):
-                value = bind_collection(CloudPhoneNumbers(client), PhoneNumber, owner)
+                value = bind_collection(core.PhoneNumbers(client=client), PhoneNumber, owner)
             elif item.interface is Tasks:
                 assert device is not None
                 value = _tasks(client, device, ctx.run, connection, owner=owner, stack=stack)
@@ -153,7 +150,7 @@ def _tasks(
     *, owner: LoopOwner | None = None, stack: AsyncExitStack | None = None,
 ) -> Any:
     tasks = (
-        RunTasks(client, device, run.run_id) if connection.platform else CloudTasks(client)
+        RunTasks(client, device, run.run_id) if connection.platform else core.Tasks(client=client)
     )
     return bind(tasks, owner or LoopOwner(asyncio.get_running_loop()),
                 run_device=device, stack=stack)

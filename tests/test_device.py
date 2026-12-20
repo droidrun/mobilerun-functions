@@ -156,7 +156,7 @@ class FakeCore:
         self.factory = Devices
 
     def install(self, monkeypatch, *, client=True):
-        monkeypatch.setattr("mobilerun_core.domains.CloudDevices", self.factory)
+        monkeypatch.setattr("mobilerun_core.Devices", self.factory)
         monkeypatch.setattr("mobilerun_core.LocalDevices", self.factory)
         if client:
             monkeypatch.setattr("mobilerun_core.domains.cloud.CloudClient", self.client)
