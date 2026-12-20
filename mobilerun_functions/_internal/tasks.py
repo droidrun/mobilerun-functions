@@ -9,9 +9,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from mobilerun_core.domains import Task, Tasks
-from mobilerun_sdk.sdk import WaitFailureError
-from mobilerun_sdk.types.task_get_status_response import TaskGetStatusResponse
-from mobilerun_sdk.types.task_stop_response import TaskStopResponse
+from mobilerun_core.domains.cloud import TaskStatus, TaskStop, WaitFailureError
 from pydantic import BaseModel
 
 from .api.errors import NotAvailableError
@@ -74,7 +72,7 @@ class RunTasks(Tasks):
         raise NotAvailableError("tasks", "hosted run tasks do not support get")
 
     async def _call(self, request: Awaitable[Any]) -> dict[str, Any]:
-        from mobilerun_sdk import APIStatusError
+        from mobilerun_core.domains.cloud import APIStatusError
 
         try:
             response = await request
@@ -102,7 +100,7 @@ class _RunTask(Task):
 
     async def wait(
         self, *, timeout: float = 600, poll_interval: float = 1,
-    ) -> TaskGetStatusResponse:
+    ) -> TaskStatus:
         async with asyncio.timeout(timeout):
             while True:
                 state = await self._tasks._call(
@@ -110,9 +108,9 @@ class _RunTask(Task):
                 )
                 self._public_id = state.get("taskId") or self._public_id
                 if state["status"] in RUN_TASK_TERMINAL:
-                    result = TaskGetStatusResponse.model_validate({
+                    result = TaskStatus.model_validate({
                         **{field.alias or name: state.get(field.alias or name)
-                           for name, field in TaskGetStatusResponse.model_fields.items()
+                           for name, field in TaskStatus.model_fields.items()
                            if (field.alias or name) in state},
                         "terminal": True,
                     })
@@ -121,9 +119,9 @@ class _RunTask(Task):
                     return result
                 await asyncio.sleep(poll_interval)
 
-    async def stop(self) -> TaskStopResponse:
+    async def stop(self) -> TaskStop:
         state = await self._tasks._call(
             self._tasks._client.post(f"{self._path}/cancel", cast_to=object)
         )
         self._public_id = state.get("taskId") or self._public_id
-        return TaskStopResponse(cancelled=True)
+        return TaskStop(cancelled=True)

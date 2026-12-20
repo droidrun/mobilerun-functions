@@ -34,10 +34,10 @@ class RunApi:
 
     @asynccontextmanager
     async def client(self, member: str) -> AsyncIterator[Any]:
-        from mobilerun_sdk import AsyncMobilerun
+        from mobilerun_core.domains.cloud import CloudClient
 
         base_url, api_key = self._connection.require_cloud(member)
-        async with AsyncMobilerun(api_key=api_key, base_url=base_url) as client:
+        async with CloudClient(api_key=api_key, base_url=base_url) as client:
             yield client
 
     async def post(
@@ -48,7 +48,7 @@ class RunApi:
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        from mobilerun_sdk import APIStatusError
+        from mobilerun_core.domains.cloud import APIStatusError
 
         options: Any = {"headers": headers} if headers else {}
         try:

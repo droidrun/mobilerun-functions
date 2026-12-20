@@ -159,7 +159,7 @@ class FakeCore:
         monkeypatch.setattr("mobilerun_core.domains.CloudDevices", self.factory)
         monkeypatch.setattr("mobilerun_core.LocalDevices", self.factory)
         if client:
-            monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", self.client)
+            monkeypatch.setattr("mobilerun_core.domains.cloud.CloudClient", self.client)
 
 
 @pytest.fixture

@@ -60,7 +60,7 @@ def sdk(monkeypatch):
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
         )
 
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", client)
+    monkeypatch.setattr("mobilerun_core.domains.cloud.CloudClient", client)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test-key")
     monkeypatch.setenv("MOBILERUN_BASE_URL", "https://api.example.test/v1")
     monkeypatch.delenv("MOBILERUN_FUNCTIONS_ENV", raising=False)
@@ -288,7 +288,7 @@ def test_local_mailbox_reads_address_and_waits_for_otp(sdk, run_script):
 def test_local_mailbox_without_key_fails_before_main(sdk, monkeypatch, run_script):
     _, requests = sdk
     monkeypatch.delenv("MOBILERUN_API_KEY")
-    monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
+    monkeypatch.setitem(sys.modules, "mobilerun_core.domains.cloud", None)
     result = run_script(source('email: Mailbox', 'print("MAIN")'), bindings={"email": MAILBOX_ID})
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -496,7 +496,7 @@ def test_binding_api_status_error_names_field_without_body(sdk, run_script, stat
 
 def test_missing_sdk_names_binding_and_install_extra(sdk, monkeypatch, run_script):
     _, requests = sdk
-    monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
+    monkeypatch.setitem(sys.modules, "mobilerun_core.domains.cloud", None)
     result = run_script(source('inbox: Mailbox'), bindings={"inbox": MAILBOX_ID})
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
@@ -508,7 +508,7 @@ def test_missing_sdk_names_binding_and_install_extra(sdk, monkeypatch, run_scrip
 def test_local_proxy_fails_before_building_any_client(sdk, monkeypatch, run_script):
     _, requests = sdk
     built = []
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
+    monkeypatch.setattr("mobilerun_core.domains.cloud.CloudClient", lambda **kw: built.append(kw))
     result = run_script(source(
         'device: Device\nproxy: Proxy',
         'print("MAIN")',
@@ -961,7 +961,7 @@ def test_platform_ai_without_base_url_fails_before_main(sdk, monkeypatch, run_sc
 
 
 def test_ai_does_not_need_the_device_sdk(sdk, monkeypatch, run_script):
-    monkeypatch.setitem(sys.modules, "mobilerun_sdk", None)
+    monkeypatch.setitem(sys.modules, "mobilerun_core.domains.cloud", None)
     result = run_script(source("ai: AI", AI_SCRIPT))
     assert result.code == 0, result.err
 
@@ -1019,7 +1019,7 @@ def test_resources_come_from_the_declaration_not_from_input(sdk, core, run_scrip
 def test_old_proxy_declaration_cannot_infer_account_access(sdk, monkeypatch, run_script):
     _, requests = sdk
     built = []
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: built.append(kw))
+    monkeypatch.setattr("mobilerun_core.domains.cloud.CloudClient", lambda **kw: built.append(kw))
     result = run_script(
         source("device: Device\nemail: Mailbox\nproxy: Proxy", 'print("MAIN")'),
         {"proxy_id": "p1"}, bindings={"email": MAILBOX_ID}, extra_args=CLOUD_DEVICE_ARGS,
@@ -1880,15 +1880,14 @@ def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):
 
 
 def test_a_cloud_credential_ref_is_the_owners_reference(sdk):
-    import mobilerun_sdk
-    from mobilerun_core.domains import interface_of
+    from mobilerun_core.domains import cloud, interface_of
     from mobilerun_core.domains import ref as core_ref
 
     responses, requests = sdk
     responses.extend([(200, {"data": [credential()]}), (200, credential_by_id(credential()))])
 
     async def open_login():
-        async with mobilerun_sdk.AsyncMobilerun(base_url="https://api.example.test/v1") as client:
+        async with cloud.CloudClient(base_url="https://api.example.test/v1") as client:
             return await credential_store(client, "com.example").get(CREDENTIAL_ID)
 
     login = asyncio.run(open_login())
@@ -2125,7 +2124,7 @@ def test_the_sdk_client_is_closed_when_the_run_ends(monkeypatch, run_script, bod
         clients.append(built)
         return built
 
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", client)
+    monkeypatch.setattr("mobilerun_core.domains.cloud.CloudClient", client)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test-key")
     monkeypatch.setenv("MOBILERUN_BASE_URL", "https://api.example.test/v1")
     result = run_script(source("email: Mailbox", body), bindings={"email": MAILBOX_ID})

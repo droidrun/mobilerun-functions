@@ -413,7 +413,9 @@ def test_a_uuid_key_is_accepted(inspect_source):
 
 
 def test_inspect_bare_resources_reads_no_run_flag_and_needs_no_network(inspect_source, monkeypatch):
-    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", lambda **kw: pytest.fail("network"))
+    monkeypatch.setattr(
+        "mobilerun_core.domains.cloud.CloudClient", lambda **kw: pytest.fail("network")
+    )
     code, out, err = inspect_source(
         "from pydantic import BaseModel\n"
         "from mobilerun_core import Device\n"

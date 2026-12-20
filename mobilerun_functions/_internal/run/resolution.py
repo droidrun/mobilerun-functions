@@ -8,6 +8,10 @@ from typing import TYPE_CHECKING, Any
 
 from mobilerun_core import CloudLifecycleError
 from mobilerun_core.domains import (
+    CloudMailboxes,
+    CloudPhoneNumbers,
+    CloudProxies,
+    CloudTasks,
     Credential,
     FileCredentials,
     Mailbox,
@@ -18,14 +22,8 @@ from mobilerun_core.domains import (
     ResourceNotFound,
     Tasks,
 )
+from mobilerun_core.domains.cloud import APIStatusError, NotFoundError
 from mobilerun_core.errors import CloudRequestError
-from mobilerun_sdk import APIStatusError, NotFoundError
-from mobilerun_sdk.sdk import (
-    AsyncConnectProxyManager,
-    AsyncMailboxManager,
-    AsyncPhoneNumberManager,
-    AsyncTaskManager,
-)
 from pydantic import BaseModel
 
 from ..ai import AI, AIAdapter, ai_base_url
@@ -94,10 +92,10 @@ async def _resolve(
             needs_client = client is None and (remote_resource or remote_credentials)
             if needs_client:
                 base_url, api_key = connection.require_cloud(member)
-                from mobilerun_sdk import AsyncMobilerun
+                from mobilerun_core.domains.cloud import CloudClient
 
                 client = await stack.enter_async_context(
-                    AsyncMobilerun(api_key=api_key, base_url=base_url)
+                    CloudClient(api_key=api_key, base_url=base_url)
                 )
             if package is not None:
                 source = (
@@ -113,11 +111,11 @@ async def _resolve(
                     # Even an empty local list validates its credentials file.
                     [row async for row in store.list()]
             elif item.interface in MAILBOX_KINDS:
-                value = bind_collection(AsyncMailboxManager(client), Mailbox, owner)
+                value = bind_collection(CloudMailboxes(client), Mailbox, owner)
             elif item.interface in (Proxy, Proxies):
-                value = bind_collection(AsyncConnectProxyManager(client), Proxy, owner)
+                value = bind_collection(CloudProxies(client), Proxy, owner)
             elif item.interface in (PhoneNumber, PhoneNumbers):
-                value = bind_collection(AsyncPhoneNumberManager(client), PhoneNumber, owner)
+                value = bind_collection(CloudPhoneNumbers(client), PhoneNumber, owner)
             elif item.interface is Tasks:
                 assert device is not None
                 value = _tasks(client, device, ctx.run, connection, owner=owner, stack=stack)
@@ -155,7 +153,7 @@ def _tasks(
     *, owner: LoopOwner | None = None, stack: AsyncExitStack | None = None,
 ) -> Any:
     tasks = (
-        RunTasks(client, device, run.run_id) if connection.platform else AsyncTaskManager(client)
+        RunTasks(client, device, run.run_id) if connection.platform else CloudTasks(client)
     )
     return bind(tasks, owner or LoopOwner(asyncio.get_running_loop()),
                 run_device=device, stack=stack)
