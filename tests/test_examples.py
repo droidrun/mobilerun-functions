@@ -38,6 +38,15 @@ EXPECTED_REQUIRES = {
         "tasks": False,
         "ai": False,
     },
+    "create_device": {
+        "device": False,
+        "credentials": [],
+        "mailbox": False,
+        "slots": [],
+        "proxy": False,
+        "tasks": False,
+        "ai": False,
+    },
     "device_read_screen": {
         "device": True,
         "credentials": [],

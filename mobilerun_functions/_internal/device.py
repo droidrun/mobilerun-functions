@@ -11,6 +11,7 @@ from .connection import Connection
 
 if TYPE_CHECKING:
     from mobilerun_core import BackendKind, Device
+    from mobilerun_core.domains.cloud import CloudClient
 
     from .api.context import DevicePlatform, DeviceTarget
 
@@ -24,6 +25,15 @@ def _missing(reason: str) -> NotAvailableError:
     return NotAvailableError("device", reason)
 
 
+async def open_cloud_client(
+    stack: AsyncExitStack, connection: Connection, member: str
+) -> CloudClient:
+    base_url, api_key = connection.require_cloud(member)
+    from mobilerun_core.domains.cloud import CloudClient
+
+    return await stack.enter_async_context(CloudClient(api_key=api_key, base_url=base_url))
+
+
 async def connect_device(
     stack: AsyncExitStack,
     device_id: str | None,
@@ -32,6 +42,7 @@ async def connect_device(
     platform: DevicePlatform | None,
     url: str | None,
     connection: Connection,
+    client: CloudClient | None = None,
 ) -> Device:
     """Connect to the run's existing device and return the `mobilerun_core` device unchanged.
 
@@ -39,7 +50,7 @@ async def connect_device(
     """
     if target == "local":
         return await _connect_local(stack, device_id, platform, url)
-    return await _connect_cloud(stack, device_id, connection)
+    return await _connect_cloud(stack, device_id, connection, client)
 
 
 def _local_backend(platform: str | None, url: str | None) -> BackendKind:
@@ -73,15 +84,13 @@ async def _connect_local(
 
 
 async def _connect_cloud(
-    stack: AsyncExitStack, device_id: str | None, connection: Connection
+    stack: AsyncExitStack, device_id: str | None, connection: Connection, client: CloudClient | None
 ) -> Device:
     if not device_id:
         raise _missing("is not available: this run has no device")
     from mobilerun_core import Devices
-    from mobilerun_core.domains.cloud import CloudClient
-
-    base_url, api_key = connection.require_cloud("device")
-    client = await stack.enter_async_context(CloudClient(api_key=api_key, base_url=base_url))
+    if client is None:
+        client = await open_cloud_client(stack, connection, "device")
     device = await Devices(client=client).get(device_id)
     stack.push_async_callback(device.aclose)
     await device.observe(screenshot=False)

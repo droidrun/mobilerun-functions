@@ -4,7 +4,6 @@ from mobilerun_core.domains import (
     Credential,
     Credentials,
     Device,
-    Devices,
     Mailbox,
     Mailboxes,
     NotCloudResolvable,
@@ -52,6 +51,7 @@ from ._internal.api.errors import (
 from ._internal.api.schema import ALLOWED_FORMATS
 from ._internal.bindings import type_credential
 from ._internal.constants import ERROR_MESSAGE_MAX_CHARS, RESULT_MAX_BYTES, STATE_MAX_BYTES
+from ._internal.devices import Devices
 from ._internal.files.dataset import DATASET_MAX_BYTES, Dataset, DatasetSink, key_field
 from ._internal.files.local import LocalArtifacts, LocalFiles, RecordedUpload
 from ._internal.files.port import ArtifactRef, File, RunArtifacts, RunFiles

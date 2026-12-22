@@ -22,7 +22,7 @@ extra: `pip install "mobilerun-functions[device]"`. For `ctx.ai.openai()` add `[
 Functions runs on mobilerun-core's domain layer and re-exports it, so a script imports
 everything from `mobilerun_functions`, for example
 `from mobilerun_functions import Device, Mailbox, Credentials, Tasks, Context, script`.
-`Device`, `Devices`, `Mailbox`, `Mailboxes`, `Credential`, `Credentials` and `Tasks`
+`Device`, `Mailbox`, `Mailboxes`, `Credential`, `Credentials` and `Tasks`
 are the core interfaces. In the cloud, resources are SDK objects; metadata lives in `.info`.
 `mobilerun_functions.testing` exports core's fakes unchanged. Functions binds resolved resources
 to the runner's event loop and enforces each credential slot's declared package.
@@ -37,7 +37,8 @@ Only `mobilerun_functions` and `mobilerun_functions.testing` are public import p
 
 Run these scripts from the repository root. Start with `hello.py`; each file's docstring
 has its `inspect` and `run` commands. Create `in.json` containing `{}` to use the defaults.
-Cloud devices need an existing device, `MOBILERUN_API_KEY`, and the `[device]` extra.
+The screen-reading example needs an existing cloud device, `MOBILERUN_API_KEY`, and the `[device]`
+extra. The create example provisions its own cloud phone.
 Local devices use `--device-target local` with the `[local]` extra; AI needs `[ai]`.
 Mailbox examples need `[device]` for the cloud adapter, an API key, and existing mailboxes.
 Tasks also needs `--cloud`; resource resolution never buys a device or mailbox.
@@ -46,6 +47,7 @@ Tasks also needs `--cloud`; resource resolution never buys a device or mailbox.
 | --- | --- | --- |
 | [hello.py](examples/hello.py) | Input → output; no context or bindings | None |
 | [device_read_screen.py](examples/device_read_screen.py) | Open an app and read screen text | None |
+| [create_device.py](examples/create_device.py) | Create a cloud phone, read its screen and terminate it | None |
 | [ai_classify.py](examples/ai_classify.py) | AI classification; no device | None |
 | [tasks_step.py](examples/tasks_step.py) | One declared agent step with typed output | None |
 | [login_credential.py](examples/login_credential.py) | Type username and password per field | [login_credential.yaml](examples/bindings/login_credential.yaml) |
@@ -413,8 +415,47 @@ only selects the run's device, connects it and closes it.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no
-options. Declare at most one device, task client and AI client. Only `Tasks` requires
+options. Declare at most one `Device`, `Devices`, task client and AI client. Only `Tasks` requires
 a device. Resource choices are separate from the business input.
+
+#### Create devices
+
+Declare `devices: Devices` in your context and use an `async def` entry point. The binding
+works with or without a run device.
+
+```python
+from pydantic import BaseModel
+
+from mobilerun_functions import Context, Devices, script
+
+
+class Input(BaseModel):
+    pass
+
+
+class Ctx(Context):
+    devices: Devices
+
+
+@script
+async def main(input: Input, ctx: Ctx) -> None:
+    phone = await ctx.devices.create(name="worker", device_type="android_cloud_phone")
+    try:
+        await phone.start_app("com.android.settings")
+    finally:
+        await ctx.devices.terminate(phone.id)
+```
+
+`create` waits for the device to be ready and returns a Core `Device`. Use `body_country`
+to set its country. Open an account device with `await ctx.devices.get(id)`, or iterate
+`ctx.devices.list(**filters)` with `async for`. A created device stays in your account
+after the run unless you terminate it. Functions closes the connections opened through
+`create` and `get` at the end of the run. A running device costs money until it is
+terminated. Subscription devices are managed through subscription cancellation.
+
+For local runs, set `MOBILERUN_API_KEY`. Use a scoped API key to limit what the script can do.
+Grant `device` permissions for create, read, control and delete for the example above.
+Marketplace functions cannot create devices.
 
 #### Migrating device proxy status
 
@@ -534,7 +575,8 @@ python -m mobilerun_functions run function.py --input-file in.json --result-file
 
 Every cloud call in a local run uses `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
 (default `https://api.mobilerun.ai/v1`): mailbox, credentials, a `--device-target cloud` device,
-Tasks and AI. The runner captures these before importing the function. Both `--cloud` and the
+the `Devices` binding, Tasks and AI. The runner captures these before importing the function.
+Both `--cloud` and the
 platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud adapters and accept only cloud references. Select a device separately with `--device-id`.
 
 The local credentials file follows the cloud structure of package → credential name → fields.
@@ -766,7 +808,8 @@ python -m mobilerun_functions run script.py --input-file in.json --result-file o
 ```
 
 `--device-platform` defaults to `android`; with `--device-url` it uses the Android Portal over HTTP,
-without it ADB. `ios` always uses the iOS Portal. A local run never opens a cloud device.
+without it ADB. `ios` always uses the iOS Portal. `--device-target local` selects the local backend
+for the run's `Device` binding.
 
 Portal tokens and URLs are read by `mobilerun-core` from its own environment variables
 (`MOBILERUN_ANDROID_PORTAL_TOKEN`, `MOBILERUN_IOS_PORTAL_TOKEN`, …); this package never reads or

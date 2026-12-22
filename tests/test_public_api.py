@@ -113,7 +113,7 @@ def test_internal_holds_only_the_runtime():
     internal = Path(mobilerun_functions.__file__).parent / "_internal"
     assert {item.name for item in internal.iterdir() if item.name != "__pycache__"} == {
         "__init__.py", "ai.py", "api", "bindings.py", "cli.py", "common.py", "connection.py",
-        "constants.py", "device.py", "files", "io.py", "run", "script", "tasks.py",
+        "constants.py", "device.py", "devices.py", "files", "io.py", "run", "script", "tasks.py",
     }
 
 
@@ -124,11 +124,12 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
 
     assert mobilerun_functions.Proxy is domains.Proxy
     for name in ("PhoneNumber", "PhoneNumbers", "Proxies",
-                 "Device", "Devices", "Mailbox", "Mailboxes",
+                 "Device", "Mailbox", "Mailboxes",
                  "Credential", "Tasks", "Resource", "ResourceRef", "NotCloudResolvable",
                  "ref", "interface_of"):
         assert getattr(mobilerun_functions, name) is getattr(domains, name), name
     assert mobilerun_functions.Device is mobilerun_core.Device
+    assert mobilerun_functions.Devices is not domains.Devices
     for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeMailboxes"):
         assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name
     for name in ("FakeCredential", "FakeCredentials", "FakeTasks"):

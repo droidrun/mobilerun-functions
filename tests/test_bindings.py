@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from mobilerun_core import Device
 from mobilerun_functions import (
     ref, type_credential, wait_or_stop,
-    Context, Credential, Credentials, AI, Mailbox, Mailboxes, Proxies, Proxy, Tasks,
+    Context, Credential, Credentials, AI, Devices, Mailbox, Mailboxes, Proxies, Proxy, Tasks,
     binding, script,
 )
 
@@ -64,6 +64,14 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     ))
     assert code == 0, err
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
+
+
+def test_devices_does_not_change_inspect_requirements(inspect_source):
+    baseline_code, baseline, baseline_err = inspect_source(source("ai: AI"))
+    assert baseline_code == 0, baseline_err
+    code, out, err = inspect_source(source("ai: AI\ndevices: Devices = binding()"))
+    assert code == 0, err
+    assert out == baseline
 
 
 def test_all_slot_shapes_share_a_package(inspect_source):
@@ -127,6 +135,8 @@ def test_inspect_rejects_implementations_and_other_types(inspect_source, field):
 
 @pytest.mark.parametrize("fields,message", [
     ("phone: Device\nsecond: Device", "at most one Device"),
+    ("devices: Devices\nsecond: Devices", "at most one Devices"),
+    ("devices: Devices = binding(package='pkg')", "Devices accepts only binding()"),
     ("phone: Device\na: Tasks\nb: Tasks", "at most one Tasks"),
     ("a: Mailbox\na: Mailbox", "duplicate slot"),
     ("a: Proxy\na: Proxy", "duplicate slot"),
@@ -250,9 +260,14 @@ def test_a_subclass_of_the_core_device_is_not_a_device_binding(inspect_source):
     assert json.loads(out)["error"]["message"].startswith("phone: the implementation belongs")
 
 
-@pytest.mark.parametrize("extra", ["", "\ntasks: Tasks", "\nproxy: Proxy"])
-def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script, extra):
-    script = source("phone: Device" + extra).replace("async def main", "def main")
+@pytest.mark.parametrize("fields", [
+    "phone: Device",
+    "phone: Device\ntasks: Tasks",
+    "phone: Device\nproxy: Proxy",
+    "devices: Devices",
+])
+def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script, fields):
+    script = source(fields).replace("async def main", "def main")
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["code"] == "entry_point_invalid"

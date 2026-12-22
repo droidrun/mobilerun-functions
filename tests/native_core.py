@@ -150,6 +150,10 @@ class CloudPhone:
         self.payload = payload
         self.platform = platform
         self.requests: list[tuple[str, str, Any]] = []  # method, path?query, JSON body
+        self.create_keys: list[str | None] = []
+        self.ready_status = 200
+        self.terminate_status = 204
+        self.client_count = 0
         self.keyboard_status = 200
         self.proxy_connected: bool | None = None
         AppListResponseItem.model_validate(APP_ROW)
@@ -159,7 +163,26 @@ class CloudPhone:
         path = request.url.path
         query = request.url.query.decode()
         self.requests.append((request.method, f"{path}?{query}" if query else path, body))
+        if path.endswith("/devices"):
+            record = {"id": DEVICE_ID, "platform": self.platform, "state": "ready"}
+            if request.method == "POST":
+                self.create_keys.append(request.headers.get("Idempotency-Key"))
+                return httpx.Response(201, json={**record, "state": "creating"})
+            pagination = {
+                "hasNext": False, "hasPrev": False, "page": 1, "pages": 1,
+                "pageSize": 100, "total": 1,
+            }
+            return httpx.Response(200, json={"items": [record], "pagination": pagination})
+        if path.endswith(f"/devices/{DEVICE_ID}/wait"):
+            if self.ready_status != 200:
+                return httpx.Response(self.ready_status, json={"message": "Device failed to boot"})
+            record = {"id": DEVICE_ID, "platform": self.platform, "state": "ready"}
+            return httpx.Response(200, json=record)
         if path.endswith(f"/devices/{DEVICE_ID}"):
+            if request.method == "DELETE":
+                if self.terminate_status == 403:
+                    return httpx.Response(403, json={"message": "Subscription device"})
+                return httpx.Response(self.terminate_status)
             record = {"id": DEVICE_ID, "platform": self.platform, "state": "ready"}
             return httpx.Response(200, json=record)
         if path.endswith("/capabilities"):

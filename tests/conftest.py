@@ -108,6 +108,7 @@ def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> CloudPhone:
     original = cloud.CloudClient
 
     def faked(**kwargs) -> object:
+        phone.client_count += 1
         transport = httpx.MockTransport(phone.handle)
         return original(
             api_key=CLOUD_KEY,

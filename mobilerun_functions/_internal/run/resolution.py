@@ -32,7 +32,8 @@ from ..api.errors import NotAvailableError
 from ..bindings import BoundCollection, bind, bind_collection
 from ..common import LoopOwner
 from ..connection import Connection
-from ..device import connect_device
+from ..device import connect_device, open_cloud_client
+from ..devices import Devices
 from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, is_device
 from ..script.entry import EntryPoint
 from ..tasks import RunTasks
@@ -40,6 +41,7 @@ from .bindings_file import Selection, check_bound
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
+    from mobilerun_core.domains.cloud import CloudClient
 
 LOCAL_TASKS_REASON = "needs --cloud"
 NOT_FOUND_REASON = "not found"
@@ -68,7 +70,7 @@ async def _resolve(
 ) -> None:
     _check_local(entry, ctx, connection)
     owner = LoopOwner(asyncio.get_running_loop())
-    client: Any = None
+    client: CloudClient | None = None
     device = None
     provided = ctx._provided
     check_bound(entry, provided, bindings, hosted=connection.hosted)
@@ -88,16 +90,14 @@ async def _resolve(
             setattr(ctx, member, [])
             continue
         try:
-            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Tasks)
+            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Devices, Tasks)
             remote_credentials = package is not None and selection.file is None
-            needs_client = client is None and (remote_resource or remote_credentials)
-            if needs_client:
-                base_url, api_key = connection.require_cloud(member)
-                from mobilerun_core.domains.cloud import CloudClient
-
-                client = await stack.enter_async_context(
-                    CloudClient(api_key=api_key, base_url=base_url)
-                )
+            remote_device = (
+                is_device(item.interface) and ctx.run.device_id
+                and _cloud_device(ctx.run, connection)
+            )
+            if client is None and (remote_resource or remote_credentials or remote_device):
+                client = await open_cloud_client(stack, connection, member)
             if package is not None:
                 source: Credentials = (
                     FileCredentials(selection.file) if selection.file is not None
@@ -117,6 +117,9 @@ async def _resolve(
                 value = bind_collection(core.Proxies(client=client), Proxy, owner)
             elif item.interface in (PhoneNumber, PhoneNumbers):
                 value = bind_collection(core.PhoneNumbers(client=client), PhoneNumber, owner)
+            elif item.interface is Devices:
+                assert client is not None
+                value = Devices(client, stack)
             elif item.interface is Tasks:
                 assert device is not None
                 value = _tasks(client, device, ctx.run, connection, owner=owner, stack=stack)
@@ -124,7 +127,7 @@ async def _resolve(
                 base_url, api_key = connection.require_cloud(member)
                 value = AIAdapter(ai_base_url(base_url), api_key)
             else:
-                device = await _device(stack, ctx, connection)
+                device = await _device(stack, ctx, connection, client)
                 value = device
             if selection.selector is not None:
                 key = (item.interface, package, selection.selector)
@@ -171,13 +174,13 @@ def _cloud_device(run: RunInfo, connection: Connection) -> bool:
 
 
 async def _device(
-    stack: AsyncExitStack, ctx: Context, connection: Connection
+    stack: AsyncExitStack, ctx: Context, connection: Connection, client: CloudClient | None
 ) -> Device:
     run = ctx.run
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
     return await connect_device(
         stack, run.device_id, target=target, platform=run.device_platform,
-        url=run.device_url, connection=connection,
+        url=run.device_url, connection=connection, client=client,
     )
 
 

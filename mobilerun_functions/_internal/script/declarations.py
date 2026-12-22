@@ -25,6 +25,7 @@ from ..ai import AI
 from ..api.binding import LABEL_ERROR, Binding, valid_reference
 from ..api.context import Context, RunInfo
 from ..api.errors import EntryPointError
+from ..devices import Devices
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
@@ -36,7 +37,7 @@ KIND: dict[type, str] = {
     Mailboxes: "mailboxes", Credentials: "credentials",
 }
 SLOTS = (*KIND, *LOCAL_DOMAINS)
-INTERFACES = (*SLOTS, Tasks, AI)
+INTERFACES = (*SLOTS, Tasks, AI, Devices)
 CORE_DOMAINS_MODULE = "mobilerun_core.domains"
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
