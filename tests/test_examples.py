@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
+from mobilerun_functions import Device, Devices
 from mobilerun_functions._internal import cli
 from mobilerun_functions._internal.run.bindings_file import (
     Selection,
@@ -269,6 +270,28 @@ def test_non_device_examples_run_with_public_fakes(name, input, ports, expected)
     envelope = run_script(EXAMPLES / f"{name}.py", input, **ports)
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == expected
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize(
+    "start_app_error, succeeded",
+    [
+        pytest.param(None, True, id="success"),
+        pytest.param(RuntimeError("app failed to start"), False, id="start-app-error"),
+    ],
+)
+def test_create_device_example_terminates_created_phone(start_app_error, succeeded):
+    phone = AsyncMock(spec=Device)
+    phone.id = "created-phone"
+    phone.start_app.side_effect = start_app_error
+    phone.observe.return_value = SimpleNamespace(elements=())
+    devices = AsyncMock(spec=Devices)
+    devices.create.return_value = phone
+
+    envelope = run_script(EXAMPLES / "create_device.py", devices=devices)
+
+    devices.terminate.assert_awaited_once_with("created-phone")
+    assert envelope["ok"] is succeeded, envelope
 
 
 @pytest.mark.usefixtures("offline")
