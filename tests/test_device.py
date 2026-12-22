@@ -7,13 +7,12 @@ import json
 import sys
 import types
 from contextlib import AsyncExitStack
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import AppIdentity, Device, HitlDenied
+from mobilerun_core import Device
 from mobilerun_core.domains import Credential
 from mobilerun_sdk.types.devices.app_list_installs_response import AppListInstallsResponse
 from mobilerun_sdk.types.devices.app_list_response import AppListResponseItem
@@ -25,10 +24,7 @@ from mobilerun_functions._internal.connection import (
     API_KEY_ENV,
     Connection,
 )
-from mobilerun_functions._internal.device import (
-    connect_device,
-    device_gate,
-)
+from mobilerun_functions._internal.device import connect_device
 from mobilerun_functions.testing import run_script as run_with_ports
 
 SECRET = "sk-placeholder-secret-value"
@@ -36,47 +32,6 @@ BASE_URL = "https://api.example.test"
 LOCAL_GESTURES = {"humanize": False}
 CLOUD_UUID = "11111111-2222-3333-4444-555555555555"
 DEVICE_SCRIPT = source("device: Device", "await ctx.device.tap(3, 7)")
-
-
-def test_gate_approves_tap_element() -> None:
-    assert device_gate("device.tap_element", {}) is None
-
-
-def test_gate_approves_store_install() -> None:
-    assert device_gate("device.install_app", {
-        "device_id": "dev-1", "source": AppIdentity("com.example.app"),
-        "reinstall": False, "grant_permissions": True,
-    }) is None
-
-
-@pytest.mark.parametrize("reinstall", [True, 0, 1, None, "false"])
-def test_gate_denies_store_install_unless_reinstall_is_false(reinstall: Any) -> None:
-    with pytest.raises(HitlDenied):
-        device_gate("device.install_app", {
-            "source": AppIdentity("com.example.app"), "reinstall": reinstall,
-        })
-
-
-@pytest.mark.parametrize("args", [
-    {"source": "/tmp/app.apk", "reinstall": False},
-    {"source": Path("/tmp/app.apk"), "reinstall": False},
-    {"source": types.SimpleNamespace(
-        app_id="com.example.app", version_code=None, version_name=None,
-    ), "reinstall": False},
-    {"reinstall": False},
-    {"source": AppIdentity("com.example.app")},
-])
-def test_gate_denies_local_or_incomplete_install(args: dict[str, Any]) -> None:
-    with pytest.raises(HitlDenied):
-        device_gate("device.install_app", args)
-
-
-@pytest.mark.parametrize("action", [
-    "device.uninstall_app", "device.set_proxy", "device.delete_file",
-])
-def test_gate_denies_other_actions(action: str) -> None:
-    with pytest.raises(HitlDenied):
-        device_gate(action, {"source": AppIdentity("com.example.app"), "reinstall": False})
 
 
 def test_identifier_install_sends_package_name_without_apk_url(
@@ -121,7 +76,6 @@ class FakeCore:
 
     def __init__(self) -> None:
         self.clients = []
-        self.gates = []
         self.connects = []
         self.events = []
         self.device = AsyncMock(spec=Device)
@@ -144,8 +98,8 @@ class FakeCore:
                 core.events.append(("exit", asyncio.get_running_loop()))
 
         class Devices:
-            def __init__(self, *, client=None, hitl_gate=None):
-                core.gates.append(hitl_gate)
+            def __init__(self, *, client=None):
+                pass
 
             async def get(self, device_id=None, **kwargs):
                 core.events.append(("connect", asyncio.get_running_loop()))
@@ -226,14 +180,6 @@ def test_cloud_connects_the_cloud_backend_without_humanizing(fake_core: FakeCore
 
 def local_connect(device_id: str | None = None, **kwargs: Any) -> Device:
     return connect(device_id, target="local", **kwargs)
-
-
-@pytest.mark.parametrize("target", ["cloud", "local"])
-def test_every_factory_is_built_with_the_functions_gate(
-    fake_core: FakeCore, fake_local: None, target: str
-) -> None:
-    connect("dev-1", target=target)
-    assert fake_core.gates == [device_gate]
 
 
 def test_local_adb_serial_has_no_bearer_and_needs_no_cloud_env(

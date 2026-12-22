@@ -392,6 +392,9 @@ async def main(input: Input, ctx: Ctx) -> None:
 `ctx.device` is the connected `Device` of the run's existing device, connected on the
 runner's event loop with core's defaults (no humanization) and closed when the run ends,
 including after an error or cancellation. Resolution checks device reachability before `main`.
+A script can run every action the device supports, including actions that delete data such as
+`uninstall_app`, `delete_file`, and `stop_app(clear_data=True)`, subject to the run key's
+permissions on the server.
 Observe the screen with `observe()`, which returns a
 typed `Observation` whose optional values stay `None` when the device does not report them:
 
@@ -407,17 +410,6 @@ apps = await ctx.device.list_apps()  # InstalledApp: app.identity.app_id, app.na
 
 Which operations a device supports, and every error, is decided by mobilerun-core; Functions
 only selects the run's device, connects it and closes it.
-
-#### Gated Core actions in Functions
-
-Core asks an approval gate before some device actions. Functions gives every device collection it builds
-one fixed gate: `tap_element` and installs by app identifier with `install_app(AppIdentity(...))`
-without `reinstall` are approved. The identifier is resolved against the device owner's app
-library or the Mobilerun store. Local APK installs, `reinstall=True`, uninstall,
-`stop_app(clear_data=True)`, `delete_file`, setting or clearing the proxy, location, locale and
-timezone changes, and Portal maintenance are refused with mobilerun-core's `HitlDenied`.
-The gate stops accidental device changes in Function code; the run key's scopes decide what
-the run may do on the server. There is no option to widen the gate.
 
 Install `mobilerun-functions[device]` for cloud resources; add `[local]` for local device
 backends. `Device`, `Proxy` and `Tasks` need no default, or `binding()`; they accept no

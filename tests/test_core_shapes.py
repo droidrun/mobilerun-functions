@@ -384,42 +384,26 @@ def test_the_slot_gate_reads_the_first_screen_under_quiet_logs(monkeypatch, capl
     assert logger.level == logging.DEBUG
 
 
-# Core's approval gate: the factory Functions builds approves `tap_element` and nothing else
-
 TAP_ELEMENT_BODY = """
 observation = await ctx.device.observe(screenshot=False)
 (field,) = observation.find_nodes(class_name="android.widget.EditText")
 print(await ctx.device.tap_element(field))
 """.strip().replace("\n", "\n    ")
 
-GATED_BODY = """
-from mobilerun_core import HitlDenied
-try:
-    await ctx.device.delete_file("/sdcard/a.txt")
-except HitlDenied as denied:
-    print(denied.action)
-    print(denied.reason)
-""".strip().replace("\n", "\n    ")
-
-
-def test_tap_element_is_approved_through_the_functions_built_factory(cloud_phone, run_script):
+def test_tap_element_sends_tap_at_node_center(cloud_phone, run_script):
     result = run_script(source("device: Device", TAP_ELEMENT_BODY), extra_args=CLI)
     assert result.code == 0, result.err
     assert result.out == "(5, 5)\n"
     assert cloud_phone.actions("POST", "/tap") == [{"x": 5, "y": 5}]
 
 
-def test_a_gated_core_action_is_denied_without_any_device_request(cloud_phone, run_script):
-    result = run_script(source("device: Device", GATED_BODY), extra_args=CLI)
+def test_delete_file_sends_one_delete_request(cloud_phone, run_script):
+    script = source("device: Device", 'await ctx.device.delete_file("/sdcard/a.txt")')
+    result = run_script(script, extra_args=CLI)
     assert result.code == 0, result.err
-    assert result.out == (
-        "device.delete_file\n"
-        "not allowed in Functions runs; only tap_element and "
-        "installs by app identifier (AppIdentity) without reinstall from the device owner's "
-        "app library or the Mobilerun store are approved\n"
-    )
-    # Eager inventory, capabilities and state; no write.
-    assert [method for method, _, _ in cloud_phone.requests] == ["GET"] * 3
+    assert [request for request in cloud_phone.requests if request[0] != "GET"] == [
+        ("DELETE", f"/v1/devices/{DEVICE_ID}/files?path=%2Fsdcard%2Fa.txt", None),
+    ]
 
 
 # B1: a real core handle whose backend has no protected input

@@ -24,6 +24,7 @@ The runner no longer clamps it to 1–2700 seconds. The service validates the re
 
 | Previous surface | Core 3 surface |
 |---|---|
+| **Breaking** · Functions 0.2 refused APK installs and reinstalls, app uninstalls, stopping apps with data clearing, file deletion, proxy and location changes, locale and timezone changes, and Portal maintenance. | Scripts can run these actions when the device supports them and the run key has the required server permissions. |
 | **Breaking** · `proxy: Proxy` and `await ctx.proxy.status()` | Declare `device: Device` and call `await ctx.device.proxy_status()`. The 0.2.0 `FakeProxy` was retired with device-bound `Proxy.status()`. Set `device.proxy_status.return_value` on an `AsyncMock(spec=Device)` to a Core `ProxyStatus` in tests. |
 | `AccountProxy` (preview) | `Proxy` now exports Core’s account proxy. Its `status` property describes the account resource. |
 | `AsyncDevice` | `Device` (the async core interface) |

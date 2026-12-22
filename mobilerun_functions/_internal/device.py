@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from .api.errors import NotAvailableError
 from .connection import Connection
@@ -22,34 +22,6 @@ _LOCAL_HINT = (
 
 def _missing(reason: str) -> NotAvailableError:
     return NotAvailableError("device", reason)
-
-
-GATE_DENIAL = (
-    "not allowed in Functions runs; only tap_element and "
-    "installs by app identifier (AppIdentity) without reinstall from the device owner's "
-    "app library or the Mobilerun store are approved"
-)
-
-
-def _is_store_install(action: str, args: dict[str, Any]) -> bool:
-    from mobilerun_core import AppIdentity
-
-    return (
-        action == "device.install_app"
-        and isinstance(args.get("source"), AppIdentity)
-        and args.get("reinstall") is False
-    )
-
-
-def device_gate(action: str, args: dict[str, Any]) -> None:
-    """Approve element taps and identifier installs without reinstall; refuse other actions."""
-    if action == "device.tap_element":
-        return
-    if _is_store_install(action, args):
-        return
-    from mobilerun_core import HitlDenied
-
-    raise HitlDenied(action, reason=GATE_DENIAL)
 
 
 async def connect_device(
@@ -87,7 +59,7 @@ async def _connect_local(
     # devices need none, and Portal tokens come from core's own environment variables.
     from mobilerun_core import LocalDevices
 
-    devices = LocalDevices(hitl_gate=device_gate)
+    devices = LocalDevices()
     backend = _local_backend(platform, url)
     try:
         device: Device = await devices.get(
@@ -110,7 +82,7 @@ async def _connect_cloud(
 
     base_url, api_key = connection.require_cloud("device")
     client = await stack.enter_async_context(CloudClient(api_key=api_key, base_url=base_url))
-    device = await Devices(client=client, hitl_gate=device_gate).get(device_id)
+    device = await Devices(client=client).get(device_id)
     stack.push_async_callback(device.aclose)
     await device.observe(screenshot=False)
     return device
