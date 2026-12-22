@@ -29,7 +29,7 @@ from mobilerun_core.domains import (
     require_foreground,
 )
 from mobilerun_core.domains import type_credential as core_type_credential
-from mobilerun_core.domains.cloud import TaskManager, WaitFailureError, omit
+from mobilerun_core.domains.cloud import NotFoundError, TaskManager, WaitFailureError, omit
 from mobilerun_core.errors import LocalValidationError
 from mobilerun_core.utils import canonical_uuid, quiet_logs
 
@@ -305,12 +305,15 @@ class BoundCollection:
                 raise NotAvailableError(CREDENTIALS, NOT_FOUND)
             try:
                 resource = await slot.owner.run(self._collection.get(wanted))
-            except ResourceNotFound:
-                raise NotAvailableError(CREDENTIALS, NOT_FOUND) from None
             except LocalValidationError as exc:
                 raise NotAvailableError(CREDENTIALS, str(exc)) from None
-            if slot.local and resource.package_name != slot.package:
-                raise NotAvailableError(CREDENTIALS, NOT_FOUND)
+            except (ResourceNotFound, NotFoundError, ValueError) as exc:
+                # The SDK also rejects invalid returned credential metadata with ValueError.
+                if slot.local and isinstance(exc, ValueError):
+                    raise
+                resource = None
+            if resource is None or (slot.local and resource.package_name != slot.package):
+                raise NotAvailableError(CREDENTIALS, NOT_FOUND) from None
         else:
             resource = await slot.owner.run(self._collection.get(id))
         # Keep package membership rows on the collection, never on a selected handle.

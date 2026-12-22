@@ -456,7 +456,9 @@ after the run unless you terminate it. Functions closes the connections opened t
 terminated. Subscription devices are managed through subscription cancellation.
 
 Import `ObjectReadyError` from `mobilerun_functions` for readiness failures (see `id`
-and `disposed`) and `CloudLifecycleError` for cloud request failures.
+and `disposed`). Cloud create and terminate requests raise `CloudLifecycleError` on
+request failure. `get`, `list` and the metadata read after creation propagate Mobilerun SDK
+request errors.
 After a lost create response, repeat the same request with the same stable `idempotency_key`
 to recover the device, and use a new key for each new device.
 

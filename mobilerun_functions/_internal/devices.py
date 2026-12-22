@@ -62,13 +62,13 @@ class Devices:
             raise
 
     async def get(self, id: str) -> Device:
-        """Open a handle that connects on first use and closes at the end of the run."""
+        """Open a run-owned lazy handle. SDK request errors propagate unchanged."""
         device = await self._devices.get(id)
         self._stack.push_async_callback(device.aclose)
         return device
 
     def list(self, **filters: Any) -> AsyncIterator[Device]:
-        """Iterate account devices matching the Core collection's filters."""
+        """Iterate matching account devices. SDK request errors propagate unchanged."""
         return self._devices.list(**filters)
 
     async def terminate(self, id: str) -> None:

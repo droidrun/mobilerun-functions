@@ -87,17 +87,18 @@ def test_create_disposes_after_failed_get(
     monkeypatch.setattr(cloud_phone, "handle", fail_get)
     result = run_script(devices_script(
         f"try:\n    {CREATE}\n"
-        "except (CloudLifecycleError, CancelledError) as exc:\n"
+        "except (APIStatusError, CancelledError) as exc:\n"
         "    print(type(exc).__name__, getattr(exc, 'status_code', None))\n"
         "    print(*exc.__notes__)\n"
-        "    assert exc.__context__ is None\n"
+        "    if isinstance(exc, CancelledError):\n"
+        "        assert exc.__context__ is None\n"
         "else:\n    raise AssertionError('device handle returned')",
         before="\nfrom asyncio import CancelledError\n"
-        "from mobilerun_functions import CloudLifecycleError\n",
+        "from mobilerun_core.domains.cloud import APIStatusError\n",
     ))
 
     assert result.code == 0, result.envelope
-    error = "CancelledError None" if cancelled else "CloudLifecycleError 400"
+    error = "CancelledError None" if cancelled else "BadRequestError 400"
     assert result.out == f"{error}\nCreated device: {DEVICE_ID}\n"
     assert cloud_phone.actions("DELETE", DEVICE_PATH) == [{}]
 

@@ -1755,6 +1755,32 @@ def test_an_id_the_owner_does_not_list_for_the_package_is_refused_before_main(
     ]
 
 
+def test_credential_that_disappears_after_listing_has_a_detached_binding_error(sdk, run_script):
+    responses, requests = sdk
+    responses.extend([
+        (200, {"data": [credential()]}),
+        (404, {"detail": "mock-credential-error-body"}),
+    ])
+    result = run_script(source(
+        'vault: Credentials = binding(package="com.example")',
+        f"try:\n        await ctx.vault.get({CREDENTIAL_ID!r})\n"
+        "    except NotAvailableError as exc:\n"
+        "        assert exc.__cause__ is exc.__context__ is None\n"
+        "        raise\n"
+        "    else:\n"
+        "        raise AssertionError('credential handle returned')",
+        before="\nfrom mobilerun_functions import NotAvailableError\n",
+    ))
+
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == (
+        "NotAvailableError: ctx.credentials credential not found for the declared package"
+    )
+    assert package_reads(requests) == [
+        ("GET", "/v1/credentials/packages/com.example", {"values": "false"}), id_read(),
+    ]
+
+
 def test_an_id_is_matched_as_a_uuid_not_as_text(sdk, run_script):
     responses, requests = sdk
     listed = credential_row(CREDENTIAL_ID, "work")

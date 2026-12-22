@@ -7,7 +7,6 @@ from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 import mobilerun_core as core
-from mobilerun_core import CloudLifecycleError
 from mobilerun_core.domains import (
     Credential,
     Credentials,
@@ -22,7 +21,6 @@ from mobilerun_core.domains import (
     ref,
 )
 from mobilerun_core.domains.cloud import APIStatusError, NotFoundError
-from mobilerun_core.errors import CloudRequestError
 from mobilerun_core.utils import quiet_logs
 from pydantic import BaseModel
 
@@ -188,9 +186,8 @@ async def _device(
 def _resolution_reason(exc: Exception, reading_credentials: bool) -> str:
     if isinstance(exc, (ResourceNotFound, NotFoundError)):
         return NOT_FOUND_REASON
-    if isinstance(exc, (APIStatusError, CloudRequestError, CloudLifecycleError)):
-        if exc.status_code is not None:
-            return f"API returned {exc.status_code}"
+    if isinstance(exc, APIStatusError):
+        return f"API returned {exc.status_code}"
     if reading_credentials:
         return "binding could not be resolved"
     return type(exc).__name__
