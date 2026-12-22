@@ -99,10 +99,11 @@ async def _resolve(
             if client is None and (remote_resource or remote_credentials or remote_device):
                 client = await open_cloud_client(stack, connection, member)
             if package is not None:
-                source: Credentials = (
-                    FileCredentials(selection.file) if selection.file is not None
-                    else core.Credentials(client=client)
-                )
+                source: Credentials
+                if selection.file is not None:
+                    source = FileCredentials(selection.file)
+                else:
+                    source = core.Credentials(client=client)
                 store = bind_collection(
                     source, Credential, owner, package=package, run_device=device,
                     local=selection.file is not None,
