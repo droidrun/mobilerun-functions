@@ -1,5 +1,6 @@
 """Script interface for Mobilerun routine scripts."""
 
+from mobilerun_core import CloudLifecycleError
 from mobilerun_core.domains import (
     Credential,
     Credentials,
@@ -18,6 +19,7 @@ from mobilerun_core.domains import (
     ref,
     wait_or_stop,
 )
+from mobilerun_core.domains.cloud import ObjectReadyError
 
 from ._internal.ai import AI
 from ._internal.api.binding import binding
@@ -68,6 +70,7 @@ __all__ = [
     "ArtifactFileNotReadyError",
     "ArtifactLimitReachedError",
     "ArtifactRef",
+    "CloudLifecycleError",
     "Device",
     "Context",
     "Credential",
@@ -91,6 +94,7 @@ __all__ = [
     "Mailboxes",
     "NotAvailableError",
     "NotCloudResolvable",
+    "ObjectReadyError",
     "PendingUploadsLimitError",
     "PhoneNumber",
     "PhoneNumbers",

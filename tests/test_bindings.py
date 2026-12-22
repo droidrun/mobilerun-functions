@@ -271,7 +271,7 @@ def test_a_sync_entry_point_cannot_declare_the_device(inspect_source, run_script
     code, out, err = inspect_source(script)
     assert code == 3
     assert json.loads(out)["error"]["code"] == "entry_point_invalid"
-    assert "a Device binding needs an async entry point" in err
+    assert "a Device or Devices binding needs an async entry point" in err
     assert len(err.splitlines()) == 1
     result = run_script(script)
     assert result.code == 3 and result.envelope is None

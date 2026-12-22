@@ -439,7 +439,9 @@ class Ctx(Context):
 
 @script
 async def main(input: Input, ctx: Ctx) -> None:
-    phone = await ctx.devices.create(name="worker", device_type="android_cloud_phone")
+    phone = await ctx.devices.create(
+        name="worker", device_type="android_cloud_phone", billing="minute"
+    )
     try:
         await phone.start_app("com.android.settings")
     finally:
@@ -452,6 +454,11 @@ to set its country. Open an account device with `await ctx.devices.get(id)`, or 
 after the run unless you terminate it. Functions closes the connections opened through
 `create` and `get` at the end of the run. A running device costs money until it is
 terminated. Subscription devices are managed through subscription cancellation.
+
+Import `ObjectReadyError` from `mobilerun_functions` for readiness failures (see `id`
+and `disposed`) and `CloudLifecycleError` for cloud request failures.
+After a lost create response, repeat the same request with the same stable `idempotency_key`
+to recover the device, and use a new key for each new device.
 
 For local runs, set `MOBILERUN_API_KEY`. Use a scoped API key to limit what the script can do.
 Grant `device` permissions for create, read, control and delete for the example above.

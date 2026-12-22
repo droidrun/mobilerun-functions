@@ -24,7 +24,7 @@ from mobilerun_functions._internal.connection import (
     API_KEY_ENV,
     Connection,
 )
-from mobilerun_functions._internal.device import connect_device
+from mobilerun_functions._internal.device import connect_device, open_cloud_client
 from mobilerun_functions.testing import run_script as run_with_ports
 
 SECRET = "sk-placeholder-secret-value"
@@ -141,9 +141,12 @@ def connect(
 
     async def go() -> Device:
         async with AsyncExitStack() as stack:
+            client = None
+            if target == "cloud" and device_id:
+                client = await open_cloud_client(stack, connection, "device")
             return await connect_device(
                 stack, device_id, target=target, platform=platform, url=url,  # type: ignore[arg-type]
-                connection=connection,
+                client=client,
             )
 
     return asyncio.run(go())

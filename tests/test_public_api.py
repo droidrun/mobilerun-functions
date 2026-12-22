@@ -16,6 +16,7 @@ ROOT_EXPORTS = [
     "ArtifactFileNotReadyError",
     "ArtifactLimitReachedError",
     "ArtifactRef",
+    "CloudLifecycleError",
     "Device",
     "Context",
     "Credential",
@@ -39,6 +40,7 @@ ROOT_EXPORTS = [
     "Mailboxes",
     "NotAvailableError",
     "NotCloudResolvable",
+    "ObjectReadyError",
     "PendingUploadsLimitError",
     "PhoneNumber",
     "PhoneNumbers",
@@ -121,6 +123,7 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
     import mobilerun_core
     import mobilerun_core.domains as domains
     import mobilerun_core.testing as core_testing
+    from mobilerun_core.domains import cloud
 
     assert mobilerun_functions.Proxy is domains.Proxy
     for name in ("PhoneNumber", "PhoneNumbers", "Proxies",
@@ -129,6 +132,8 @@ def test_functions_reexports_the_core_domains_as_the_same_objects():
                  "ref", "interface_of"):
         assert getattr(mobilerun_functions, name) is getattr(domains, name), name
     assert mobilerun_functions.Device is mobilerun_core.Device
+    assert mobilerun_functions.CloudLifecycleError is mobilerun_core.CloudLifecycleError
+    assert mobilerun_functions.ObjectReadyError is cloud.ObjectReadyError
     assert mobilerun_functions.Devices is not domains.Devices
     for name in ("FakeDevice", "FakeDevices", "FakeMailbox", "FakeMailboxes"):
         assert getattr(mobilerun_functions.testing, name) is getattr(core_testing, name), name

@@ -1,7 +1,10 @@
 """Scripts manage cloud devices through Core and the real SDK over a mock transport."""
 
+import asyncio
+import logging
 import textwrap
 
+import httpx
 import pytest
 from mobilerun_core import DriverDevice
 from native_core import DEVICE_ID
@@ -44,11 +47,94 @@ def test_failed_readiness_disposes_the_device_and_preserves_the_sdk_error(cloud_
         "except ObjectReadyError as exc:\n"
         "    print(exc.id, exc.cause.status_code, exc.disposed)\n"
         "else:\n    raise AssertionError('device is still booting')",
-        before="\nfrom mobilerun_sdk.sdk import ObjectReadyError\n",
+        before="\nfrom mobilerun_functions import ObjectReadyError\n",
     ))
     assert result.code == 0, result.envelope
     assert result.out == f"{DEVICE_ID} 400 True\n"
     assert cloud_phone.actions("DELETE", DEVICE_PATH) == [{}]
+
+
+def test_undisposed_readiness_failure_names_the_device(cloud_phone, run_script):
+    cloud_phone.ready_status = 400
+    cloud_phone.terminate_status = 403
+    result = run_script(devices_script(CREATE))
+
+    assert result.code == 1
+    assert "ObjectReadyError" in result.envelope["error"]["message"]
+    assert f"Device {DEVICE_ID} was not deleted" in result.err
+
+
+@pytest.mark.parametrize(("cancelled", "delete_status"), [
+    (False, 204),
+    (False, 403),
+    (True, 204),
+], ids=["get-fails", "cleanup-fails", "get-cancelled"])
+def test_create_disposes_after_failed_get(
+    cloud_phone, run_script, monkeypatch, cancelled, delete_status
+):
+    cloud_phone.terminate_status = delete_status
+    handle = cloud_phone.handle
+
+    async def fail_get(request):
+        response = handle(request)
+        if request.method != "GET" or request.url.path != DEVICE_PATH:
+            return response
+        if cancelled:
+            asyncio.current_task().cancel()
+            await asyncio.sleep(0)
+        return httpx.Response(400, json={"message": "Device metadata unavailable"})
+
+    monkeypatch.setattr(cloud_phone, "handle", fail_get)
+    result = run_script(devices_script(
+        f"try:\n    {CREATE}\n"
+        "except (CloudLifecycleError, CancelledError) as exc:\n"
+        "    print(type(exc).__name__, getattr(exc, 'status_code', None))\n"
+        "    print(*exc.__notes__)\n"
+        "    assert exc.__context__ is None\n"
+        "else:\n    raise AssertionError('device handle returned')",
+        before="\nfrom asyncio import CancelledError\n"
+        "from mobilerun_functions import CloudLifecycleError\n",
+    ))
+
+    assert result.code == 0, result.envelope
+    error = "CancelledError None" if cancelled else "CloudLifecycleError 400"
+    assert result.out == f"{error}\nCreated device: {DEVICE_ID}\n"
+    assert cloud_phone.actions("DELETE", DEVICE_PATH) == [{}]
+
+
+def test_create_detaches_proxy_password_from_diagnostics(
+    cloud_phone, run_script, monkeypatch, tmp_path, caplog
+):
+    password = "mock-proxy-password-canary"
+    handle = cloud_phone.handle
+
+    def reject(request):
+        response = handle(request)
+        if request.method == "POST" and request.url.path == "/v1/devices":
+            proxy = cloud_phone.actions("POST", "/devices")[0]["proxy"]["socks5"]
+            return httpx.Response(422, json={"detail": [{"value": proxy}]})
+        return response
+
+    monkeypatch.setattr(cloud_phone, "handle", reject)
+    monkeypatch.setenv("TEST_PROXY_PASSWORD", password)
+    caplog.set_level(logging.DEBUG)
+    result = run_script(devices_script(
+        "proxy = {'socks5': {'host': 'proxy.example.test', 'port': 1080,\n"
+        "                   'user': 'test', 'password': os.environ['TEST_PROXY_PASSWORD']}}\n"
+        "try:\n    await ctx.devices.create(proxy=proxy)\n"
+        "except CloudLifecycleError as exc:\n"
+        "    assert exc.status_code == 422\n"
+        "    assert exc.__context__ is None\n"
+        "    print(repr(exc.__cause__))\n"
+        "    raise",
+        before="\nimport os\nfrom mobilerun_functions import CloudLifecycleError\n",
+    ))
+
+    assert result.code == 1
+    assert "CloudLifecycleError" in result.envelope["error"]["message"]
+    assert "CloudRequestError" in result.out
+    for diagnostic in (result.out, result.err, caplog.text, (tmp_path / "out.json").read_text()):
+        assert password not in diagnostic
 
 
 def test_run_closes_the_created_handle_without_terminating(cloud_phone, run_script, monkeypatch):
@@ -71,9 +157,9 @@ def test_terminate_preserves_the_api_result(cloud_phone, run_script, status):
     cloud_phone.terminate_status = status
     result = run_script(devices_script(
         f"try:\n    await ctx.devices.terminate({DEVICE_ID!r})\n"
-        "except PermissionDeniedError as exc:\n    print(exc.status_code)\n"
+        "except CloudLifecycleError as exc:\n    print(exc.status_code)\n"
         "else:\n    print('terminated')",
-        before="\nfrom mobilerun_sdk import PermissionDeniedError\n",
+        before="\nfrom mobilerun_functions import CloudLifecycleError\n",
     ))
     assert result.code == 0, result.envelope
     assert result.out.strip() == ("403" if status == 403 else "terminated")

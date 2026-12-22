@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from typing import Any, Unpack
 
 import mobilerun_core as core
 from mobilerun_core.domains import Device
-from mobilerun_core.domains.cloud import CloudClient, DeviceCreateParams, DeviceManager
+from mobilerun_core.domains.cloud import (
+    APIError,
+    CloudClient,
+    DeviceCreateParams,
+    DeviceManager,
+    ObjectReadyError,
+)
+from mobilerun_core.utils import cloud_error_boundary
 
 
 class Devices:
@@ -34,11 +41,25 @@ class Devices:
         proxy = params.get("proxy")
         if proxy and "country" in proxy.get("connect", {}):
             raise ValueError("use proxy.connect.id to attach an existing Mobilerun Connect proxy")
-        # The SDK request type includes query_country, which the manager rejects.
-        created = await DeviceManager(self._client).create(
-            ready_timeout=ready_timeout, idempotency_key=idempotency_key, **params  # type: ignore[misc]
-        )
-        return await self.get(created.id)
+        try:
+            with cloud_error_boundary(catches=APIError, operation="create"):
+                # The SDK request type includes query_country, which the manager rejects.
+                created = await DeviceManager(self._client).create(
+                    ready_timeout=ready_timeout, idempotency_key=idempotency_key,
+                    **params,  # type: ignore[misc]
+                )
+        except ObjectReadyError as error:
+            if not error.disposed:
+                error.add_note(f"Device {error.id} was not deleted")
+            raise
+        try:
+            return await self.get(created.id)
+        except BaseException as error:
+            error.add_note(f"Created device: {created.id}")
+            # Let the SDK shield and bound disposal without attaching its raw error to ours.
+            with suppress(BaseException):
+                await created.__aexit__(None, None, None)
+            raise
 
     async def get(self, id: str) -> Device:
         """Open a handle that connects on first use and closes at the end of the run."""
@@ -52,4 +73,5 @@ class Devices:
 
     async def terminate(self, id: str) -> None:
         """Terminate the device through the cloud API."""
-        await self._client.devices.terminate(id)
+        with cloud_error_boundary(catches=APIError, operation="terminate"):
+            await self._client.devices.terminate(id)

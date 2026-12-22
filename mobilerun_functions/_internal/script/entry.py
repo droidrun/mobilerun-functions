@@ -147,7 +147,7 @@ def _build(func: Any) -> EntryPoint:
         is_device(item.interface) or item.interface is Devices for item in bindings
     ):
         raise EntryPointError(
-            f"{func.__name__}: a Device binding needs an async entry point (`async def`)"
+            f"{func.__name__}: a Device or Devices binding needs an async entry point (`async def`)"
         )
     output_model = _output_model(hints)
     return EntryPoint(

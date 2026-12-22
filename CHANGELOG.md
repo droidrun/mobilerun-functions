@@ -3,6 +3,8 @@
 ## Unreleased — core 3 migration
 
 Scripts can declare `Devices` to create, open, list and terminate account cloud devices.
+Create failures during handle setup attempt to delete the device and report its ID.
+Device create and terminate requests report sanitized cloud failures.
 
 Requires `mobilerun-core>=3.0.0,<4` in the base dependency and every extra/group.
 Cloud mailbox, credential and task resources follow the SDK contract. The runner keeps

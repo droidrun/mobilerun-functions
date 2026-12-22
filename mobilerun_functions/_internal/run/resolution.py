@@ -180,7 +180,7 @@ async def _device(
     target: DeviceTarget = "cloud" if _cloud_device(run, connection) else "local"
     return await connect_device(
         stack, run.device_id, target=target, platform=run.device_platform,
-        url=run.device_url, connection=connection, client=client,
+        url=run.device_url, client=client,
     )
 
 

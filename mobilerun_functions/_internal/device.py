@@ -41,8 +41,7 @@ async def connect_device(
     target: DeviceTarget,
     platform: DevicePlatform | None,
     url: str | None,
-    connection: Connection,
-    client: CloudClient | None = None,
+    client: CloudClient | None,
 ) -> Device:
     """Connect to the run's existing device and return the `mobilerun_core` device unchanged.
 
@@ -50,7 +49,10 @@ async def connect_device(
     """
     if target == "local":
         return await _connect_local(stack, device_id, platform, url)
-    return await _connect_cloud(stack, device_id, connection, client)
+    if not device_id:
+        raise _missing("is not available: this run has no device")
+    assert client is not None
+    return await _connect_cloud(stack, device_id, client)
 
 
 def _local_backend(platform: str | None, url: str | None) -> BackendKind:
@@ -84,13 +86,10 @@ async def _connect_local(
 
 
 async def _connect_cloud(
-    stack: AsyncExitStack, device_id: str | None, connection: Connection, client: CloudClient | None
+    stack: AsyncExitStack, device_id: str, client: CloudClient
 ) -> Device:
-    if not device_id:
-        raise _missing("is not available: this run has no device")
     from mobilerun_core import Devices
-    if client is None:
-        client = await open_cloud_client(stack, connection, "device")
+
     device = await Devices(client=client).get(device_id)
     stack.push_async_callback(device.aclose)
     await device.observe(screenshot=False)
