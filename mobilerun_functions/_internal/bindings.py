@@ -307,13 +307,14 @@ class BoundCollection:
                 resource = await slot.owner.run(self._collection.get(wanted))
             except LocalValidationError as exc:
                 raise NotAvailableError(CREDENTIALS, str(exc)) from None
-            except (ResourceNotFound, NotFoundError, ValueError) as exc:
-                # The SDK also rejects invalid returned credential metadata with ValueError.
-                if slot.local and isinstance(exc, ValueError):
-                    raise
+            except (ResourceNotFound, NotFoundError):
                 resource = None
+            except ValueError:
+                if slot.local:
+                    raise
+                resource = None  # The SDK rejected the returned identity.
             if resource is None or (slot.local and resource.package_name != slot.package):
-                raise NotAvailableError(CREDENTIALS, NOT_FOUND) from None
+                raise NotAvailableError(CREDENTIALS, NOT_FOUND)
         else:
             resource = await slot.owner.run(self._collection.get(id))
         # Keep package membership rows on the collection, never on a selected handle.
