@@ -7,7 +7,9 @@ Cloud devices need MOBILERUN_API_KEY and the [device] extra. Local devices use
 --device-target local with the [local] extra. This Tasks example requires a cloud device
 and --cloud when using the Functions CLI.
 
-For a direct local run, install mobilerun-agents and run python examples/tasks_step.py.
+For a direct local run:
+pip install "mobilerun-agents>0.1.0"
+python examples/tasks_step.py
 
 python -m mobilerun_functions inspect examples/tasks_step.py
 python -m mobilerun_functions run examples/tasks_step.py \

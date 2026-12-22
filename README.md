@@ -883,7 +883,7 @@ if __name__ == "__main__":  # local run only, the platform ignores this block
 ```
 
 ```sh
-pip install mobilerun-agents
+pip install "mobilerun-agents>0.1.0"
 python check_login.py
 ```
 
