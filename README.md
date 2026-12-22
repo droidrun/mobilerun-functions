@@ -41,7 +41,7 @@ The screen-reading example needs an existing cloud device, `MOBILERUN_API_KEY`, 
 extra. The create example provisions its own cloud phone.
 Local devices use `--device-target local` with the `[local]` extra; AI needs `[ai]`.
 Mailbox examples need `[device]` for the cloud adapter, an API key, and existing mailboxes.
-Tasks also needs `--cloud`; resource resolution never buys a device or mailbox.
+The `run` command needs `--cloud` for tasks. Resource resolution never buys a device or mailbox.
 
 | Example | What it shows | Bindings file |
 | --- | --- | --- |
@@ -699,8 +699,9 @@ In the platform the task goes through the run's own task routes, which hand the 
 lease to the task and take it back when the task ends. Refusals surface as
 `NotAvailableError("tasks", code)` with the code `device_lease_not_held`, `tasks_not_declared`,
 `run_not_active` or `device_not_in_run`. With `--cloud` the public tasks API is used with your
-own key. Local execution without `--cloud` fails before `main` with
-`NotAvailableError("tasks", "needs --cloud")`. See [tasks_step.py](examples/tasks_step.py) for one explicit agent step.
+own key. The `run` command without `--cloud` fails before `main` with
+`NotAvailableError("tasks", "needs --cloud")`. To call the function directly, see
+[Run agent steps with your own agent](#run-agent-steps-with-your-own-agent).
 Tasks appears as `requires.tasks: true`; prefer deterministic device calls where possible.
 
 No ctx method buys, creates, or deletes resources. Tasks consume usage like any task.
@@ -822,6 +823,73 @@ Portal tokens and URLs are read by `mobilerun-core` from its own environment var
 (`MOBILERUN_ANDROID_PORTAL_TOKEN`, `MOBILERUN_IOS_PORTAL_TOKEN`, …); this package never reads or
 passes them. The Android Portal needs a token; the iOS one may run without it. A missing serial,
 URL or required token raises `NotAvailableError`.
+
+### Run agent steps with your own agent
+
+When your function declares `tasks: Tasks`, Mobilerun supplies hosted tasks on the platform and
+you pass your own tasks for a local run.
+
+Save this file as `check_login.py`. Set `package` to an app installed on your emulator.
+
+```python
+from pydantic import BaseModel
+
+from mobilerun_functions import Context, Device, ScriptError, Tasks, script, wait_or_stop
+
+
+class Input(BaseModel):
+    package: str = "com.example.app"
+
+
+class Check(BaseModel):
+    signed_in: bool
+
+
+class Ctx(Context):
+    device: Device
+    tasks: Tasks
+
+
+@script
+async def main(input: Input, ctx: Ctx) -> Check:
+    await ctx.device.start_app(input.package)
+    task = await ctx.tasks.run(
+        task="Check whether the screen shows a signed-in account.",
+        device_id=ctx.device.id,
+        output_schema=Check,
+        max_steps=5,
+    )
+    result = await wait_or_stop(task)
+    if result.status != "completed" or result.output is None:
+        raise ScriptError("login_check_failed", "The agent did not return a login check.")
+    return Check.model_validate(result.output)
+
+
+if __name__ == "__main__":  # local run only, the platform ignores this block
+    import asyncio
+
+    from mobilerun import Tasks as LocalTasks
+    from mobilerun_agents import MobilerunAgent
+    from mobilerun_core import LocalDevices
+
+    from mobilerun_functions import RunInfo
+
+    async def local() -> None:
+        async with await LocalDevices().get("emulator-5554") as phone:
+            tasks = LocalTasks(device=phone, agent=MobilerunAgent())
+            print(await main(Input(), Ctx(RunInfo(), device=phone, tasks=tasks)))
+
+    asyncio.run(local())
+```
+
+```sh
+pip install mobilerun-agents
+python check_login.py
+```
+
+- Push the same file to Mobilerun unchanged.
+- The local run needs `mobilerun` and `mobilerun-agents`. `mobilerun-functions` itself needs neither.
+- Use any object with the `Tasks` interface, or pass another agent to `LocalTasks`. A configured model may use LLM tokens.
 
 ## Commands reference
 

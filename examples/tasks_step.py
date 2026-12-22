@@ -5,7 +5,9 @@ calls where possible; agent steps must not be hidden.
 
 Cloud devices need MOBILERUN_API_KEY and the [device] extra. Local devices use
 --device-target local with the [local] extra. This Tasks example requires a cloud device
-and --cloud; Tasks is unavailable with local execution.
+and --cloud when using the Functions CLI.
+
+For a direct local run, install mobilerun-agents and run python examples/tasks_step.py.
 
 python -m mobilerun_functions inspect examples/tasks_step.py
 python -m mobilerun_functions run examples/tasks_step.py \
@@ -51,3 +53,20 @@ async def main(input: Input, ctx: Ctx) -> Output:
         and result.output is not None
         and Check.model_validate(result.output).signed_in
     )
+
+
+if __name__ == "__main__":  # local run only, the platform ignores this block
+    import asyncio
+
+    from mobilerun import Tasks as LocalTasks
+    from mobilerun_agents import MobilerunAgent
+    from mobilerun_core import LocalDevices
+
+    from mobilerun_functions import RunInfo
+
+    async def local() -> None:
+        async with await LocalDevices().get("emulator-5554") as phone:
+            tasks = LocalTasks(device=phone, agent=MobilerunAgent())
+            print(await main(Input(), Ctx(RunInfo(), device=phone, tasks=tasks)))
+
+    asyncio.run(local())
