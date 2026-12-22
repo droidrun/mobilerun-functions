@@ -704,7 +704,9 @@ own key. The `run` command without `--cloud` fails before `main` with
 [Run agent steps with your own agent](#run-agent-steps-with-your-own-agent).
 Tasks appears as `requires.tasks: true`; prefer deterministic device calls where possible.
 
-No ctx method buys, creates, or deletes resources. Tasks consume usage like any task.
+Only `ctx.devices` creates and terminates resources, and it manages only devices. A created
+device costs money and stays in your account until you terminate it. Tasks consume usage like
+any task.
 
 ### Files and artifacts
 
