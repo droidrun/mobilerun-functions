@@ -25,6 +25,8 @@ Local runs accept a single mailbox by `{label: signup}` and a credential by
 Use the run device for proxy status. A credential list now requires async iteration.
 Protected input requires a focused field and an allowed app. If multiple credentials match,
 `type_field` refuses before reading values. Select a credential by ID and use `type_credential`.
+Open fake and cloud credentials with `await ctx.store.get(ref(login).id)` using the owner UUID.
+Local file credentials use `package/name`.
 For the 0.2.0 task call, hosted runs round the requested timeout up to whole seconds.
 The runner no longer clamps it to 1–2700 seconds. The service validates the request.
 

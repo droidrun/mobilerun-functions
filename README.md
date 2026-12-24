@@ -155,13 +155,17 @@ the cloud adapter. A test fills it with a fake instead, with no network, device 
 `mobilerun_functions.testing` provides fakes for non-device ports and works after a bare
 `pip install mobilerun-functions` (no extras): `FakeDevice` (core's in-memory device),
 `FakeMailbox` (returns the queued `codes`),
-`FakeCredential(package, name, fields)` (its `id` is `package/name`; it types only
+`FakeCredential(package, name, fields)` (its `id` is the credential name. It types only
 while its package is in the foreground and records `(package, name, field)` in `typed`),
-`FakeCredentials([login])` and `FakeMailboxes(...)` (collections listed and opened by id),
+`FakeCredentials([login])` (opens by owner UUID) and `FakeMailboxes(...)` (opens by mailbox ID),
 `FakeTasks` (starts a `FakeTask` with the configured status, message and output;
 records the keywords passed to `run` in `calls`; callers validate `status.output`) and `FakeAI` (placeholder
 `base_url` and `api_key`; `openai()` needs the `openai` package). Any object with the interface's
 methods works too.
+
+On a fake credential, `login.info.id` and `ref(login).id` both give the owner UUID.
+Import `ref` from `mobilerun_functions` and use `await ctx.store.get(ref(login).id)`
+with a fake or cloud credential store.
 
 The device is core's `Device`. Use `FakeDevice.build()` from `mobilerun_functions.testing`
 (it records its actions in `calls`), or the standard library's `AsyncMock(spec=Device)`:
@@ -561,9 +565,11 @@ selectors before connecting a device, even with `--cloud`. Local scripts run as 
 Collections load on demand and need no selection.
 Iterate `ctx.inboxes.list()` with `async for` to receive mailbox handles; metadata such as
 labels is in `box.info.label`. `await ctx.inboxes.get(box.id)` opens a mailbox by ID.
-Iterate `ctx.store.list()` for credential handles with `credential.info.credential_name`,
-`credential.info.fields` (SDK field rows, each with `.field_type`), and `.package_name`.
-`await ctx.store.get(ref(credential).id)` opens a cloud credential; local files use `credential.id`.
+Iterate `ctx.store.list()` for credential handles with `login.info.credential_name`,
+`login.info.fields` (SDK field rows, each with `.field_type`), and `login.package_name`.
+`await ctx.store.get(ref(login).id)` opens a cloud or fake credential by owner UUID.
+For both, `login.id` is the name and `login.info.id` is the UUID. Local files use
+`await ctx.store.get(login.id)`, where `login.id` is `package/name`.
 Tests can pass lists directly by slot name, such as `accounts=[login]`.
 
 To use a private local file, replace the credential entries with these references.
