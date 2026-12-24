@@ -18,9 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from mobilerun_core import Credentials, Secret
-from mobilerun_core.domains import Credential, ResourceRef
-from mobilerun_core.testing import FakeCredential as CoreFakeCredential
-from mobilerun_core.testing import FakeCredentials as CoreFakeCredentials
+from mobilerun_core.domains import Credential, DictCredentials, ResourceRef
 from mobilerun_core.testing import FakeDevice
 from mobilerun_sdk import AsyncMobilerun as SDKClient
 from mobilerun_sdk.sdk import AsyncTaskManager
@@ -1871,22 +1869,18 @@ def test_a_local_id_of_another_case_is_refused_before_main(tmp_path, run_script)
     )
 
 
-class ListedButOtherPackage(CoreFakeCredentials):
-    """A source whose listing names `app/work` but whose `get` opens a package `APP` login."""
-
-    async def list(self, *, package_name=None):
-        yield CoreFakeCredential("app", "work", ["password"])
-
-
 def test_a_local_credential_of_another_package_is_refused_after_opening():
-    other = CoreFakeCredential("APP", "work", ["password"], id="app/work")
-    store = credential_store(ListedButOtherPackage([other]), "app", local=True)
+    listed = DictCredentials({"app": {"work": {"password": "one"}}})
+    other = DictCredentials({"APP": {"work": {"password": "two"}}})
+    listed.get = AsyncMock(return_value=asyncio.run(other.get("APP/work")))
+    store = credential_store(listed, "app", local=True)
 
     async def open_it():
         return await store.get("app/work")
 
     with pytest.raises(NotAvailableError, match="credential not found for the declared package"):
         asyncio.run(open_it())
+    listed.get.assert_awaited_once_with("app/work")
 
 
 def test_a_file_credential_has_no_cloud_reference_and_no_task_request(tmp_path):

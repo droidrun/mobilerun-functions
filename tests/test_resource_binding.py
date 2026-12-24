@@ -127,7 +127,9 @@ def test_a_bound_mailbox_call_runs_on_the_owner_loop_and_properties_read_through
 def test_a_bound_credential_call_runs_on_the_owner_loop_and_the_slot_package_reads_through(
     runner_loop,
 ):
-    login = LoopCredential("com.example", "work", ["password"], id="login-1")
+    login = LoopCredential(
+        "com.example", "work", ["password"], id="6da5233b-3521-4ead-abe8-11fe784881fd",
+    )
     login.loops = []
     device = device_showing("com.example")
     bound = bind(login, LoopOwner(runner_loop), package="com.example", run_device=device)
@@ -135,8 +137,9 @@ def test_a_bound_credential_call_runs_on_the_owner_loop_and_the_slot_package_rea
     assert login.loops == [runner_loop]
     assert (bound.id, bound.info.credential_name,
             tuple(f.field_type for f in bound.info.fields), bound.package_name) == (
-        "login-1", "work", ("password",), "com.example",
+        "work", "work", ("password",), "com.example",
     )
+    assert ref(bound).id == "6da5233b-3521-4ead-abe8-11fe784881fd"
 
 
 def test_a_collection_get_returns_a_bound_resource_and_list_runs_on_the_owner_loop(runner_loop):
@@ -185,15 +188,20 @@ def test_a_credentials_collection_opens_only_ids_the_owner_lists_for_its_package
     theirs = FakeCredential("com.other", "work", ["password"])
     store = bind_collection(
         FakeCredentials([mine, theirs]), Credential, LoopOwner(runner_loop),
-        package="com.example", local=True,
+        package="com.example",
     )
 
     async def use():
-        opened = await store.get(mine.id)
+        opened = await store.get(ref(mine).id)
         with pytest.raises(NotAvailableError, match="credential not found"):
-            await store.get(theirs.id)
+            await store.get(ref(theirs).id)
+        with pytest.raises(NotAvailableError, match="credential not found"):
+            await store.get("com.example/work")
         return opened
-    assert asyncio.run(use()).id == mine.id
+
+    opened = asyncio.run(use())
+    assert opened.id == "work"
+    assert inspect.unwrap(opened) is mine
 
 
 class Counter(Protocol):
