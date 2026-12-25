@@ -56,8 +56,6 @@ Local file IDs stay `package/name`; local references are refused. Mailbox/creden
 keep the existing `not found` binding reason. Device connections use `Devices.get`
 or `LocalDevices.get` and close the handle before its SDK client.
 
-The lockfile is intentionally unchanged until core 3 is available from the package index.
-
 Review fixes restore device reachability checks before `main`, public task IDs on hosted
 tasks, and cleanup of unfinished started tasks at run exit (including errors and cancellation).
 Task collection reads forward the inherited core collection contract; hosted collection reads
