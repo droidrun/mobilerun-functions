@@ -18,9 +18,9 @@ from ..api.errors import (
     ScriptError,
 )
 from ..constants import ERROR_MESSAGE_MAX_CHARS, INPUT_ECHO_MAX_BYTES
+from ..io import dumps_json, one_line
 from ..script.entry import EntryPoint
 from ..script.validate import revalidate, validation_details
-from .io import dumps_json, one_line
 
 _UNSET = object()
 

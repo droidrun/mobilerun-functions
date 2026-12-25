@@ -2,32 +2,43 @@
 
 from __future__ import annotations
 
-import sys
 import types
 import typing
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, get_type_hints
 
+from mobilerun_core.domains import (
+    Credential,
+    Credentials,
+    Device,
+    Mailbox,
+    Mailboxes,
+    PhoneNumber,
+    PhoneNumbers,
+    Proxies,
+    Proxy,
+    Tasks,
+)
+
 from ..ai import AI
-from ..api.binding import Binding
+from ..api.binding import LABEL_ERROR, Binding, valid_reference
 from ..api.context import Context, RunInfo
 from ..api.errors import EntryPointError
-from ..credentials.port import Credential, Credentials
-from ..mailboxes.port import Mailbox, Mailboxes
-from ..proxy import Proxy
-from ..tasks.port import Tasks
+from ..devices import Devices
 
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
-SINGULAR = (Credential, Mailbox)
+SINGULAR = (Credential, Mailbox, Proxy, PhoneNumber)
+LOCAL_DOMAINS = (Proxy, Proxies, PhoneNumber, PhoneNumbers)
 MAILBOX_KINDS = (Mailbox, Mailboxes)
 KIND: dict[type, str] = {
     Mailbox: "mailbox", Credential: "credential",
     Mailboxes: "mailboxes", Credentials: "credentials",
 }
-SLOTS = tuple(KIND)
-INTERFACES = (*SLOTS, Proxy, Tasks, AI)
+SLOTS = (*KIND, *LOCAL_DOMAINS)
+INTERFACES = (*SLOTS, Tasks, AI, Devices)
+CORE_DOMAINS_MODULE = "mobilerun_core.domains"
 _IMPLEMENTATION_HINT = (
     "the implementation belongs in the local configuration; "
     "declare the interface type with binding(...)"
@@ -35,14 +46,18 @@ _IMPLEMENTATION_HINT = (
 
 
 def is_device(interface: object) -> bool:
-    """Whether `interface` is Core's `AsyncDevice`; a script that declares it imported Core."""
-    core = sys.modules.get("mobilerun_core")
-    async_device = getattr(core, "AsyncDevice", None)
-    return async_device is not None and interface is async_device
+    """Whether `interface` is Core's `Device`."""
+    return interface is Device
 
 
 def declares_device(interfaces: Iterable[object]) -> bool:
     return any(is_device(interface) for interface in interfaces)
+
+
+def _is_core_domain_type(interface: object) -> bool:
+    """A core domain interface or implementation: a resource, not a device."""
+    module = getattr(interface, "__module__", "")
+    return interface in INTERFACES or module.startswith(CORE_DOMAINS_MODULE + ".")
 
 
 def _is_other_core_device_type(interface: object) -> bool:
@@ -53,7 +68,7 @@ def _is_other_core_device_type(interface: object) -> bool:
         )
     module = getattr(interface, "__module__", "")
     from_core = isinstance(interface, type) and module.split(".")[0] == "mobilerun_core"
-    return from_core and not is_device(interface)
+    return from_core and not is_device(interface) and not _is_core_domain_type(interface)
 
 
 @dataclass(frozen=True)
@@ -94,7 +109,7 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
             interface = args[0]
         default = getattr(ctx, name, Binding())
         if _is_other_core_device_type(interface):
-            raise EntryPointError(f"{name}: declare the device as mobilerun_core.AsyncDevice")
+            raise EntryPointError(f"{name}: declare the device as mobilerun_core.Device")
         known = interface in INTERFACES or is_device(interface)
         valid = known and isinstance(default, Binding)
         if not valid:
@@ -102,22 +117,27 @@ def declarations(ctx: type[Context]) -> tuple[Declaration, ...]:
         duplicate_resource = interface in seen and interface not in SLOTS
         if duplicate_resource:
             raise EntryPointError(f"{name}: at most one {interface.__name__} binding is allowed")
-        _validate_options(name, interface, default)
+        _validate_options(name, interface, default, many)
         seen.add(interface)
         result.append(Declaration(name, interface, default, many))
     has_device = declares_device(seen)
     if Tasks in seen and not has_device:
-        raise EntryPointError("tasks: requires an AsyncDevice binding")
-    if Proxy in seen and not has_device:
-        raise EntryPointError("proxy: requires an AsyncDevice binding")
+        raise EntryPointError("tasks: requires a Device binding")
     return tuple(result)
 
 
-def _validate_options(name: str, interface: type, options: Binding) -> None:
+def _validate_options(name: str, interface: type, options: Binding, many: bool) -> None:
+    if options.label is not None:
+        valid_label = interface is Mailbox and not many and options.package is None
+        if not valid_label:
+            raise EntryPointError(f"{name}: {LABEL_ERROR}")
+        return
     if interface in (Credential, Credentials):
-        valid_package = isinstance(options.package, str) and options.package.strip()
-        if not valid_package:
-            raise EntryPointError(f'{name}: {interface.__name__} requires binding(package="...")')
+        if not valid_reference(options.package):
+            raise EntryPointError(
+                f"{name}: {'Credential' if interface is Credential else 'Credentials'} "
+                'requires binding(package="...")'
+            )
         return
     if options != Binding():
         raise EntryPointError(f"{name}: {interface.__name__} accepts only binding()")
@@ -128,7 +148,7 @@ def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
     slots = []
     packages = set()
     for item in items:
-        if not item.slot:
+        if item.interface not in KIND:  # Only slots supported by the hosted runner.
             continue
         slot = {"name": item.name, "kind": KIND[item.interface], "many": item.many}
         if item.options.package is not None:
@@ -140,7 +160,7 @@ def requirements(items: tuple[Declaration, ...]) -> dict[str, Any]:
         "credentials": sorted(packages),
         "mailbox": bool(interfaces.intersection(MAILBOX_KINDS)),
         "slots": slots,
-        "proxy": Proxy in interfaces,
+        "proxy": False,  # Retain the hosted wire field without requesting a proxy.
         "tasks": Tasks in interfaces,
         "ai": AI in interfaces,
     }

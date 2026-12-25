@@ -1,3 +1,3 @@
-# Use an existing cloud account and mailbox with --cloud.
-credentials: work
+# Use an existing cloud credential and mailbox with --cloud (ids from `credentials.list()`).
+credentials: 00000000-0000-0000-0000-000000000002
 mailbox: 00000000-0000-0000-0000-000000000001

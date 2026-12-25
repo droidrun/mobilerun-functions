@@ -12,9 +12,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
-from mobilerun_functions import MailboxInfo
+from mobilerun_functions import Device, Devices
 from mobilerun_functions._internal import cli
-from mobilerun_functions._internal.run.bindings_file import Selection, read_bindings
+from mobilerun_functions._internal.run.bindings_file import (
+    Selection,
+    read_bindings,
+)
 from mobilerun_functions._internal.script.loader import load_script
 from mobilerun_functions.testing import (
     FakeAI,
@@ -28,6 +31,15 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
 EXPECTED_REQUIRES = {
     "hello": {
+        "device": False,
+        "credentials": [],
+        "mailbox": False,
+        "slots": [],
+        "proxy": False,
+        "tasks": False,
+        "ai": False,
+    },
+    "create_device": {
         "device": False,
         "credentials": [],
         "mailbox": False,
@@ -120,7 +132,7 @@ EXPECTED_REQUIRES = {
             },
             {"name": "mailbox", "kind": "mailbox", "many": False},
         ],
-        "proxy": True,
+        "proxy": False,
         "tasks": True,
         "ai": True,
     },
@@ -176,7 +188,15 @@ class FakeMailboxes:
     """The public Mailboxes protocol has no bundled collection fake."""
 
     async def list(self):
-        return [MailboxInfo("mailbox-demo", "signup@example.test", "signup")]
+        from mobilerun_sdk.sdk import AsyncMailbox
+        from mobilerun_sdk.types.mailbox_list_response import Item
+        from test_sdk_bindings import mailbox_item
+
+        yield AsyncMailbox(
+            None,
+            "mailbox-demo",
+            Item.model_validate(mailbox_item("mailbox-demo", "signup", "signup@example.test")),
+        )
 
     async def get(self, id):
         assert id == "mailbox-demo"
@@ -253,6 +273,28 @@ def test_non_device_examples_run_with_public_fakes(name, input, ports, expected)
 
 
 @pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize(
+    "start_app_error, succeeded",
+    [
+        pytest.param(None, True, id="success"),
+        pytest.param(RuntimeError("app failed to start"), False, id="start-app-error"),
+    ],
+)
+def test_create_device_example_terminates_created_phone(start_app_error, succeeded):
+    phone = AsyncMock(spec=Device)
+    phone.id = "created-phone"
+    phone.start_app.side_effect = start_app_error
+    phone.observe.return_value = SimpleNamespace(elements=())
+    devices = AsyncMock(spec=Devices)
+    devices.create.return_value = phone
+
+    envelope = run_script(EXAMPLES / "create_device.py", devices=devices)
+
+    devices.terminate.assert_awaited_once_with("created-phone")
+    assert envelope["ok"] is succeeded, envelope
+
+
+@pytest.mark.usefixtures("offline")
 def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
     mailbox = FakeMailbox("signup@example.test", codes=["482915"])
     envelope = run_script(
@@ -260,7 +302,13 @@ def test_signup_reports_arrival_without_exposing_the_code(capsys, caplog):
         {"sender": "no-reply@example.test"},
         signup=mailbox,
     )
-    assert mailbox.waits == [{"sender": "no-reply@example.test", "timeout": 60, "after": None}]
+    assert mailbox.waits == [
+        {
+            "sender": "no-reply@example.test",
+            "timeout": 60,
+            "after": __import__("mobilerun_sdk").omit,
+        }
+    ]
     assert envelope["ok"] is True, envelope
     assert envelope["result"] == {"address": "signup@example.test", "code_arrived": True}
     assert "482915" not in json.dumps(envelope)
@@ -317,20 +365,28 @@ def test_private_credentials_copy_is_ignored():
         (
             "bindings",
             {
-                "credentials": Selection(["work"]),
+                "credentials": Selection(["00000000-0000-0000-0000-000000000002"]),
                 "mailbox": Selection(["00000000-0000-0000-0000-000000000001"]),
             },
         ),
         (
             "login_credential",
-            {"login": Selection(["work"], EXAMPLES / "bindings" / "../credentials.yaml")},
+            {
+                "login": Selection(
+                    ["com.example.app/work"], EXAMPLES / "bindings" / "../credentials.yaml"
+                )
+            },
         ),
-        ("signup_mailbox", {"signup": Selection(["00000000-0000-0000-0000-000000000001"])}),
+        (
+            "signup_mailbox",
+            {"signup": Selection(["00000000-0000-0000-0000-000000000001"])},
+        ),
         (
             "many_accounts",
             {
                 "accounts": Selection(
-                    ["work", "shop"], EXAMPLES / "bindings" / "../credentials.yaml"
+                    ["com.example.app/work", "com.example.app/shop"],
+                    EXAMPLES / "bindings" / "../credentials.yaml",
                 ),
                 "pool": Selection(["00000000-0000-0000-0000-000000000001"]),
             },
