@@ -1,10 +1,10 @@
 """Run a script against fake adapters, without network, a device or credentials.
 
 Every `Context` member a script declares is a port; the runner fills it with the local or the
-cloud adapter. A test fills it with a fake instead. The device is Core's own `AsyncDevice`, so
-a test passes a stdlib mock of that class; there is no Functions fake for it::
+cloud adapter. A test fills it with a fake instead. The device is Core's own `Device`; a
+test passes Core's `FakeDevice` (re-exported here) or a stdlib mock of that class::
 
-    device = AsyncMock(spec=AsyncDevice)
+    device = FakeDevice.build("fake-1")
     ctx = Ctx(RunInfo(), device=device, mailbox=FakeMailbox(codes=["123456"]))
     await main(Input(), ctx)
 
@@ -23,23 +23,31 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from mobilerun_core.testing import (
+    FakeCredential,
+    FakeCredentials,
+    FakeDevice,
+    FakeDevices,
+    FakeMailbox,
+    FakeMailboxes,
+    FakeTasks,
+)
+
 from ._internal.ai import FakeAI
 from ._internal.api.context import RunInfo
 from ._internal.api.errors import RunnerFault as RunnerFault
 from ._internal.api.schema import input_schema as input_schema
 from ._internal.api.schema import output_schema as output_schema
-from ._internal.credentials.fake import FakeCredential, FakeCredentials
-from ._internal.mailboxes.fake import FakeMailbox
-from ._internal.proxy import FakeProxy
 from ._internal.run.runner import RunOptions, run
-from ._internal.tasks.fake import FakeTasks
 
 __all__ = [
     "FakeAI",
     "FakeCredential",
     "FakeCredentials",
+    "FakeDevice",
+    "FakeDevices",
     "FakeMailbox",
-    "FakeProxy",
+    "FakeMailboxes",
     "FakeTasks",
     "RunnerFault",
     "input_schema",

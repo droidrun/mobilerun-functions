@@ -13,7 +13,7 @@ from mobilerun_functions import (
     STATE_MAX_BYTES,
 )
 from mobilerun_functions._internal import cli
-from mobilerun_functions._internal.run.io import atomic_write_text
+from mobilerun_functions._internal.io import atomic_write_text
 
 
 def test_success(run_script):
@@ -263,15 +263,6 @@ RUN_INFO = (
 )
 
 
-def test_cli_help_without_httpx():
-    code = (
-        "import sys; sys.modules['httpx'] = None\n"
-        "from mobilerun_functions._internal.cli import main; main(['--help'])"
-    )
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-
-
 BASE_INSTALL_DRIVER = """
 import sys
 for name in sys.argv[1].split(","):
@@ -287,7 +278,7 @@ codes = [
 ]
 sys.exit(max(codes))
 """
-OPTIONAL_PACKAGES = "httpx,mobilerun_core,mobilerun_core_local,mobilerun_sdk,yaml,openai"
+OPTIONAL_PACKAGES = "mobilerun_core_local,yaml,openai"
 
 
 def test_base_install_runs_a_device_free_script_with_no_optional_package(tmp_path, write_script):
@@ -803,7 +794,7 @@ def test_runner_fault_public_imports_are_identical():
 
     assert RunnerFault is ErrorFault is RunnerFaultCompat
     assert DatasetSink is Sink
-    assert __version__ == "0.2.1rc2"
+    assert __version__ == "0.3.0"
 
 
 def test_not_available_error_keeps_normalized_reason():

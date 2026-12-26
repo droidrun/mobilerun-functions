@@ -33,6 +33,6 @@ class Ctx(Context):
 
 @script
 async def main(input: Input, ctx: Ctx) -> Output:
-    names = [account.name for account in ctx.accounts]
+    names = [account.info.credential_name for account in ctx.accounts]
     addresses = [mailbox.address for mailbox in ctx.pool]
     return Output(accounts=names, addresses=addresses)

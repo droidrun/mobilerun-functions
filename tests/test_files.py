@@ -25,7 +25,7 @@ from mobilerun_functions import (
     RunNotActiveError,
     RunOutputError,
 )
-from mobilerun_functions._internal.run.payload import CHUNK_BYTES, Payload
+from mobilerun_functions._internal.files.payload import CHUNK_BYTES, Payload
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 README = (Path(__file__).parent.parent / "README.md").read_text()

@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+import sys
 from pathlib import Path
 
 from mobilerun_functions import (
@@ -59,6 +60,23 @@ def test_the_readme_sample_is_a_valid_script(tmp_path, capsys):
         "name",
         "unitPrice",
     }
+
+
+def test_readme_local_agent_sample_inspects_without_agent_packages(tmp_path, capsys, monkeypatch):
+    from mobilerun_functions._internal import cli
+
+    section = README.split("### Run agent steps with your own agent")[1]
+    sample = re.search(r"```python\n(.*?)```", section.split("## Commands reference")[0], re.S)
+    assert sample
+    path = tmp_path / "check_login.py"
+    path.write_text(sample.group(1))
+    monkeypatch.setitem(sys.modules, "mobilerun", None)
+    monkeypatch.setitem(sys.modules, "mobilerun_agents", None)
+
+    assert cli.main(["inspect", str(path)]) == 0
+    requires = json.loads(capsys.readouterr().out)["requires"]
+    assert requires["tasks"] is True
+    assert requires["device"] is True
 
 
 def test_readme_section_order():

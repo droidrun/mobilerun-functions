@@ -14,8 +14,9 @@ from pydantic import BaseModel
 from ..api.context import Context
 from ..api.errors import EntryPointError
 from ..constants import MODULE_NAME
+from ..devices import Devices
 from ..files.dataset import Dataset
-from .declarations import Declaration, declarations, declares_device
+from .declarations import Declaration, declarations, is_device
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -142,9 +143,11 @@ def _build(func: Any) -> EntryPoint:
 
     bindings = declarations(context_model)
     is_async = inspect.iscoroutinefunction(func)
-    if declares_device(item.interface for item in bindings) and not is_async:
+    if not is_async and any(
+        is_device(item.interface) or item.interface is Devices for item in bindings
+    ):
         raise EntryPointError(
-            f"{func.__name__}: an AsyncDevice binding needs an async entry point (`async def`)"
+            f"{func.__name__}: a Device or Devices binding needs an async entry point (`async def`)"
         )
     output_model = _output_model(hints)
     return EntryPoint(

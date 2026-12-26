@@ -1,4 +1,4 @@
-"""Combined device, credential, mailbox, proxy, Tasks and AI demonstration.
+"""Combined device, credential, mailbox, Tasks and AI demonstration.
 
 python -m mobilerun_functions inspect examples/bindings.py
 python -m mobilerun_functions run examples/bindings.py \
@@ -10,19 +10,20 @@ with existing resources. Without --cloud, Tasks is unavailable.
 For focused demonstrations, see the other examples in this directory.
 """
 
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
 from mobilerun_functions import (
     AI,
     Context,
     Credential,
+    Device,
     Mailbox,
-    Proxy,
     ScriptError,
     Tasks,
     binding,
     script,
+    type_credential,
+    wait_or_stop,
 )
 
 
@@ -39,10 +40,9 @@ class Confirmation(BaseModel):
 
 
 class Ctx(Context):
-    device: AsyncDevice
+    device: Device
     credentials: Credential = binding(package="com.example.app")
     mailbox: Mailbox
-    proxy: Proxy
     tasks: Tasks
     ai: AI
 
@@ -55,18 +55,22 @@ async def main(input: Input, ctx: Ctx) -> Output:
     if not matches:
         raise ScriptError("field_missing", "No Password field is visible")
     await ctx.device.tap_element(matches[0])
-    await ctx.credentials.type_field(ctx.device, "password")
+    await type_credential(ctx.device, ctx.credentials, "password")
     async with ctx.ai.openai() as client:
         reply = await client.chat.completions.create(
             model="openai/gpt-4o",
             messages=[{"role": "user", "content": "Say hello in one word"}],
         )
     ctx.log.info(reply.choices[0].message.content)
-    code = await ctx.mailbox.wait_for_code()
+    code = (await ctx.mailbox.wait_for_otp()).code
     await ctx.device.type(code)
-    check = await ctx.tasks.run(
-        "Check whether the confirmation completed successfully",
-        device=ctx.device,
-        output=Confirmation,
+    check = await wait_or_stop(await ctx.tasks.run(
+        task="Check whether the confirmation completed successfully",
+        device_id=ctx.device.id,
+        output_schema=Confirmation,
+    ))
+    return Output(
+        success=check.status == "completed"
+        and check.output is not None
+        and Confirmation.model_validate(check.output).confirmed
     )
-    return Output(success=check.success and check.output is not None and check.output.confirmed)
