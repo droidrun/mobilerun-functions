@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased — core 3 migration
+## 0.3.1 (2026-12-29)
+
+Hosted functions can bind existing phone numbers and read their messages through
+`PhoneNumber`, `list[PhoneNumber]` and `PhoneNumbers`.
+`Devices.create()` now waits up to 180 seconds for readiness by default.
+`inspect` warns when a script declares a local-only proxy binding.
+
+## 0.3.0 (2026-12-28): Core 3
 
 Scripts can declare `Devices` to create, open, list and terminate account cloud devices.
 Create failures during handle setup attempt to delete the device and report its ID.
@@ -34,6 +41,7 @@ The runner no longer clamps it to 1–2700 seconds. The service validates the re
 |---|---|
 | **Breaking** · Functions 0.2 refused APK installs and reinstalls, app uninstalls, stopping apps with data clearing, file deletion, proxy and location changes, locale and timezone changes, and Portal maintenance. | Scripts can run these actions when the device supports them and the run key has the required server permissions. |
 | **Breaking** · `proxy: Proxy` and `await ctx.proxy.status()` | Declare `device: Device` and call `await ctx.device.proxy_status()`. The 0.2.0 `FakeProxy` was retired with device-bound `Proxy.status()`. Set `device.proxy_status.return_value` on an `AsyncMock(spec=Device)` to a Core `ProxyStatus` in tests. |
+| **Breaking** · `run --credentials-file credentials.yaml` | `run --bindings-file bindings.yaml` with an entry per binding, for example `account: {file: credentials.yaml}`. The path is relative to the bindings file. Credentials files use package, account and fields. |
 | `AccountProxy` (preview) | `Proxy` now exports Core’s account proxy. Its `status` property describes the account resource. |
 | `AsyncDevice` | `Device` (the async core interface) |
 | `CredentialInfo`, `MailboxInfo`, `MailboxMessage` exports | SDK object metadata at `.info`; message objects from `mailbox.messages.list()` |

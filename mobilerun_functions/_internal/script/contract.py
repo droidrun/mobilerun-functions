@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from mobilerun_core.domains import Proxies
+
 from ..._version import SDK_VERSION
 from ..api.schema import dataset_key, model_schema
-from .check import RETURN_ANNOTATION_MISSING, Issue
-from .declarations import requirements
+from .check import LOCAL_ONLY_BINDING, RETURN_ANNOTATION_MISSING, Issue
+from .declarations import LOCAL_DOMAINS, requirements
 from .entry import EntryPoint
 
 
@@ -23,6 +25,16 @@ def inspect_entry(entry: EntryPoint) -> dict[str, Any]:
                 RETURN_ANNOTATION_MISSING, "annotate the return type; no output is assumed"
             ).as_json()
         )
+    for item in entry.bindings:
+        if item.interface in LOCAL_DOMAINS:
+            kind = "Proxies" if item.interface == Proxies else item.interface.__name__
+            warnings.append(
+                Issue(
+                    LOCAL_ONLY_BINDING,
+                    f"{item.name}: {kind} bindings work in local runs only; "
+                    "hosted runs refuse them",
+                ).as_json()
+            )
     output = model_schema(entry.output_model, "serialization") if entry.output_model else None
     return {
         "ok": True,

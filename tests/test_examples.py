@@ -5,12 +5,17 @@ import re
 import shutil
 import socket
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 import yaml
+from mobilerun_sdk.sdk import AsyncNumberMessage, AsyncPhoneNumber
+from mobilerun_sdk.types.number_retrieve_response import NumberRetrieveResponse
+from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
+from test_sdk_bindings import NUMBER_ROW
 
 from mobilerun_functions import Device, Devices
 from mobilerun_functions._internal import cli
@@ -91,6 +96,15 @@ EXPECTED_REQUIRES = {
         "credentials": [],
         "mailbox": True,
         "slots": [{"name": "signup", "kind": "mailbox", "many": False}],
+        "proxy": False,
+        "tasks": False,
+        "ai": False,
+    },
+    "phone_number": {
+        "device": False,
+        "credentials": [],
+        "mailbox": False,
+        "slots": [{"name": "line", "kind": "phone_number", "many": False}],
         "proxy": False,
         "tasks": False,
         "ai": False,
@@ -288,10 +302,51 @@ def test_create_device_example_terminates_created_phone(start_app_error, succeed
     devices = AsyncMock(spec=Devices)
     devices.create.return_value = phone
 
-    envelope = run_script(EXAMPLES / "create_device.py", devices=devices)
+    with patch("asyncio.sleep", new_callable=AsyncMock) as sleep:
+        phone.attach_mock(sleep, "settle")
+        envelope = run_script(EXAMPLES / "create_device.py", devices=devices)
 
     devices.terminate.assert_awaited_once_with("created-phone")
     assert envelope["ok"] is succeeded, envelope
+    if succeeded:
+        sleep.assert_awaited_once_with(3)
+        assert phone.mock_calls == [
+            call.start_app("com.android.settings"),
+            call.settle(3),
+            call.observe(screenshot=False),
+        ]
+    else:
+        sleep.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("offline")
+def test_phone_number_counts_inbound_messages_without_exposing_them(capsys, caplog):
+    info = NumberRetrieveResponse.model_validate({"data": NUMBER_ROW})
+    number = AsyncPhoneNumber(None, "n1", info)
+    message = MessageItem.model_validate({
+        "id": "m1", "direction": "inbound", "kind": "message", "body": "private text",
+        "status": "received", "createdAt": "2026-01-02T00:00:00Z",
+        "occurredAt": "2026-01-02T00:00:00Z",
+    })
+
+    async def messages():
+        yield AsyncNumberMessage(None, message.id, message, info_root="")
+
+    before = datetime.now(UTC)
+    with patch.object(number.messages, "list", return_value=messages()) as list_messages:
+        envelope = run_script(EXAMPLES / "phone_number.py", line=number)
+    after = datetime.now(UTC)
+
+    assert envelope["ok"] is True, envelope
+    assert envelope["result"] == {"state": "active", "inbound_count": 1}
+    list_messages.assert_called_once()
+    since = list_messages.call_args.kwargs["since"]
+    assert list_messages.call_args == call(direction="inbound", since=since)
+    assert before - timedelta(minutes=10) <= since <= after - timedelta(minutes=10)
+    captured = capsys.readouterr()
+    output = json.dumps(envelope) + captured.out + captured.err + caplog.text
+    assert message.body not in output
+    assert number.phone_number not in output
 
 
 @pytest.mark.usefixtures("offline")
@@ -380,6 +435,10 @@ def test_private_credentials_copy_is_ignored():
         (
             "signup_mailbox",
             {"signup": Selection(["00000000-0000-0000-0000-000000000001"])},
+        ),
+        (
+            "phone_number",
+            {"line": Selection(["00000000-0000-0000-0000-000000000001"])},
         ),
         (
             "many_accounts",

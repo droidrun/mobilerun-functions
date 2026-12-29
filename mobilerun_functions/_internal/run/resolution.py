@@ -13,7 +13,6 @@ from mobilerun_core.domains import (
     FileCredentials,
     Mailbox,
     PhoneNumber,
-    PhoneNumbers,
     Proxies,
     Proxy,
     ResourceNotFound,
@@ -32,7 +31,7 @@ from ..common import LoopOwner
 from ..connection import Connection
 from ..device import connect_device, open_cloud_client
 from ..devices import Devices
-from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, is_device
+from ..script.declarations import LOCAL_DOMAINS, MAILBOX_KINDS, PHONE_NUMBER_KINDS, is_device
 from ..script.entry import EntryPoint
 from ..tasks import RunTasks
 from .bindings_file import Selection, check_bound
@@ -88,7 +87,9 @@ async def _resolve(
             setattr(ctx, member, [])
             continue
         try:
-            remote_resource = item.interface in (*MAILBOX_KINDS, *LOCAL_DOMAINS, Devices, Tasks)
+            remote_resource = item.interface in (
+                *MAILBOX_KINDS, *PHONE_NUMBER_KINDS, *LOCAL_DOMAINS, Devices, Tasks,
+            )
             remote_credentials = package is not None and selection.file is None
             remote_device = (
                 is_device(item.interface) and ctx.run.device_id
@@ -114,7 +115,7 @@ async def _resolve(
                 value = bind_collection(core.Mailboxes(client=client), Mailbox, owner)
             elif item.interface in (Proxy, Proxies):
                 value = bind_collection(core.Proxies(client=client), Proxy, owner)
-            elif item.interface in (PhoneNumber, PhoneNumbers):
+            elif item.interface in PHONE_NUMBER_KINDS:
                 value = bind_collection(core.PhoneNumbers(client=client), PhoneNumber, owner)
             elif item.interface is Devices:
                 assert client is not None

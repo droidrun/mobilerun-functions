@@ -66,6 +66,48 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
 
 
+def test_inspect_warns_once_per_local_only_binding(inspect_source):
+    code, out, err = inspect_source(source("route: Proxy\npool: list[Proxy]\nroutes: Proxies"))
+    assert code == 0, err
+    document = json.loads(out)
+    assert document["ok"] is True
+    assert document["requires"]["slots"] == []
+    assert document["warnings"] == [
+        {
+            "code": "local_only_binding",
+            "message": f"{name}: {kind} bindings work in local runs only; hosted runs refuse them",
+        }
+        for name, kind in [("route", "Proxy"), ("pool", "Proxy"), ("routes", "Proxies")]
+    ]
+
+
+def test_inspect_does_not_warn_for_mailbox_or_phone_number(inspect_source):
+    code, out, err = inspect_source(source(
+        "mail: Mailbox\nline: PhoneNumber",
+        before="from mobilerun_functions import PhoneNumber",
+    ))
+    assert code == 0, err
+    assert json.loads(out)["warnings"] == []
+
+
+def test_inspect_reports_phone_number_slots(inspect_source):
+    code, out, err = inspect_source(source(
+        "route: Proxy\nline: PhoneNumber\npool: list[PhoneNumber]\n"
+        "lines: PhoneNumbers\nroutes: Proxies",
+        before="from mobilerun_functions import PhoneNumber, PhoneNumbers",
+    ))
+    assert code == 0, err
+    assert json.loads(out)["requires"] == {
+        "device": False, "credentials": [], "mailbox": False, "proxy": False,
+        "tasks": False, "ai": False,
+        "slots": [
+            {"name": "line", "kind": "phone_number", "many": False},
+            {"name": "pool", "kind": "phone_number", "many": True},
+            {"name": "lines", "kind": "phone_numbers", "many": False},
+        ],
+    }
+
+
 def test_devices_does_not_change_inspect_requirements(inspect_source):
     baseline_code, baseline, baseline_err = inspect_source(source("ai: AI"))
     assert baseline_code == 0, baseline_err

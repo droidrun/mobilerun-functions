@@ -27,6 +27,7 @@ ENTRY_POINT_INVALID = "entry_point_invalid"
 IMPORT_FAILED = "import_failed"
 SCHEMA_UNSUPPORTED = "schema_unsupported"
 RETURN_ANNOTATION_MISSING = "return_annotation_missing"
+LOCAL_ONLY_BINDING = "local_only_binding"
 # Codes of the issues `inspect` reports (documented in the README).
 INSPECT_ERROR_CODES = (
     SYNTAX_ERROR,
