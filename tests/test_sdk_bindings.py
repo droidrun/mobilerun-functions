@@ -2728,14 +2728,23 @@ def test_hosted_phone_number_bindings(hosted, run_script):
     ]
 
 
-@pytest.mark.parametrize(("bindings", "paths", "reason"), [
-    ({}, [], "add 'line: PHONE_NUMBER_ID' to --bindings-file"),
-    ({"line": "unknown"}, ["/v1/numbers/phones/unknown"], "not found"),
-    ({"line": "foreign"}, ["/v1/numbers/phones/foreign"], "not found"),
+@pytest.mark.parametrize(("bindings", "paths", "response", "reason"), [
+    ({}, [], None, "add 'line: PHONE_NUMBER_ID' to --bindings-file"),
+    (
+        {"line": "unknown"}, ["/v1/numbers/phones/unknown"],
+        (404, {"code": "not_found", "message": "Number not found"}), "not found",
+    ),
+    (
+        {"line": "foreign"}, ["/v1/numbers/phones/foreign"],
+        (403, {"code": "forbidden", "message": "Forbidden"}), "API returned 403",
+    ),
 ], ids=["unbound", "unknown", "foreign"])
-def test_hosted_phone_number_refusal_names_slot(hosted, run_script, bindings, paths, reason):
+def test_hosted_phone_number_refusal_names_slot(
+    hosted, run_script, bindings, paths, response, reason,
+):
     responses, requests = hosted
-    responses.append((404, {"code": "not_found", "message": "Number not found"}))
+    if response is not None:
+        responses.append(response)
     result = run_script(source(
         "line: PhoneNumber", 'print("MAIN")', before=LOCAL_IMPORTS,
     ), extra_args=RUN_ARGS, bindings=bindings)

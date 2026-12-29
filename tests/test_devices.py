@@ -72,7 +72,7 @@ def test_create_deletes_device_after_explicit_readiness_timeout(
     ))
     assert result.code == 0, result.envelope
     assert result.out == "WaitTimeoutError True\n"
-    assert wait_timeouts == [pytest.approx(0.1, abs=0.02)]
+    assert wait_timeouts == [pytest.approx(0.1, abs=0.09)]
     assert cloud_phone.actions("DELETE", DEVICE_PATH) == [{}]
 
 

@@ -453,7 +453,8 @@ async def main(input: Input, ctx: Ctx) -> None:
 ```
 
 `create` returns a ready Core `Device`. It waits 180 seconds by default and attempts to
-delete a device that misses the deadline, so keep `ready_timeout` below the run's time limit.
+delete a device that misses the deadline. The readiness wait starts after the create request
+returns, and deletion can take another 10 seconds, so leave room for both within the run's time limit.
 Use `body_country` to set its country. Open an account device with `await ctx.devices.get(id)`, or iterate
 `ctx.devices.list(**filters)` with `async for`. A created device stays in your account
 after the run unless you terminate it. Functions closes the connections opened through
