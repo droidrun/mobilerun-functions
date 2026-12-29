@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+Hosted functions can bind existing phone numbers and read their messages through
+`PhoneNumber`, `list[PhoneNumber]` and `PhoneNumbers`.
+`Devices.create()` now waits up to 180 seconds for readiness by default.
+
 ## 0.3.0 (2026-12-28): Core 3
 
 Scripts can declare `Devices` to create, open, list and terminate account cloud devices.

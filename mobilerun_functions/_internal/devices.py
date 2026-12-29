@@ -29,7 +29,7 @@ class Devices:
     async def create(
         self,
         *,
-        ready_timeout: float = 300,
+        ready_timeout: float = 180,
         idempotency_key: str | None = None,
         **params: Unpack[DeviceCreateParams],
     ) -> Device:
