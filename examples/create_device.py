@@ -10,6 +10,8 @@ python -m mobilerun_functions run examples/create_device.py \
 Bindings file: none.
 """
 
+import asyncio
+
 from pydantic import BaseModel
 
 from mobilerun_functions import Context, Devices, script
@@ -34,6 +36,8 @@ async def main(input: Input, ctx: Ctx) -> Output:
     )
     try:
         await phone.start_app("com.android.settings")
+        # Give the app's first screen a moment to render.
+        await asyncio.sleep(3)
         screen = await phone.observe(screenshot=False)
         return Output(texts=[node.text for node in screen.elements or () if node.text])
     finally:
