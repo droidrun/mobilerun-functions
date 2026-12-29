@@ -66,6 +66,24 @@ def test_optionless_binding_equals_bare_annotation(inspect_source):
     assert json.loads(bare)["requires"] == json.loads(explicit)["requires"]
 
 
+def test_inspect_reports_phone_number_slots(inspect_source):
+    code, out, err = inspect_source(source(
+        "route: Proxy\nline: PhoneNumber\npool: list[PhoneNumber]\n"
+        "lines: PhoneNumbers\nroutes: Proxies",
+        before="from mobilerun_functions import PhoneNumber, PhoneNumbers",
+    ))
+    assert code == 0, err
+    assert json.loads(out)["requires"] == {
+        "device": False, "credentials": [], "mailbox": False, "proxy": False,
+        "tasks": False, "ai": False,
+        "slots": [
+            {"name": "line", "kind": "phone_number", "many": False},
+            {"name": "pool", "kind": "phone_number", "many": True},
+            {"name": "lines", "kind": "phone_numbers", "many": False},
+        ],
+    }
+
+
 def test_devices_does_not_change_inspect_requirements(inspect_source):
     baseline_code, baseline, baseline_err = inspect_source(source("ai: AI"))
     assert baseline_code == 0, baseline_err

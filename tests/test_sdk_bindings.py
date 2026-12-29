@@ -2682,31 +2682,90 @@ def test_local_collections_only_list_and_open_existing_resources(sdk, run_script
     ]
 
 
-@pytest.mark.parametrize("kind", ["Proxy", "PhoneNumber", "Proxies", "PhoneNumbers"])
+def test_hosted_phone_number_bindings(hosted, run_script):
+    from mobilerun_sdk.types.number_list_response import NumberListResponse
+    from mobilerun_sdk.types.number_retrieve_response import NumberRetrieveResponse
+    from mobilerun_sdk.types.numbers.message_list_response import MessageListResponse
+
+    responses, requests = hosted
+    number = {"data": NUMBER_ROW}
+    other_number = {"data": {**NUMBER_ROW, "id": "n2", "phoneNumber": "+12025550124"}}
+    numbers = domain_page(NUMBER_ROW)
+    messages = domain_page({
+        "id": "m1", "direction": "inbound", "kind": "message", "body": "hello",
+        "status": "received", "createdAt": "2026-01-02T00:00:00Z",
+        "occurredAt": "2026-01-02T00:00:00Z",
+    })
+    NumberRetrieveResponse.model_validate(number)
+    NumberRetrieveResponse.model_validate(other_number)
+    NumberListResponse.model_validate(numbers)
+    MessageListResponse.model_validate(messages)
+    responses.extend([
+        (200, number), (200, other_number), (200, number), (200, numbers), (200, messages),
+    ])
+    result = run_script(source(
+        "line: PhoneNumber\npool: list[PhoneNumber]\nlines: PhoneNumbers",
+        """line = ctx.line
+    print(line.id, line.phone_number, line.state)
+    print([item.id for item in ctx.pool])
+    print([item.id async for item in ctx.lines.list()])
+    message, = [row async for row in line.messages.list(direction="inbound")]
+    print(message.id, message.info.body)
+    assert not any(hasattr(line, key) for key in ("info", "send", "update", "delete"))
+    assert not hasattr(ctx.lines, "create")""",
+        before=LOCAL_IMPORTS,
+    ), extra_args=RUN_ARGS, bindings={"line": "n1", "pool": ["n2", "n1"]})
+    assert result.code == 0, result.err
+    assert result.out.splitlines() == [
+        "n1 +12025550123 active", "['n2', 'n1']", "['n1']", "m1 hello",
+    ]
+    assert package_reads(requests) == [
+        ("GET", "/v1/numbers/phones/n1", {}),
+        ("GET", "/v1/numbers/phones/n2", {}),
+        ("GET", "/v1/numbers/phones/n1", {}),
+        ("GET", "/v1/numbers/phones", {}),
+        ("GET", "/v1/numbers/phones/n1/messages", {"direction": "inbound"}),
+    ]
+
+
+@pytest.mark.parametrize(("bindings", "paths", "reason"), [
+    ({}, [], "add 'line: PHONE_NUMBER_ID' to --bindings-file"),
+    ({"line": "unknown"}, ["/v1/numbers/phones/unknown"], "not found"),
+    ({"line": "foreign"}, ["/v1/numbers/phones/foreign"], "not found"),
+], ids=["unbound", "unknown", "foreign"])
+def test_hosted_phone_number_refusal_names_slot(hosted, run_script, bindings, paths, reason):
+    responses, requests = hosted
+    responses.append((404, {"code": "not_found", "message": "Number not found"}))
+    result = run_script(source(
+        "line: PhoneNumber", 'print("MAIN")', before=LOCAL_IMPORTS,
+    ), extra_args=RUN_ARGS, bindings=bindings)
+    assert result.code == 1
+    assert result.envelope["error"]["message"] == f"NotAvailableError: ctx.line {reason}"
+    assert result.out == ""
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("GET", path) for path in paths
+    ]
+
+
+@pytest.mark.parametrize(("kind", "bindings"), [
+    ("Proxy", {"email": MAILBOX_ID, "resource": "p1"}),
+    ("Proxies", {"email": MAILBOX_ID}),
+])
 @pytest.mark.parametrize("args", [[], ["--cloud"]])
-def test_hosted_local_domains_refused_before_any_io(kind, args, sdk, monkeypatch, run_script):
-    _, requests = sdk
+def test_hosted_local_domains_refused_before_any_io(
+    kind, bindings, args, sdk, monkeypatch, run_script,
+):
+    responses, requests = sdk
+    responses.extend([(200, mailbox_response()), (200, PROXY_ROW)])
     monkeypatch.setenv("MOBILERUN_FUNCTIONS_ENV", "cloud")
     result = run_script(source(
-        f"email: Mailbox\nresource: {kind}", 'print("MAIN")', before=LOCAL_IMPORTS,
-    ), extra_args=args, bindings={"email": MAILBOX_ID})
+        f"email: Mailbox\nresource: {kind}", 'print("MAIN")',
+    ), extra_args=args, bindings=bindings)
     assert result.code == 1
     assert result.envelope["error"]["message"] == (
         "NotAvailableError: ctx.resource only available in local runs"
     )
     assert result.out == "" and requests == []
-
-
-def test_local_domains_do_not_request_hosted_slots_or_device_proxy(inspect_source):
-    code, out, err = inspect_source(source(
-        "route: Proxy\nlines: PhoneNumbers\nline: PhoneNumber\nroutes: Proxies"
-        "\nbox: Mailbox",
-        before=LOCAL_IMPORTS,
-    ))
-    assert code == 0, err
-    requires = json.loads(out)["requires"]
-    assert requires["slots"] == [{"name": "box", "kind": "mailbox", "many": False}]
-    assert requires["proxy"] is False and requires["device"] is False
 
 
 def test_device_proxy_and_account_proxy_remain_distinct(sdk, core, run_script):

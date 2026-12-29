@@ -452,8 +452,9 @@ async def main(input: Input, ctx: Ctx) -> None:
         await ctx.devices.terminate(phone.id)
 ```
 
-`create` waits for the device to be ready and returns a Core `Device`. Use `body_country`
-to set its country. Open an account device with `await ctx.devices.get(id)`, or iterate
+`create` returns a ready Core `Device`. It waits 180 seconds by default and attempts to
+delete a device that misses the deadline, so keep `ready_timeout` below the run's time limit.
+Use `body_country` to set its country. Open an account device with `await ctx.devices.get(id)`, or iterate
 `ctx.devices.list(**filters)` with `async for`. A created device stays in your account
 after the run unless you terminate it. Functions closes the connections opened through
 `create` and `get` at the end of the run. A running device costs money until it is
@@ -479,32 +480,49 @@ Remove the old `proxy: Proxy` declaration when checking the run device. Replace
 In tests, configure the device's `proxy_status()` result directly. The hosted
 `requires.proxy` field remains `false`. A device grants no account proxy access.
 
-#### Account proxies and phone numbers in local runs
+#### Account proxies in local runs
 
 `mobilerun_functions.Proxy` now exports Core's account proxy directly. Replace the
 preview name `AccountProxy` with `Proxy`. Its `status` property describes the account
 resource. An old proxy declaration without an explicit ID fails before any lookup.
 
 ```python
-from mobilerun_functions import Context, PhoneNumber, Proxy
+from mobilerun_functions import Context, Proxy
 
 class Ctx(Context):
     route: Proxy
-    line: PhoneNumber
 ```
 
-Select existing IDs in `--bindings-file`, for example
-`{"route": "PROXY_ID", "line": "PHONE_NUMBER_ID"}`. Use a list of IDs for
-`list[Proxy]` or `list[PhoneNumber]`. For account-wide access, explicitly declare
-`Proxies` or `PhoneNumbers` without a file entry. Each collection supports async iteration
-over `list()` and `await get(id)`. These reads use your local API key, including with
-`--cloud`. Hosted runs refuse these declarations before resolution, and `inspect` omits
-them from hosted slots.
+Select existing IDs in `--bindings-file`, for example `{"route": "PROXY_ID"}`. Use a list
+of IDs for `list[Proxy]`. For account-wide access, declare `Proxies` without a file entry
+and use `list()` with `async for` or `await get(id)`. These reads use your local API key,
+including with `--cloud`. Proxy declarations are local-only and omitted from hosted slots.
 
-Account proxies expose `id`, `name` and `status`. Numbers expose `id`, `phone_number`,
-`state` and `messages`. Iterate `ctx.line.messages.list(direction="inbound")` with
-`async for` and optionally pass `since`. Each message has `id` and `info`. These bindings
-provide no purchase, send, update, delete or device connection operations.
+Account proxies expose `id`, `name` and `status`.
+
+#### Selecting phone numbers
+
+Hosted and local runs can bind existing phone numbers.
+
+```python
+from mobilerun_functions import Context, PhoneNumber, PhoneNumbers
+
+class Ctx(Context):
+    line: PhoneNumber
+    pool: list[PhoneNumber]
+    lines: PhoneNumbers
+```
+
+In `--bindings-file`, use the number ID for `line` and an ordered list of IDs for `pool`.
+The `lines` collection needs no entry and supports `list()` and `await get(id)`.
+
+```json
+{"line": "PHONE_NUMBER_ID", "pool": ["PHONE_NUMBER_ID", "ANOTHER_PHONE_NUMBER_ID"]}
+```
+
+Number handles expose `id`, `phone_number`, `state` and `messages`. Iterate
+`ctx.line.messages.list(direction="inbound")` with `async for` and optionally pass `since`.
+Each message has `id` and `info`.
 
 #### Selecting accounts and mailboxes
 
@@ -590,7 +608,7 @@ python -m mobilerun_functions run function.py --input-file in.json --result-file
 ```
 
 Every cloud call in a local run uses `MOBILERUN_API_KEY` and `MOBILERUN_BASE_URL`
-(default `https://api.mobilerun.ai/v1`): mailbox, credentials, a `--device-target cloud` device,
+(default `https://api.mobilerun.ai/v1`): mailboxes, credentials, phone numbers, a `--device-target cloud` device,
 the `Devices` binding, Tasks and AI. The runner captures these before importing the function.
 Both `--cloud` and the
 platform's `MOBILERUN_FUNCTIONS_ENV=cloud` select cloud adapters and accept only cloud references. Select a device separately with `--device-id`.

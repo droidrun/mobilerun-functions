@@ -30,11 +30,13 @@ from ..devices import Devices
 _RESERVED_CONTEXT_MEMBERS = vars(Context).keys() | vars(Context(RunInfo())).keys()
 
 SINGULAR = (Credential, Mailbox, Proxy, PhoneNumber)
-LOCAL_DOMAINS = (Proxy, Proxies, PhoneNumber, PhoneNumbers)
+LOCAL_DOMAINS = (Proxy, Proxies)
 MAILBOX_KINDS = (Mailbox, Mailboxes)
+PHONE_NUMBER_KINDS = (PhoneNumber, PhoneNumbers)
 KIND: dict[type, str] = {
     Mailbox: "mailbox", Credential: "credential",
     Mailboxes: "mailboxes", Credentials: "credentials",
+    PhoneNumber: "phone_number", PhoneNumbers: "phone_numbers",
 }
 SLOTS = (*KIND, *LOCAL_DOMAINS)
 INTERFACES = (*SLOTS, Tasks, AI, Devices)

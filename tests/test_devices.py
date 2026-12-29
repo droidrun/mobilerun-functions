@@ -24,7 +24,16 @@ def devices_script(body, *, before=""):
     )
 
 
-def test_create_waits_and_returns_a_lazy_core_device(cloud_phone, run_script):
+def test_create_waits_and_returns_a_lazy_core_device(cloud_phone, run_script, monkeypatch):
+    wait_timeouts = []
+    handle = cloud_phone.handle
+
+    def observe_wait(request):
+        if request.url.path == f"{DEVICE_PATH}/wait":
+            wait_timeouts.append(request.extensions["timeout"]["read"])
+        return handle(request)
+
+    monkeypatch.setattr(cloud_phone, "handle", observe_wait)
     result = run_script(devices_script(
         'phone = await ctx.devices.create(name="worker", device_type="android_cloud_phone", '
         'body_country="NL", idempotency_key="create-worker")\n'
@@ -32,12 +41,39 @@ def test_create_waits_and_returns_a_lazy_core_device(cloud_phone, run_script):
     ))
     assert result.code == 0, result.envelope
     assert result.out == f"True {DEVICE_ID}\n"
+    assert wait_timeouts == [pytest.approx(180, abs=1)]
     assert cloud_phone.create_keys == ["create-worker"]
     assert cloud_phone.requests == [
         ("POST", "/v1/devices?deviceType=android_cloud_phone", {"name": "worker", "country": "NL"}),
         ("GET", f"{DEVICE_PATH}/wait", None),
         ("GET", DEVICE_PATH, None),
     ]
+
+
+def test_create_deletes_device_after_explicit_readiness_timeout(
+    cloud_phone, run_script, monkeypatch,
+):
+    wait_timeouts = []
+    handle = cloud_phone.handle
+
+    async def hold_readiness(request):
+        response = handle(request)
+        if request.url.path == f"{DEVICE_PATH}/wait":
+            wait_timeouts.append(request.extensions["timeout"]["read"])
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=1)
+        return response
+
+    monkeypatch.setattr(cloud_phone, "handle", hold_readiness)
+    result = run_script(devices_script(
+        "try:\n    await ctx.devices.create(ready_timeout=0.1)\n"
+        "except ObjectReadyError as exc:\n"
+        "    print(type(exc.cause).__name__, exc.disposed)",
+        before="\nfrom mobilerun_functions import ObjectReadyError\n",
+    ))
+    assert result.code == 0, result.envelope
+    assert result.out == "WaitTimeoutError True\n"
+    assert wait_timeouts == [pytest.approx(0.1, abs=0.02)]
+    assert cloud_phone.actions("DELETE", DEVICE_PATH) == [{}]
 
 
 def test_failed_readiness_disposes_the_device_and_preserves_the_sdk_error(cloud_phone, run_script):
