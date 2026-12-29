@@ -52,6 +52,7 @@ The `run` command needs `--cloud` for tasks. Resource resolution never buys a de
 | [tasks_step.py](examples/tasks_step.py) | One declared agent step with typed output | None |
 | [login_credential.py](examples/login_credential.py) | Type username and password per field | [login_credential.yaml](examples/bindings/login_credential.yaml) |
 | [signup_mailbox.py](examples/signup_mailbox.py) | Address and code-arrival status; no code in output | [signup_mailbox.yaml](examples/bindings/signup_mailbox.yaml) |
+| [Phone](examples/phone_number.py) | State, SMS count | [YAML](examples/bindings/phone_number.yaml) |
 | [many_accounts.py](examples/many_accounts.py) | Lists of selected credentials and mailboxes | [many_accounts.yaml](examples/bindings/many_accounts.yaml) |
 | [list_collections.py](examples/list_collections.py) | List metadata, then choose at runtime | [list_collections.yaml](examples/bindings/list_collections.yaml) |
 | [bindings.py](examples/bindings.py) | Combined ports demonstration | [bindings.yaml](examples/bindings/bindings.yaml) |
@@ -498,6 +499,7 @@ Select existing IDs in `--bindings-file`, for example `{"route": "PROXY_ID"}`. U
 of IDs for `list[Proxy]`. For account-wide access, declare `Proxies` without a file entry
 and use `list()` with `async for` or `await get(id)`. These reads use your local API key,
 including with `--cloud`. Proxy declarations are local-only and omitted from hosted slots.
+`inspect` emits a `local_only_binding` warning for each proxy declaration.
 
 Account proxies expose `id`, `name` and `status`.
 
@@ -949,6 +951,7 @@ On success it prints one JSON object on stdout and exits 0:
 serialization name of the item field marked with `key_field()` for a `Dataset[Item]` output, else
 `null`. `warnings` is a list of issues (see below). A missing return annotation adds
 `return_annotation_missing`: no output is assumed. Annotate the function to make its intent clear.
+Each local-only proxy declaration adds a `local_only_binding` warning.
 For datasets, item fields live at `outputSchema.properties.items.items.properties`.
 The script runs when it is imported; what it prints goes to stderr, so stdout holds exactly the
 JSON document (output written straight to file descriptor 1 is not intercepted).
